@@ -1,0 +1,40 @@
+kind,old_id,new_id,sheet_tab,sheet_row,name,chapter_or_topic
+topic,RD-01,GT0195,Topic map,195,"Answer direct questions from a passage",GC42
+topic,RD-02,GT0196,Topic map,196,"Find the sentence that proves the answer",GC42
+topic,RD-03,GT0197,Topic map,197,"Sequence of events",GC42
+topic,RD-04,GT0198,Topic map,198,"Main idea: what the passage is mostly about",GC43
+topic,RD-05,GT0199,Topic map,199,"Choose the best summary",GC43
+topic,RD-06,GT0200,Topic map,200,"Choose the best title",GC43
+topic,RD-07,GT0201,Topic map,201,"Moral or lesson of a story",GC43
+topic,RD-08,GT0202,Topic map,202,"Theme of a story or poem",GC43
+topic,RD-09,GT0203,Topic map,203,"Inference: read between the lines",GC44
+topic,RD-10,GT0204,Topic map,204,"Predict what happens next",GC44
+topic,RD-11,GT0205,Topic map,205,"Cause and effect",GC44
+topic,RD-12,GT0206,Topic map,206,"Fact or opinion",GC44
+topic,RD-13,GT0207,Topic map,207,"Characters, setting and events",GC45
+topic,RD-14,GT0208,Topic map,208,"Character traits, feelings and reasons",GC45
+topic,RD-15,GT0209,Topic map,209,"Who is telling the story (point of view)",GC45
+topic,RD-16,GT0210,Topic map,210,"Author's purpose",GC46
+topic,RD-17,GT0211,Topic map,211,"Text structure",GC46
+topic,RD-18,GT0212,Topic map,212,"Text features",GC46
+topic,RD-19,GT0213,Topic map,213,"Kinds of text",GC46
+topic,RD-20,GT0214,Topic map,214,"Reading a poem",GC46
+topic,RD-21,GT0215,Topic map,215,"Passage with a picture, chart or table (case-based)",GC46
+topic,RD-22,GT0216,Topic map,216,"Compare two passages",GC46
+topic,RD-23,GT0217,Topic map,217,"Word meaning from the passage",GC47
+topic,RD-25,GT0218,Topic map,218,"Who or what does the word refer to?",GC47
+topic,RD-26,GT0219,Topic map,219,"Figurative language in a passage",GC47
+topic,RD-27,GT0220,Topic map,220,"Cloze passage (fill the gaps)",GC48
+topic,RD-28,GT0221,Topic map,221,"Put sentences in story order",GC48
+topic,RD-29,GT0222,Topic map,222,"Reading a technical or explanatory text",GC46
+topic,FE-01,GT0223,Topic map,223,"Greetings and introductions",GC49
+topic,FE-02,GT0224,Topic map,224,"Polite words: please, thank you, sorry, excuse me",GC49
+topic,FE-03,GT0225,Topic map,225,"Asking for permission and making requests",GC49
+topic,FE-04,GT0226,Topic map,226,"Apologising and responding to an apology",GC49
+topic,FE-05,GT0227,Topic map,227,"Offering, accepting and refusing politely",GC49
+topic,FE-06,GT0228,Topic map,228,"Asking for and giving directions",GC49
+topic,FE-07,GT0229,Topic map,229,"Asking for information and help",GC49
+topic,FE-08,GT0230,Topic map,230,"Inviting, accepting and declining",GC49
+topic,FE-09,GT0231,Topic map,231,"Wishing, congratulating and showing sympathy",GC49
+topic,FE-10,GT0232,Topic map,232,"Agreeing, disagreeing and giving an opinion politely",GC49
+topic,FE-11,GT0233,Topic map,233,"What would you say? Responding to a situation",GC49

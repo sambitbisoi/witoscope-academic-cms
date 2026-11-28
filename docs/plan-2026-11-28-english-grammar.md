@@ -103,6 +103,21 @@ Real today: 185 GT topics (184 active + GT0011 retired; max GT0185) in 41 chapte
 - unit: sheet parser (ticks, home, NEW rows, purple rows skipped).
 - Regression: Science `gen:import` dry run (C5S + a fresh copy) identical before and after; Math curriculum save tests unchanged.
 
+### 2a. E1b · Reading + Functional English strands (Sambit 28 Nov 2026, Grammar sheet r31)
+
+- **Scope.** Topic map rows 195–233: Reading (GC42–GC48, 28 topics RD-01…RD-29; RD-24 was merged into RD-23) and the new
+  Functional English strand (GC49 "Everyday Conversations", 11 topics FE-01…FE-11). Rows 2–194 are re-checked only: a
+  difference from the CMS (or, with `--previous`, from the r30 sheet) is reported and never written. Subject stays `grammar`.
+- **IDs.** 39 topic IDs reserved through the key registry, GT0195–GT0233 in sheet order (RD rows 195–222, then FE);
+  mapping `docs/grammar/new-id-mapping-2026-11-28-r31.csv`. Chapters are numbered by the CMS itself (`cms_save_curriculum`,
+  max + 1), so they are created in ID order and the sync refuses a gap or a different number.
+- **Strands.** 0055 adds `cms_create_strand` (admin only, after the cut-over, audited `create`); cms_save_curriculum
+  has no strand kind. Codes (inferred, not on the sheet): `grammar-RDG` Reading (sort 6), `grammar-FEN` Functional English (sort 7).
+- **Links and order.** Class links from the ticks (source `Grammar sheet r31`); each new strand / chapter goes last in
+  each class where it has a home-class topic; each topic after its sheet neighbour in its chapter and home class
+  (RD-29, sheet row 222, goes after RD-22 in GC46). All through `cms_save_order`, audited `reorder`.
+- **Not in scope.** Passages (F2 passage model), Reading / FE concepts (drafted later in the chat thread), IT13 (E3).
+
 ## 3. E2 · Concept catalogue + Q39 regional fields (BUILD-READY)
 
 **Migration 0054 `0054_grammar_concepts.sql`** (adds only):
