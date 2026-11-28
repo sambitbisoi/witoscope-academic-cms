@@ -12,6 +12,10 @@ describe('parseOtherForms (column K)', () => {
     expect(parseOtherForms('UK/India: get – got – got; US: got – gotten. UK/India: learnt, spelt; US: -ed (both accepted in UK)')).toEqual({ forms: ['gotten'], parsed: true });
     expect(parseOtherForms('UK/India: trousers, spectacles. US: pants, eyeglasses/glasses.').forms).toEqual(['pants', 'eyeglasses', 'glasses']);
     expect(parseOtherForms('UK/India: singular or plural verb (The team is / are). US: singular only (The team is).')).toEqual({ forms: [], parsed: false });
+    expect(parseOtherForms('UK: Mr, Mrs, Dr (no full stop); India: both seen; US: Mr., Mrs., Dr.').forms).toEqual(['mr.', 'mrs.', 'dr.']);
+    expect(parseOtherForms('UK/India: -ise (organise, realise); US: -ize. Both accepted in UK.').forms).toEqual(['organize', 'realize']);
+    expect(parseOtherForms('UK: at the weekend; US: on the weekend. US often drops on (see you Monday). Dates: UK/India 15 August, US August 15.').forms).toEqual(['on the weekend']);
+    expect(parseOtherForms('US: meow. Answer key: mew').forms).toEqual(['meow']);
     expect(parseOtherForms('Avoid subway (UK/India: underpass; US: underground railway)').forms).toEqual(['underground railway']);
     expect(parseOtherForms('UK prefers further; US uses farther for distance')).toEqual({ forms: [], parsed: false });
     expect(parseOtherForms('Older English calls ships "she"')).toEqual({ forms: [], parsed: true });

@@ -62,14 +62,26 @@ export function readRegional(path: string): Map<string, { rule: ItemRule; list: 
  *  next sentence or ";", split on commas, slashes and "or". Notes that mention US without that label are not parsed. */
 export function parseOtherForms(note: string): { forms: string[]; parsed: boolean } {
   if (!note) return { forms: [], parsed: true };
-  const words = (re: RegExp) => [...note.matchAll(re)].flatMap((m) => m[1]!.replace(/\([^)]*\)/g, ' ').split(/,|\/|\bor\b|–/))
-    .map((x) => x.replace(/\s+/g, ' ').replace(/[…"“”()]/g, '').trim().toLowerCase())
-    .filter((x) => x && x.split(' ').length <= 4 && !x.startsWith('-') && !/\b(only|rarely|used|uses|except|mostly|usually|always|often|both)\b/i.test(x));
-  const us = words(/\bUS:\s*([^.;]+)/g);
   if (!/\bUS:/.test(note)) return { forms: [], parsed: !/\bUS\b/.test(note) };
-  const uk = new Set(words(/\bUK(?:\/India)?:\s*([^.;]+)/g));   // a form the UK/India side also uses is never an "other-locale" form (got in get – got – got)
-  const forms = [...new Set(us.filter((x) => !uk.has(x)))];
-  return { forms, parsed: forms.length > 0 };
+  // a label's list ends at ";", at a full stop that starts a new sentence, or at the end ("US: Mr., Mrs., Dr." keeps its dots)
+  const segs = (label: string) => [...note.matchAll(new RegExp(`\\b${label}:\\s*(.+?)(?=;|\\.\\s+[A-Z]|$)`, 'g'))].map((m) => m[1]!);
+  const tokens = (seg: string) => seg.replace(/\([^)]*\)/g, ' ').split(/,|\/|\bor\b|–/)
+    .map((x) => x.replace(/\s+/g, ' ').replace(/[…"“”()]/g, '').trim().toLowerCase())
+    .map((x) => (/^[a-z]{1,3}\.$/.test(x) ? x : x.replace(/\.$/, '')))   // keep the dot of a short abbreviation (mr., dr.), drop a sentence's
+    .filter((x) => x && x.split(' ').length <= 4 && !/\b(only|rarely|used|uses|except|mostly|usually|always|often|both)\b/i.test(x));
+  const ukSegs = segs('UK(?:\\/India)?');
+  const uk = new Set(ukSegs.flatMap(tokens));   // a form the UK/India side also uses is never an "other-locale" form (got in get – got – got)
+  const forms: string[] = [];
+  for (const t of segs('US').flatMap(tokens)) {
+    if (!t.startsWith('-')) { if (!uk.has(t)) forms.push(t); continue; }
+    // a suffix ("US: -ize"): apply it to the UK side's examples ("UK/India: -ise (organise, realise)") → organize, realize
+    for (const seg of ukSegs) for (const m of seg.matchAll(/-(\w+)\s*\(([^)]*)\)/g)) {
+      const from = m[1]!.toLowerCase(), to = t.slice(1);
+      for (const ex of m[2]!.split(/,\s*/)) { const w = ex.trim().toLowerCase(); if (w.endsWith(from)) forms.push(w.slice(0, -from.length) + to); }
+    }
+  }
+  const out = [...new Set(forms)];
+  return { forms: out, parsed: out.length > 0 };
 }
 
 export const splitItems = (l: string) => l.split(/;\s*/).map((x) => x.trim()).filter(Boolean);

@@ -2,12 +2,12 @@ concept_id,item_rule,other_locale_forms (for the E3 warning),status,note
 GT0001-C02,teach_uk_never_us_wrong,period,parsed,
 GT0009-C05,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",US and India both use these terms; England KS2 uses statement/question/command/exclamation
 GT0010-C01,teach_uk_never_us_wrong,period,parsed,
-GT0018-C02,accept_both,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",
-GT0024-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",
+GT0018-C02,accept_both,,no US form in the note,
+GT0024-C03,teach_uk_never_us_wrong,,no US form in the note,
 GT0026-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",UK/India: singular or plural verb (The team is / are). US: singular only (The team is).
 GT0030-C03,teach_uk_never_us_wrong,pants; eyeglasses; glasses,parsed,
 GT0034-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)","Modern UK and US usage often uses actor, host for all genders; Indian textbooks still teach -ess pairs"
-GT0035-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",
+GT0035-C02,teach_uk_never_us_wrong,,no US form in the note,
 GT0036-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",Names like James take James's or James' — both accepted in UK and US; avoid names as test items
 GT0036-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",A school rule taught in India; everyday UK/US English is looser (the table's leg is also seen)
 GT0039-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",Modern UK and US usage accepts 'they' for one person whose gender is not known; Indian textbooks usually expect he or she
@@ -42,9 +42,9 @@ GT0099-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept scre
 GT0101-C02,teach_uk_never_us_wrong,learned,parsed,
 GT0103-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)","""Can I…?"" is normal in everyday UK and US English; school English in India prefers ""May I…?"""
 GT0104-C04,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)","UK/India also use ""needn't""; US mostly ""don't have to"""
-GT0105-C04,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",
+GT0105-C04,teach_uk_never_us_wrong,,no US form in the note,
 GT0106-C01,teach_uk_never_us_wrong,uppercase; lowercase,parsed,
-GT0108-C02,never_test,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)","UK: Mr, Mrs, Dr (no full stop); India: both seen; US: Mr., Mrs., Dr."
+GT0108-C02,never_test,mr.; mrs.; dr.,parsed,
 GT0108-C03,teach_uk_never_us_wrong,mom,parsed,
 GT0112-C01,teach_uk_never_us_wrong,capitalization,parsed,
 GT0113-C03,never_test,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",UK/India and US both allow leaving out the comma after a short opener
@@ -55,13 +55,13 @@ GT0119-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept scre
 GT0121-C01,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",UK/India: comma after the greeting; US business letters use a colon (Dear Sir:)
 GT0121-C02,teach_uk_never_us_wrong,sincerely; sincerely yours,parsed,
 GT0121-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",UK/India rule; not used in US
-GT0122-C01,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",
+GT0122-C01,teach_uk_never_us_wrong,,no US form in the note,
 GT0123-C01,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",UK/India often use single quotation marks for short titles; US uses double
 GT0124-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",UK/India: cross = angry is common; US uses cross less
 GT0128-C04,never_test,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",Same sound in UK RP; different in US and in many Indian accents (the r is said)
 GT0131-C02,teach_uk_never_us_wrong,underground railway,parsed,
 GT0132-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",Hyphenation varies: UK/India non-stop; US nonstop
-GT0137-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)","UK/India: -ise (organise, realise); US: -ize. Both accepted in UK."
+GT0137-C03,teach_uk_never_us_wrong,organize; realize,parsed,
 GT0139-C01,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",Some compounds vary between dictionaries and between UK and US (ice cream / ice-cream); use fixed forms only
 GT0142-C01,teach_uk_never_us_wrong,meow,parsed,
 GT0145-C01,teach_uk_never_us_wrong,eraser; closet,parsed,
@@ -69,7 +69,7 @@ GT0145-C02,teach_uk_never_us_wrong,baggage,parsed,
 GT0145-C03,teach_uk_never_us_wrong,cilantro,parsed,
 GT0147-C01,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",A few idioms differ (UK: a storm in a teacup; US: a tempest in a teapot)
 GT0149-C01,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)","Some differ: UK/India ""fill in a form""; US ""fill out a form"""
-GT0153-C01,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",
+GT0153-C01,teach_uk_never_us_wrong,,no US form in the note,
 GT0156-C01,teach_uk_never_us_wrong,zee,parsed,
 GT0160-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",UK and US dictionaries show different pronunciations for some words
 GT0167-C01,teach_uk_never_us_wrong,color; center; traveled; program,parsed,
@@ -81,9 +81,9 @@ GT0178-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept scre
 GT0179-C01,never_test,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",UK/India usually no comma before and; US usually uses one (the Oxford comma). Both accepted.
 GT0180-C03,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",Double negatives occur in some UK and US dialects; standard English avoids them
 GT0181-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",whom is formal; everyday UK/US English often uses who
-GT0182-C04,accept_both,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",
+GT0182-C04,accept_both,,no US form in the note,
 GT0186-C01,never_test,august 15,parsed,
-GT0186-C02,never_test,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",
+GT0186-C02,never_test,,no US form in the note,
 GT0187-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)","""Kids"" is more widely used informally in US English"
 GT0188-C01,never_test,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)","UK/India often leave out the full stop when the abbreviation ends in the last letter (Dr, Mr, St); US always uses one (Dr., Mr.)"
 GT0188-C02,teach_uk_never_us_wrong,,"not parsed (add by hand in the concept screen, E4, if a warning is wanted)",UK often drops the stops (APJ Abdul Kalam); India and US usually keep them (A.P.J.). Spacing varies.
