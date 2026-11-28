@@ -2,6 +2,22 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 29 Nov 2026: English E1b, Reading + Functional English strands (migration 0055 + grammar:sync r31)
+
+**Request (Sambit, 29 Nov 2026):** "E1b reviewed — keep strand codes RDG and FEN; strand/chapter order rule accepted as is. Go for real, steps 1–5." PR #65. Plan `docs/plan-2026-11-28-english-grammar.md` §2a. Sheet `WitoScope_English_Grammar_2026-11-28-r31.xlsx` (sha 2ba43f3882ce).
+
+| Step | Result |
+|---|---|
+| Check | No other cms_owner sessions; no unfinished runs; last import GR0139; work lease free; real at 0054 |
+| Backup | `~/WitoScope/CMS-backups/real-cms-2026-11-28-pre-0055.dump` (schema `cms`, 67 table-data entries, read-only file; taken just after midnight, 29 Nov, the helper names it 28 Nov) |
+| Rehearsal | `real-cms-2026-11-28-rehearsal-e1b.dump`: same plan and results; Science regressions (C5S, C5SREG; owner and gen_writer) identical |
+| 0055 | guarded: fingerprint **unchanged** · db:verify ✓ |
+| Reserve | `keys -- reserve --kind topic --prefix GT --count 39`: #255 **GT0195–GT0233** = the mapping file (now **used**, closed by the CMS once all 39 existed) |
+| Re-check rows 2–194 | identical to the r30 sheet cell for cell; 0 differences from the CMS; nothing written there |
+| Sync | dry run (plan identical to the rehearsal), then `--confirm-real`: 2 strands (`grammar-RDG` Reading sort 6, `grammar-FEN` Functional English sort 7) · 8 chapters GC42–GC49 · 39 topics (RD 28 → GT0195–GT0222, FE 11 → GT0223–GT0233) · 166 class links (source `Grammar sheet r31`) · 36 order lists (14 strand / chapter, 22 topic) · 0 updated · 0 refused. Re-run: 232 unchanged |
+| Audit | `cms_reviews`: 2 strand + 8 chapter + 39 topic `create` (by_label `grammar:sync r31`) · 36 `reorder` · reservation close · lease |
+| After | Grammar: 7 strands · 49 chapters · 233 topic rows · 566 concepts (unchanged). Math concepts / misconceptions hash identical. db:verify ✓ · lease free |
+
 ## 28 Nov 2026: English E2, Grammar concept catalogue (migration 0054 + grammar:concepts)
 
 **Request (Sambit, 28 Nov 2026):** "E2 reviewed — go for real", after the parse fix for GT0108-C02 and GT0137-C03 (rehearsal re-run: 564 unchanged · 2 changed, `regional_other_forms` only). PR #64. Plan `docs/plan-2026-11-28-english-grammar.md` §3.

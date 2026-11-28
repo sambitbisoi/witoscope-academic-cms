@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect, type Sql } from '../scripts/lib/db.ts';
-import { applyOrder, applyTopic, planSync, readDbState, type SheetTopic } from '../scripts/lib/grammar-sync.ts';
-import { assertLocal, LOCAL_CMS_OWNER_URL } from '../scripts/local-bootstrap.ts';
+import { applyChapter, applyOrder, applyOutline, applyStrand, applyTopic, planSync, readDbState, type SheetTopic } from '../scripts/lib/grammar-sync.ts';
+import { assertLocal, LOCAL_CMS_GEN_WRITER_URL, LOCAL_CMS_OWNER_URL } from '../scripts/local-bootstrap.ts';
 
 assertLocal(LOCAL_CMS_OWNER_URL);
 const sql = connect(LOCAL_CMS_OWNER_URL);
@@ -116,14 +116,78 @@ describe('grammar:sync against the local catalogue', () => {
       expect(plan.problems).toEqual([]);
       expect(plan.counts).toMatchObject({ created: 1, renamed: 1, home_class: 1, class_links: 1 });
       const created = plan.topics.find((p) => p.action === 'create')!;
-      expect((created.fields.classes as { class: number; source: string }[]).map((l) => `${l.class}:${l.source}`)).toEqual(['2:Grammar sheet r30', '3:Grammar sheet r30; NCERT', '4:Grammar sheet r30; NCERT']);
+      expect((created.fields.classes as { class: number; source: string }[]).map((l) => `${l.class}:${l.source}`)).toEqual(['2:Grammar sheet r31', '3:Grammar sheet r31; NCERT', '4:Grammar sheet r31; NCERT']);
       for (const p of plan.topics) await applyTopic(tx as unknown as Sql, admin, p);
       for (const o of plan.order) await applyOrder(tx as unknown as Sql, admin, o);
       const again = planSync(s2, await readDbState(tx as unknown as Sql), new Map([['NEW-01', gt(top + 1)]]), s2.length);
       expect(again.problems).toEqual([]);
       expect(again.counts).toMatchObject({ created: 0, renamed: 0, home_class: 0, class_links: 0, order_lists: 0, unchanged: s2.length });
       const labels = await tx`select distinct by_label from cms.cms_reviews where target_table = 'cms_topics' and target_id in ${tx([gt(top + 1), 'GT0062', 'GT0026'])}`;
-      expect(labels.map((l) => l.by_label)).toEqual(['grammar:sync r30']);
+      expect(labels.map((l) => l.by_label)).toEqual(['grammar:sync r31']);
     });
   });
 });
+
+describe('0055 cms_create_strand + the E1b sync (new strand, chapters, topics, order at three levels)', () => {
+  const strand = async (tx: postgres.TransactionSql, p: Record<string, unknown>) => (await tx`select cms.cms_create_strand(${tx.json(p as never)}) as r`)[0]!.r;
+  it('admin only; creates <subject>-<code>, audited; refuses an existing ID or name and a bad code; cms_gen_writer may not call it', async () => {
+    await inRollback(async (tx) => {
+      await expect(fails(tx, (sp) => strand(sp, { subject: 'grammar', code: 'TST', name: 'Test strand' }))).rejects.toThrow(/Only the CMS admin/);
+      await asAdmin(tx);
+      expect(await strand(tx, { subject: 'grammar', code: 'tst', name: 'Test strand', by_label: 'test' })).toEqual({ kind: 'strand', id: 'grammar-TST', action: 'create', changed: true });
+      const [row] = await tx`select subject, code, name, sort from cms.cms_strands where strand_id = 'grammar-TST'`;
+      expect(row).toEqual({ subject: 'grammar', code: 'TST', name: 'Test strand', sort: Number((await tx`select max(sort) m from cms.cms_strands where subject = 'grammar' and strand_id <> 'grammar-TST'`)[0]!.m) + 1 });
+      const [a] = await tx`select action, target, by_label, field_diff from cms.cms_reviews where target_table = 'cms_strands' and target_id = 'grammar-TST'`;
+      expect([a!.action, a!.target, a!.by_label, a!.field_diff.name]).toEqual(['create', 'catalogue', 'test', { before: null, after: 'Test strand' }]);
+      await expect(fails(tx, (sp) => strand(sp, { subject: 'grammar', code: 'TST', name: 'Other' }))).rejects.toThrow(/already exists/);
+      await expect(fails(tx, (sp) => strand(sp, { subject: 'grammar', code: 'TSU', name: 'test STRAND' }))).rejects.toThrow(/already exists/);
+      await expect(fails(tx, (sp) => strand(sp, { subject: 'grammar', code: 'T1', name: 'X' }))).rejects.toThrow(/2–4 capital letters/);
+      await expect(fails(tx, (sp) => strand(sp, { subject: 'grammar', code: 'TSV', name: ' ' }))).rejects.toThrow(/needs a name/);
+    });
+    const w = connect(LOCAL_CMS_GEN_WRITER_URL);
+    try { await expect(w`select cms.cms_create_strand('{}'::jsonb)`).rejects.toThrow(/permission denied/); } finally { await w.end(); }
+  });
+  it('a sheet = the CMS + a new strand with two new chapters and three reserved topics: planned, applied, then all unchanged; a re-check difference is never written', async () => {
+    await inRollback(async (tx) => {
+      const db = await readDbState(tx as unknown as Sql);
+      const strandName = new Map([...db.strands!].map(([n, id]) => [id, n]));
+      const active = [...db.topics.values()].filter((t) => t.status === 'active' && t.topic_kind === 'normal').sort((a, b) => a.topic_id.localeCompare(b.topic_id));
+      const old: SheetTopic[] = active.map((t, i) => ({ row: i + 2, chapter_id: t.chapter_id, chapter: '', sheet_id: t.topic_id, name: t.name, home: t.class,
+        ticks: t.links.map((l) => l.class).sort(), ixl: '', ncert: '', dav: '', sub_skills: '', notes: '', strand: strandName.get(db.chapterStrand!.get(t.chapter_id)!)! }));
+      const last = old.length + 1, nextCh = Math.max(...[...db.chapters].map((c) => Number(c.slice(2)))) + 1;
+      const ch1 = `GC${nextCh}`, ch2 = `GC${nextCh + 1}`;
+      const top = await maxGT(tx);
+      await reserve(tx, { kind: 'topic', prefix: 'GT', count: 3 });
+      const map = new Map([['RD-01', gt(top + 1)], ['RD-02', gt(top + 2)], ['RD-03', gt(top + 3)]]);
+      const R = (row: number, id: string, ch: string, home: number, ticks: number[]): SheetTopic => ({ row, chapter_id: ch, chapter: '', sheet_id: id, name: `Test ${id}`, home, ticks,
+        ixl: '', ncert: '', dav: '', sub_skills: '', notes: '', strand: 'Reading' });
+      const sheet = [...old.map((t, i) => (i === 0 ? { ...t, name: 'Changed on the sheet' } : t)),
+        R(last + 1, 'RD-01', ch1, 1, [1, 2]), R(last + 2, 'RD-02', ch2, 2, [2, 3]), R(last + 3, 'RD-03', ch1, 1, [1])];
+      const chapters = [{ row: 1, chapter_id: ch1, strand: 'Reading', name: 'Reading: test A', scope: '' }, { row: 2, chapter_id: ch2, strand: 'Reading', name: 'Reading: test B', scope: 'B' }];
+      const opts = { revision: 'r31', recheckThroughRow: last, chapters };
+      const plan = planSync(sheet, await readDbState(tx as unknown as Sql), map, sheet.length, opts);   // after the reservation
+      expect(plan.problems).toEqual([]);
+      expect(plan.recheck).toEqual([{ row: 2, topic_id: old[0]!.sheet_id, changes: [`rename "${old[0]!.name}" → "Changed on the sheet"`] }]);
+      expect(plan.counts).toMatchObject({ strands_created: 1, chapters_created: 2, created: 3, renamed: 0, home_class: 0, class_links: 0, recheck_differences: 1 });
+      for (const x of plan.strands) await applyStrand(tx as unknown as Sql, admin, x, 'r31');
+      for (const c of plan.chapters) await applyChapter(tx as unknown as Sql, admin, c, 'r31');
+      for (const p of plan.topics) await applyTopic(tx as unknown as Sql, admin, p, 'r31');
+      for (const o of plan.outline) await applyOutline(tx as unknown as Sql, admin, o);
+      for (const o of plan.order) await applyOrder(tx as unknown as Sql, admin, o);
+      const again = planSync(sheet, await readDbState(tx as unknown as Sql), map, sheet.length, opts);
+      expect(again.problems).toEqual([]);
+      expect(again.counts).toMatchObject({ strands_created: 0, chapters_created: 0, created: 0, order_lists: 0, outline_lists: 0, recheck_differences: 1, unchanged: sheet.length });
+      expect((await tx`select name from cms.cms_topics where topic_id = ${old[0]!.sheet_id}`)[0]!.name).toBe(old[0]!.name);   // never written
+      expect(await tx`select chapter_id, strand_id, scope from cms.cms_chapters where chapter_id in ${tx([ch1, ch2])} order by 1`)
+        .toEqual([{ chapter_id: ch1, strand_id: 'grammar-RDG', scope: null }, { chapter_id: ch2, strand_id: 'grammar-RDG', scope: 'B' }]);
+      expect((await tx`select array_agg(strand_id order by position) a from cms.cms_strand_order where subject = 'grammar' and class = 2`)[0]!.a.at(-1)).toBe('grammar-RDG');
+      expect(await tx`select class, chapter_id from cms.cms_chapter_order where strand_id = 'grammar-RDG' order by 1, 2`).toEqual([{ class: 1, chapter_id: ch1 }, { class: 2, chapter_id: ch2 }]);
+      expect(await tx`select topic_id, position from cms.cms_topic_order where chapter_id = ${ch1} and class = 1 order by position`).toEqual([{ topic_id: gt(top + 1), position: 1 }, { topic_id: gt(top + 3), position: 2 }]);
+      expect(await tx`select class, source from cms.cms_topic_classes where topic_id = ${gt(top + 2)} order by class`).toEqual([{ class: 2, source: 'Grammar sheet r31' }, { class: 3, source: 'Grammar sheet r31' }]);
+      const audit = await tx`select target_table, action, count(*)::int n from cms.cms_reviews where by_label = 'grammar:sync r31' group by 1, 2 order by 1, 2`;
+      expect(audit).toEqual([{ target_table: 'cms_chapters', action: 'create', n: 2 }, { target_table: 'cms_strands', action: 'create', n: 1 }, { target_table: 'cms_topics', action: 'create', n: 3 }]);
+      expect((await tx`select status from cms.cms_key_reservations where kind = 'topic' and prefix = 'GT' and first_no = ${top + 1}`)[0]!.status).toBe('used');
+    });
+  });
+});
+
