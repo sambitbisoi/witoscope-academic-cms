@@ -2,6 +2,20 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 28 Nov 2026: English E2, Grammar concept catalogue (migration 0054 + grammar:concepts)
+
+**Request (Sambit, 28 Nov 2026):** "E2 reviewed — go for real", after the parse fix for GT0108-C02 and GT0137-C03 (rehearsal re-run: 564 unchanged · 2 changed, `regional_other_forms` only). PR #64. Plan `docs/plan-2026-11-28-english-grammar.md` §3.
+
+| Step | Result |
+|---|---|
+| Check | No other cms_owner sessions; no unfinished runs; last import #1295 (GR0139); work lease free |
+| Backup | `~/WitoScope/CMS-backups/real-cms-2026-11-28-pre-0054.dump` (schema `cms`, 67 table-data entries, read-only file) |
+| Rehearsal | `real-cms-2026-11-28-e2-rehearsal.dump`: 566 added, re-run unchanged; Math concepts / misconceptions identical; Science regressions identical |
+| 0054 | guarded with the new columns declared: existing data **unchanged** · db:verify ✓ |
+| Import | `grammar:concepts` dry run 566 added, then `--confirm-real`: **566 added** in 23 batches of 25 under the work lease; re-run 566 unchanged |
+| Result | 566 Grammar concepts (all active = Approved) · 600 misconception items (active) · 91 regional flags (teach_uk_never_us_wrong 78, accept_both 4, never_test 9) · 23 NEW-xx-Cnn kept as aliases · 566 audit rows `grammar_concept` (by_label `grammar:concepts r30`) |
+| Tables | `cms_concepts` 712 → 1,278 · `cms_misconceptions` 404 → 1,004 · `cms_reviews` +570 (566 + 4 lease). Math concepts and misconceptions byte-identical before and after. db:verify ✓ |
+
 ## 28 Nov 2026: English E1, Q41 curriculum sync (migration 0053 + grammar:sync)
 
 **Request (Sambit, 28 Nov 2026):** "E1 reviewed — go for real, steps 1–6". PR #63. Plan `docs/plan-2026-11-28-english-grammar.md` §2.
