@@ -37,3 +37,16 @@ Question first: ID, class badge, (English: "Q-level n · Label"), status; button
 
 ## Rules
 Screens only except Q43 (small migration). No change to data, imports or Science generation. Same look and components as today; reuse the existing splitter and pin behaviour.
+
+---
+
+## As built (29 Nov 2026; PRs A → B → C)
+Choices made where the spec left room (each listed in the PRs under "Decisions I made"):
+- **Remembered per user:** localStorage keys `cms.u.<user id>.viewMode | expandDetails | pins.detail | pins.row | pins.topic`, in try/catch (a storage error only loses the memory). Pane widths and the tree keep their existing keys.
+- **Folds:** a pinned fold is always open; closing a pinned fold unpins it. Switching Read / Edit or the Expand switch folds everything back to its default, except pins. "Expand details by default" On opens every row's ▸ more, every question-pane section and Topic details; a row's question list still opens on click. Topic details opens by itself in Edit mode.
+- **Pins:** a question-pane section pin applies to every question (pin Attributes once, it stays open as you move on); a row pin belongs to that row; the Topic details pin applies to every topic.
+- **Question pane:** Edit · Approve · More ▾ stay in Read and Edit (keys A / R / F too); Needs review (and its clear), Reject and Generate similar sit under More ▾, and a "⚑ Needs review" tag shows the flag. Proposal decisions inside the pane (Science pending main row, the Science review box) show in Edit mode; Read shows an amber dot and "switch to Edit". Warnings holds the review warnings and the pending flags; "Approve is off until …" stays visible. The Science safety note stays visible under the preview.
+- **Science rows:** key facts = number · type · row class · ID | Also in · Source; the CMS classes line needs the row's detail, so it is in ▸ more. The right column keeps its row / all-questions lists. Image runs, topic–class Confirm / Reject and misconception-item decisions are Edit-mode actions (an amber dot in Read).
+- **English:** the Questions tab stays a list of questions; the concept rows (Q42) are the Concepts tab. ↓↑ there walks the questions of the open concept rows. The concept page shows Edit in both modes (a detail page, like the question pane). Q44's label is the shared English level name ("Q-level 3 · Complex"). "Not tagged" is grey on every subject.
+- **Q43 (migration 0058, `cms_save_grammar_concept`):** a new concept's ID is the next number after every stored concept of its topic and every grammar_concept reservation of that prefix (open or closed), under the registry's lock: the same numbering as `cms_reserve_keys`. Audit actions are the existing create / edit_catalogue / retire / restore. A concept keeps at least one active misconception item (as the sheet import requires). An item can be retired while a question targets it; that question then can't be approved until it is retargeted (the existing rule). The Grammar sheet import is unchanged: a CMS edit stays until the sheet's own row for that concept changes.
+- **Not built:** the optional hover ⓘ quick-peek (▸ more and Pin cover it); Science's existing (i) summary stays.

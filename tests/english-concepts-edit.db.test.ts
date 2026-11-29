@@ -126,16 +126,17 @@ describe('edit an English concept and its misconception items (0058)', () => {
 });
 
 describe('retire an English concept (0058)', () => {
-  const question = (cid: string, involvement: number) => ({
+  const question = (cid: string, involvement: number, other = '') => ({
     mode: 'create', topic_id: TOPIC, level: 2, text: 'Which one is right?', format: 'MCQ-3', options: [{ text: 'right', correct: true }, { text: 'wrong' }, { text: 'also wrong' }],
     question_level: 1, item_type_id: 'IT1', reading: 1, steps: 1, inhibition: 1, visual: 0, irrelevant_info: false, is_pure_fact: false, hidden_idea: false, setting_familiarity: 'Bare',
-    concepts: involvement === 1 ? [{ concept_id: cid, involvement: 1 }] : [{ concept_id: `${TOPIC}-C01`, involvement: 1 }, { concept_id: cid, involvement }],
+    concepts: involvement === 1 ? [{ concept_id: cid, involvement: 1 }] : [{ concept_id: other, involvement: 1 }, { concept_id: cid, involvement }],
     misconception_id: null, wrong: [], hints: [], solution_1: 'Because.', duration_s: 30 });
   it('only when no open or approved question tests it as central (1.0); a secondary use or a retired question does not block; restore brings it back; both audited', async () => {
     await inRollback(async (tx) => {
       const { concept_id: cid } = await saveC(tx, base());
+      const { concept_id: other } = await saveC(tx, base({ name: 'Another test concept' }));
       const qc = (await tx`select cms.cms_save_english_question(${tx.json(question(cid, 1) as never)}) as r`)[0]!.r.question_id as string;
-      await tx`select cms.cms_save_english_question(${tx.json(question(cid, 0.5) as never)})`;
+      await tx`select cms.cms_save_english_question(${tx.json(question(cid, 0.5, other) as never)})`;
       await fails(tx, (sp) => saveC(sp, { action: 'retire', concept_id: cid }), /central \(1\.0\) concept of 1 open or approved question/);
       await tx`select cms.cms_retire(${qc}, true, 'test')`;
       const r = await saveC(tx, { action: 'retire', concept_id: cid, reason: 'merged' });
