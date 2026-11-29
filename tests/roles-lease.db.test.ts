@@ -81,7 +81,7 @@ describe('roles', () => {
     await expect(writer`select count(*) from cms.cms_config`).rejects.toThrow(/permission denied/);
     expect((await writer`select cms.cms_gen_config() as c`)[0]!.c.batch_size).toBeGreaterThan(0);
     await inRollback(writer, async (tx) => {
-      await expect(fails(tx, (sp) => sp`select cms.cms_gen_open_run('{}'::jsonb)`)).rejects.toThrow(/needs subject math or science/);   // past the caller check
+      await expect(fails(tx, (sp) => sp`select cms.cms_gen_open_run('{}'::jsonb)`)).rejects.toThrow(/needs subject math, science or grammar/);   // past the caller check
       for (const f of ['cms_gen_rollback', 'cms_gen_place_held'])
         await expect(fails(tx, (sp) => sp.unsafe(`select cms.${f}('{}'::jsonb)`))).rejects.toThrow(/permission denied/);
       await expect(fails(tx, (sp) => sp`select cms.cms_approve_questions(${['MQ000001']}::text[], null)`)).rejects.toThrow(/permission denied/);

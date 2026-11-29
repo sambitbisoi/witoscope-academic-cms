@@ -365,7 +365,7 @@ describe('gen:import (local, rolled back)', () => {
     await inRollback(async (tx) => {
       await tx.unsafe('set local role authenticated');
       await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: adminId, role: 'authenticated' })}, true)`;
-      await expect(tx`select cms.cms_gen_open_run('{}'::jsonb)`).rejects.toThrow(/needs subject math or science/);   // past the admin check
+      await expect(tx`select cms.cms_gen_open_run('{}'::jsonb)`).rejects.toThrow(/needs subject math, science or grammar/);   // past the admin check
     }, su);
   });
   it('Images PR: a figure_brief is stored as the structured brief (its text as figure_description); a re-import is unchanged; images:briefs-style updates later are audited', async () => {

@@ -36,3 +36,22 @@ This is for whoever builds generation runs (the Science and Math engines, Route 
 | `figure {file, sha256}` | PNG, at least 1800 px wide. It is uploaded to R2 as `figures/<run>-<local_id>.png` and verified before its batch is written. With `figure_needed` but no figure, the question is marked "picture pending" |
 | `originality` | a `cms_originality_checks` row. `"not_checked"` (Route A) leaves originality pending, and approval is blocked until the Mac sweep has run |
 | `passed`, `warnings`, `warning_reason`, `checks`, `review` | `cms_generation_items` (shown in review). Derived values (tier, load, markers) are recomputed by the CMS |
+
+## Field mapping (English, `run.subject = grammar`, migration 0057)
+Plan: `docs/plan-2026-11-28-english-grammar.md` §6. Stored as `grammar`, shown as English. Same import, batches, ledger, Held-out area and rollback as Science. Questions land as **Needs review**; a Route A pack (`originality: "not_checked"`) stays originality-pending, so it can't be approved until the Mac sweep has run.
+
+| Pack | CMS |
+|---|---|
+| `class`, `level` | `cms_questions.class` = the topic's home class; `level` = the pack's `level` (default `class`). If the topic isn't linked to `class`, the question is imported and the link is **proposed** |
+| `concepts[{concept_id, involvement}]` | `cms_version_concepts`; 1.0 / 0.5 / 0.2, at least one 1.0 (central) |
+| `item_type`, `question_level` | `item_type_id` (an active `cms_item_types` row), `question_level` 1–5 (tier 1–3 School · 4 Achiever · 5 Super Achiever) |
+| `format` | MCQ-4, MCQ-3, True/False (`options[]` + `answer` A–D) · Typed-text, Typed-word, Typed-sentence (`correct` + `accepted[]`) · Reorder-words (`word_tiles[]` + `correct` sentence) · Spot-the-error (`word_tiles[]` = the sentence's words, `correct` = the word to tap, `correction`) |
+| `misconception {concept_id, item_no}` | `misconception_id` = `<concept>-M<n>`; an item of a tested concept |
+| `wrong_option_tags[{option, tag, concept_id?, item_no?, target_concept_id?}]`, `wrong_answers[{value, tag, …}]` | `cms_version_wrong_answers`; 10 tags incl. `l1_interference`; a misconception names an item of a tested concept; a concept error names a tested concept (default: the central one); the correct option is never tagged |
+| `drivers.*`, `is_pure_fact`, `hidden_idea`, `setting_familiarity` | version columns. Attributes stay pending until all eight are set |
+| `setting` | an existing setting of any subject (used as it is), `{new}` (created subject `both`, Proposed), or null (bare) |
+| `word_set_id`, `regional_item_rule` | version columns; `regional_item_rule` absent = copied from a flagged central concept |
+| `hints[]` (≤ 3), `solution_1`, `duration_s` | hints, Solution 1, expected duration |
+| Held out | `topic_missing`, `topic_retired`, `concept_missing`, `item_type_missing`, `misconception_missing`, `setting_missing` |
+
+A chat-thread question set (e.g. `docs/grammar/ux-sample-pack.json`) becomes a pack with `npm run gen:pack-english -- <file> --source-run <label>`; it lists any field it can't map.
