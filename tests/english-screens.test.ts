@@ -62,3 +62,68 @@ describe('routes and labels', () => {
     expect(subjectLabel('grammar')).toBe('English');
   });
 });
+
+// ---------------------------------------------------------------- clean reading view: Q42–Q44 (29 Nov 2026)
+import { BLANK_CONCEPT, conceptPayload, conceptProblems, draftOf, qLevelText } from '../web/src/englishLogic.ts';
+import { readFileSync } from 'node:fs';
+
+describe('Q44: the English question level label', () => {
+  it('"Q-level 3 · Complex", with every level named; nothing for a missing level', () => {
+    expect(qLevelText(3)).toBe('Q-level 3 · Complex');
+    expect([1, 2, 4, 5].map((n) => qLevelText(n))).toEqual(['Q-level 1 · Simple', 'Q-level 2 · Medium', 'Q-level 4 · Achiever', 'Q-level 5 · Super Achiever']);
+    expect(qLevelText(null)).toBeNull();
+    expect(qLevelText(6)).toBeNull();
+  });
+  it('the question pane shows it next to the class Level; "Not tagged" is grey', () => {
+    const qd = readFileSync(new URL('../web/src/QuestionDetail.tsx', import.meta.url), 'utf8');
+    expect(qd).toMatch(/q\.subject === 'grammar' && <span className="tag qlevel"/);
+    const css = readFileSync(new URL('../web/src/styles.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.untagged \{ color: var\(--muted\); \}/);
+  });
+});
+
+describe('Q42: concept rows', () => {
+  const en = readFileSync(new URL('../web/src/English.tsx', import.meta.url), 'utf8');
+  it('the concept title is a link to #/concepts/<id> that does not also toggle the row', () => {
+    expect(en).toContain('<a href={`#/concepts/${encodeURIComponent(c.concept_id)}`} onClick={(e) => e.stopPropagation()}');
+    expect(parseRoute('#/concepts/GT0002-C01')).toEqual({ name: 'concept', id: 'GT0002-C01' });
+  });
+  it('a concept row opens in place with its questions, and its ▸ more lists every remaining field', () => {
+    for (const t of ['Examples', 'First taught', 'Classes', 'Frequency', 'Exception', 'Regional', 'other forms', 'Misconceptions', 'Secondary topics', 'Source', 'Notes', 'Aliases', 'No questions use this concept yet.'])
+      expect(en, t).toContain(t);
+  });
+});
+
+describe('Q43: the concept form', () => {
+  const stored = { name: 'Unscramble', rule: 'Put the words in order.', examples: 'a / b', class: 1, classes: [1, 2], frequency: 'Common', is_exception: false,
+    regional_item_rule: null, regional_note: null, regional_other_forms: [], secondary_topic_ids: ['GT0004'], source_note: 'IXL', notes: null, check_notes: null, aliases: ['NEW-01-C01'] };
+  const its = [{ item_no: 2, description: 'starts small', status: 'retired' }, { item_no: 1, description: 'keeps the order', status: 'active' }];
+  it('a stored concept round-trips: items in number order, retired kept, numbers kept', () => {
+    const d = draftOf(stored, its);
+    expect(d.items).toEqual([{ item_no: 1, text: 'keeps the order', status: 'active' }, { item_no: 2, text: 'starts small', status: 'retired' }]);
+    expect(conceptProblems(d)).toEqual([]);
+    const p = conceptPayload(d, { action: 'edit', concept_id: 'GT0002-C01' }, '');
+    expect(p).toMatchObject({ action: 'edit', concept_id: 'GT0002-C01', name: 'Unscramble', class: 1, classes: [1, 2], frequency: 'Common', is_exception: false,
+      regional_flag: false, regional_item_rule: null, secondary_topic_ids: ['GT0004'], aliases: ['NEW-01-C01'], reason: null });
+    expect(p.items).toEqual([{ item_no: 1, text: 'keeps the order', status: 'active' }, { item_no: 2, text: 'starts small', status: 'retired' }]);
+  });
+  it('a new concept: name, rule and one active item are needed; empty new items are dropped; new items carry no number', () => {
+    const d = BLANK_CONCEPT(3);
+    expect(conceptProblems(d)).toEqual(['name', 'rule', 'at least one active misconception item']);
+    const ok = { ...d, name: 'N', rule: 'R', items: [{ text: 'belief', status: 'active' as const }, { text: ' ', status: 'active' as const }] };
+    expect(conceptProblems(ok)).toEqual(['an empty new misconception item (remove it or write it)']);
+    const p = conceptPayload({ ...ok, items: [ok.items[0]!] }, { action: 'create', topic_id: 'GT0002' }, ' why ');
+    expect(p).toMatchObject({ action: 'create', topic_id: 'GT0002', class: 3, classes: [3], reason: 'why' });
+    expect(p.items).toEqual([{ text: 'belief', status: 'active' }]);
+  });
+  it('a regional rule sets the flag and keeps its note and other forms; no rule clears them', () => {
+    const d = { ...draftOf(stored, its), regionalRule: 'teach_uk_never_us_wrong' as const, regionalNote: 'UK colour', otherForms: 'color, toward ,color' };
+    expect(conceptPayload(d, { action: 'edit', concept_id: 'X' }, '')).toMatchObject({ regional_flag: true, regional_item_rule: 'teach_uk_never_us_wrong', regional_note: 'UK colour', regional_other_forms: ['color', 'toward'] });
+    expect(conceptPayload({ ...d, regionalRule: '' }, { action: 'edit', concept_id: 'X' }, '')).toMatchObject({ regional_flag: false, regional_item_rule: null, regional_note: null, regional_other_forms: [] });
+  });
+  it('the classes must include the first taught class; secondary topics are topic IDs', () => {
+    const d = draftOf(stored, its);
+    expect(conceptProblems({ ...d, cls: 3 })).toContain('the classes must include the first taught class');
+    expect(conceptProblems({ ...d, secondary: 'GT0004, nonsense' })).toContain('secondary topics are topic IDs (GT0001, …)');
+  });
+});

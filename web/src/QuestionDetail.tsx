@@ -21,6 +21,7 @@ import { approveQuestions, shortReason } from './reviewApi';
 import { ItemDecide, PrimaryDecide, SettingDecide } from './Proposals';
 import { ScienceReview } from './ScienceReview';
 import { EnglishBody, englishBlockersOf, useEnglishInfo } from './English';
+import { qLevelText } from './englishLogic';
 import { TimeBoxes } from './TimeBoxes';
 import { Fold } from './Fold';
 import { openFold, useViewPrefs } from './viewPrefs';
@@ -77,7 +78,9 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
         <div>
           <div className="detail-id">{q.question_id}{q.bank === 'gold' && <span className="tag gold">Gold · never published</span>}
             {/* Q4 (15 Nov 2026): the question's own Level, not its topic's classes */}
-            <span className={`tag level lv-here${q.level === null ? ' lv-unset' : ''}`} title={q.level === null ? `No Level yet: its topic's class ${d.effectiveLevel} is used` : `Level ${q.level}: written for class ${q.level}`}>{q.level === null ? `Level — (class ${d.effectiveLevel} used)` : `Level ${q.level}`}</span></div>
+            <span className={`tag level lv-here${q.level === null ? ' lv-unset' : ''}`} title={q.level === null ? `No Level yet: its topic's class ${d.effectiveLevel} is used` : `Level ${q.level}: written for class ${q.level}`}>{q.level === null ? `Level — (class ${d.effectiveLevel} used)` : `Level ${q.level}`}</span>
+            {/* Q44: English shows its question level with the label next to the class Level ("Q-level 3 · Complex") */}
+            {q.subject === 'grammar' && <span className="tag qlevel" title="English question level (1–3 School · 4 Achiever · 5 Super Achiever)">{qLevelText((v as unknown as { question_level: number | null }).question_level) ?? 'Q-level —'}</span>}</div>
           <div className="muted small">{q.file_key ? `${q.file_key} · ` : ''}{v.format}</div>
         </div>
         <div className="muted small right">
