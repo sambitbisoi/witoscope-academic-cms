@@ -199,10 +199,12 @@ try {
   if (has41!.yes) {
     const [s1] = await sql`
       select (select count(*) from cms.cms_question_versions v join cms.cms_questions q on q.question_id = v.question_id
-               where q.subject <> 'science' and (v.science_question_type is not null or v.setting_familiarity is not null or v.has_hidden_idea is not null
-                     or v.has_experiment is not null or v.science_tier_legacy is not null))::int as on_math,
+               where q.subject <> 'science' and (v.science_question_type is not null or v.has_experiment is not null or v.science_tier_legacy is not null
+                     -- 0056 (English E3): setting familiarity and hidden idea are shared with English
+                     or (q.subject <> 'grammar' and (v.setting_familiarity is not null or v.has_hidden_idea is not null))))::int as on_math,
              (select count(*) from cms.cms_question_versions v where v.level_tier is not null and v.science_tier_legacy is distinct from v.level_tier)::int as legacy_lost,
-             (select count(*) from cms.cms_questions q join cms.cms_settings s on s.setting_id = q.setting_id where s.subject not in (q.subject, 'both'))::int as setting_subject,
+             (select count(*) from cms.cms_questions q join cms.cms_settings s on s.setting_id = q.setting_id
+               where s.subject not in (q.subject, 'both') and q.subject <> 'grammar')::int as setting_subject,   -- 0056: English may use a setting of any subject
              (select count(*) from cms.cms_question_versions v join cms.cms_questions q on q.question_id = v.question_id
                join cms.cms_version_wrong_answers w on w.version_id = v.version_id
                where q.subject = 'science' and v.status = 'approved' and w.tag = 'concept_error'
@@ -212,6 +214,17 @@ try {
     check('Science attributes (0041): Science-only fields, legacy tier kept, settings match the subject, concept errors on own rows, approved Science typed',
       s1!.on_math === 0 && s1!.legacy_lost === 0 && s1!.setting_subject === 0 && s1!.ce_unlinked === 0 && s1!.approved_untyped === 0,
       `${s1!.on_math} non-Science with Science fields, ${s1!.legacy_lost} legacy tiers not kept, ${s1!.setting_subject} settings of another subject, ${s1!.ce_unlinked} concept errors off its rows, ${s1!.approved_untyped} approved untyped`);
+  }
+
+  // 0056 (English E3): an English version's tier follows its question level (1–3 School · 4 Achiever · 5 Super Achiever; none without a level)
+  const [has56] = await sql`select exists (select 1 from information_schema.columns where table_schema = 'cms' and table_name = 'cms_question_versions' and column_name = 'question_level') as yes`;
+  if (has56!.yes) {
+    const [e] = await sql`
+      select count(*)::int as off, (select count(*)::int from cms.cms_question_versions v join cms.cms_questions q using (question_id) where q.subject = 'grammar') as n
+        from cms.cms_question_versions v join cms.cms_questions q using (question_id)
+       where q.subject = 'grammar' and v.tier is distinct from case when v.question_level between 1 and 3 then 'School' when v.question_level = 4 then 'Achiever'
+                                                                  when v.question_level = 5 then 'Super Achiever' end`;
+    check('English tiers follow the question level (0056)', e!.off === 0, `${e!.off} of ${e!.n} English version(s) differ`);
   }
 
   // 0042 (Q29): a Science tier follows its Science question type (1–3 School · 4 Achiever · 5 Super Achiever; untyped none)

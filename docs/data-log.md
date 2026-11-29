@@ -2,6 +2,22 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 29 Nov 2026: English E3 + E5, question model and English packs (migrations 0056, 0057 + steady state + UX-TEST)
+
+**Request (Sambit, 29 Nov 2026):** "E3–E5 reviewed — all 12 decisions accepted; steady state ON for grammar on real (decision 11) is approved." Step 1 after #66 merged; step 2 after #67 and #68 merged ("go for step 2"). Plan `docs/plan-2026-11-28-english-grammar.md` §4–6 (§4a as built).
+
+| Step | Result |
+|---|---|
+| Check (each step) | Work lease free; no import process running; real at 0055, then 0056 |
+| Rehearsals | `real-cms-2026-11-29-e3-rehearsal.dump`, `…-e5-rehearsal.dump`: same results as below; Science regressions (C5S, C5SREG; owner and gen_writer) identical after 0056 and after 0057 |
+| Step 1 backup | `~/WitoScope/CMS-backups/real-cms-2026-11-29-pre-0056.dump` (67 table-data entries, read-only) |
+| 0056 | guarded `--allow cms_reviews,cms_item_types --exclude` the 7 new version columns: fingerprint **unchanged** · 13 item types IT1–IT13 · 13 audit rows `migration 0056` · db:verify 45 ✓ |
+| Step 2 backup | `~/WitoScope/CMS-backups/real-cms-2026-11-29-pre-0057.dump` (68 table-data entries, read-only) |
+| 0057 | guarded: fingerprint **unchanged** · db:verify 45 ✓ |
+| Steady state | `cms_config.gen_steady_state.grammar` = Classes 1–6 on; one `edit_catalogue` row before → after, by_label `steady-state switch (Sambit approved)` |
+| UX-TEST | `gen:pack-english docs/grammar/ux-sample-pack.json --source-run UX-TEST` (Route A, originality not checked) · dry run 12 to import, GR0140 · `--confirm-real`: run **GR0140**, **12 imported** (GQ000001–GQ000012), 0 held, 0 failed, 0 new settings, 0 link proposals. All Needs review; only blocker: originality pending; 0 approved. UX-10 (GQ000010) has `regional_wrong_option`; UX-11 (GQ000011) none. Remove later with `gen:rollback --run GR0140` |
+| After | db:verify: 43 ✓, **2 ✗** — two older checks did not know English yet (Math tier rule; Science-only fields / setting subject). Data as designed. Fixed in the db:verify PR: rehearsal with UX-TEST 46 ✓, then real **46 ✓** (read-only run). `tier:recompute` not run |
+
 ## 29 Nov 2026: English E1b, Reading + Functional English strands (migration 0055 + grammar:sync r31)
 
 **Request (Sambit, 29 Nov 2026):** "E1b reviewed — keep strand codes RDG and FEN; strand/chapter order rule accepted as is. Go for real, steps 1–5." PR #65. Plan `docs/plan-2026-11-28-english-grammar.md` §2a. Sheet `WitoScope_English_Grammar_2026-11-28-r31.xlsx` (sha 2ba43f3882ce).
