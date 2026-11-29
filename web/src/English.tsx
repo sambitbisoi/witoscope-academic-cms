@@ -221,7 +221,11 @@ export function ConceptNotes({ c, involvement, open: initial = false }: { c: Gra
 }
 
 // ================================================================ the question detail (English)
-type DetailHelpers = { Section: (p: { title: string; children: ReactNode }) => ReactNode; KV: (p: { rows: { k: string; v: ReactNode }[]; one?: boolean }) => ReactNode };
+type FoldProps = { id: string; title: ReactNode; summary?: ReactNode; byDefault?: boolean; tone?: 'warn' | 'attn'; children: ReactNode };
+/** Helpers from QuestionDetail (passed in, so the two files don't import each other). */
+type DetailHelpers = { Section: (p: { title: string; children: ReactNode }) => ReactNode; KV: (p: { rows: { k: string; v: ReactNode }[]; one?: boolean }) => ReactNode;
+  Fold: (p: FoldProps) => ReactNode; Warnings: (p: { n: number; children: ReactNode }) => ReactNode;
+  /** the shared Sources & originality and History folds */ sources: ReactNode; history: ReactNode; pending: ReactNode; nPending: number };
 export function useEnglishInfo(d: QuestionDetailData | null, tick: number) {
   const [x, setX] = useState<EnglishVersionInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -256,17 +260,17 @@ export function EnglishBody({ d, x, err, isCurrent, onVersion, actions, h }: { d
     {w.tag === 'concept_error' && w.target_concept_id ? <> → <span className="mono">{w.target_concept_id}</span></> : null}
     {w.why ? <span className="muted"> — {w.why}</span> : null}</>;
   const flagged = x ? [...x.concepts.values()].filter((c) => c.regional_flag) : [];
+  const { Fold, Warnings } = h;
+  const sol1 = d.solutions.find((s) => s.slot === 1 && s.text.trim());
+  const central = d.concepts.filter((c) => Number(c.involvement) === 1).map((c) => c.concept_id);
+  const nWarn = (x?.warnings.length ?? 0) + h.nPending;
+  // Clean reading view §4: actions · preview · folded Solution 1 (open) · Hints · Image · Attributes · Concepts tested
+  // · Sources & originality · Warnings · History
   return (
     <>
       {!isCurrent && <div className="notice small">You're looking at an older version. <button className="link" onClick={() => onVersion(null)}>Show current (v{q.current_version})</button></div>}
       {actions}
       {err && <p className="error small">Couldn't load the English details: {err}</p>}
-      {x && x.warnings.length > 0 && (
-        <div className="sci-warnings notice small" role="note">
-          <strong>Review warnings</strong> <span className="muted">(never block approval)</span>
-          <ul>{x.warnings.map((w, i) => <li key={i} className={`eng-warn ${w.code}`}>{w.message}</li>)}</ul>
-        </div>
-      )}
       <div className="preview">
         <div className="eyebrow">Preview (as the child sees it)</div>
         <div className="stem">{v.text}</div>
@@ -288,12 +292,53 @@ export function EnglishBody({ d, x, err, isCurrent, onVersion, actions, h }: { d
           </div>
         )}
       </div>
-      <Section title="Solution 1">
+      <Fold id="solution" byDefault title="Solution 1" summary={sol1 ? null : <span className="warn-text">empty</span>}>
         {d.solutions.filter((s) => s.slot === 1).map((s) => <div key={s.slot} className="small sol prewrap">{s.text}</div>)}
-        {!d.solutions.some((s) => s.slot === 1 && s.text.trim()) && <div className="warn-text small">Empty (needed to approve)</div>}
-      </Section>
-      {d.hints.length > 0 && <Section title="Hints (after a wrong answer; hint 1 = the rule's name)"><ol className="hints small">{d.hints.map((hh) => <li key={hh.level} className="prewrap">{hh.text}</li>)}</ol></Section>}
-      <Section title="Concepts tested · involvement (central 1.0 · secondary 0.5 · minor 0.2)">
+        {!sol1 && <div className="warn-text small">Empty (needed to approve)</div>}
+      </Fold>
+      <Fold id="hints" title="Hints" summary={d.hints.length ? `${d.hints.length} · hint 1 = the rule's name` : 'none'}>
+        {d.hints.length ? <ol className="hints small">{d.hints.map((hh) => <li key={hh.level} className="prewrap">{hh.text}</li>)}</ol> : <div className="muted small">None.</div>}
+      </Fold>
+      <Fold id="image" title="Image" summary={v.figure_description ? (v.image_status === 'needs_image' ? 'picture needed' : 'figure described') : 'none'}>
+        {v.figure_description ? <div className="figure small prewrap">{v.figure_description}</div> : <div className="muted small">No picture.</div>}
+      </Fold>
+      <Fold id="attributes" title="Attributes (English)" summary={d.flags?.attributes_pending ? <span className="warn-text">pending</span>
+        : [v.item_type_id, x?.level?.tier ?? tierOf(v.question_level), d.setting ? d.setting.setting_id : 'bare', v.regional_item_rule && ruleText(v.regional_item_rule)].filter(Boolean).join(' · ')}>
+        <div className="tint-box signature">
+          <div className="tint-title">Attributes (English)</div>
+          <KV rows={[
+            { k: 'Question level', v: v.question_level ? lvlText(v.question_level) : <span className="warn-text">Not set (needed to approve)</span> },
+            { k: 'Item type', v: v.item_type_id ? <>{v.item_type_id} · {x?.itemType?.name ?? ''}{x?.itemType?.status === 'retired' ? ' (retired)' : ''}</> : <span className="warn-text">Not set (needed to approve)</span> },
+            { k: 'Reading', v: v.reading ?? '—' }, { k: 'Steps', v: v.steps ?? '—' }, { k: 'Inhibition', v: v.inhibition ?? '—' }, { k: 'Visual', v: v.visual ?? '—' },
+            { k: 'Irrelevant info', v: yn(v.has_irrelevant_info) }, { k: 'IsPureFact', v: yn(v.is_pure_fact) }, { k: 'Hidden idea', v: yn(v.has_hidden_idea) },
+            { k: 'Setting', v: d.setting ? <>{d.setting.name} <Id>{d.setting.setting_id}</Id></> : 'Bare (none)' }, { k: 'Setting familiarity', v: v.setting_familiarity ?? '—' },
+            { k: 'Word set', v: v.word_set_id ?? '—' },
+            { k: 'Regional item rule', v: <>{ruleText(v.regional_item_rule)}{flagged.length ? <span className="muted"> · flagged: {flagged.map((c) => c.concept_id).join(', ')}</span> : null}</> },
+            { k: 'Expected duration', v: v.duration_s ? `${v.duration_s} s` : '—' },
+          ]} />
+        </div>
+        <div className="tint-box derived">
+          <div className="tint-title">Derived <span className="muted small">(computed)</span></div>
+          <KV rows={[
+            { k: 'Tier', v: x?.level?.tier ?? tierOf(v.question_level) ?? '—' },
+            { k: 'Load', v: x?.derived?.load != null ? `${x.derived.load} (${x.derived.load_driver === 'reading' ? 'reading' : 'steps'})` : '—' },
+            { k: 'Trap level', v: x?.derived?.trap_level ?? '—' },
+            { k: 'Markers', v: x?.derived ? `${x.derived.markers}${x.derived.marker_list.length ? ` · ${x.derived.marker_list.join(', ')}` : ''}` : '—' },
+            { k: 'Clone group', v: x?.derived?.clone_key ? <>{x.derived.central_concepts} · {v.item_type_id} · {d.setting?.setting_id ?? 'bare'}{d.clones.length > 1 ? <> · {d.clones.length} in the group: {d.clones.filter((c) => c.question_id !== q.question_id).slice(0, 6).map((c, i) => <span key={c.question_id}>{i > 0 && ', '}<a href={`#/q/${c.question_id}`}>{c.question_id}</a></span>)}</> : ' · no clones'}</> : <span className="muted">— (central concept and item type needed)</span> },
+          ]} />
+        </div>
+        <Section title="Placement">
+          <KV one rows={[
+            { k: 'Level', v: q.level ? `${q.level} (written for class ${q.level})` : `— (class ${q.class} used)` },
+            { k: 'Appears in', v: d.placements.length ? d.placements.map((pl, i) => <span key={pl.class}>{i > 0 && ' · '}<a href={browseHash({ subject: subjectOfChapter(q.chapter_id), cls: String(pl.class), ch: q.chapter_id, topic: q.topic_id, q: q.question_id })}>Class {pl.class}</a><span className="muted"> ({pl.is_home ? 'home' : 'revision'})</span></span>) : <strong className="error">no class</strong> },
+            { k: 'Topic', v: d.topic ? <>{d.topic.name} <Id>{d.topic.topic_id}</Id></> : q.topic_id },
+            { k: 'Chapter', v: d.topic ? <>{d.topic.cms_chapters?.name ?? ''} <Id>{d.topic.chapter_id}</Id></> : q.chapter_id },
+            ...(x?.runCode ? [{ k: 'Generation run', v: <a href={`#/review?run=${encodeURIComponent(x.runCode)}`}>{x.runCode}</a> }] : []),
+          ]} />
+        </Section>
+      </Fold>
+      <Fold id="concepts" title="Concepts tested" summary={d.concepts.length ? `${central.join(', ') || '—'} · central 1.0${d.concepts.length > central.length ? ` · +${d.concepts.length - central.length} more` : ''}` : <span className="warn-text">none</span>}>
+        <div className="muted small">Involvement: central 1.0 · secondary 0.5 · minor 0.2</div>
         {d.concepts.length === 0 ? <div className="warn-text small">None (a central 1.0 concept is needed to approve)</div>
           : [...d.concepts].sort((a, b) => b.involvement - a.involvement).map((c) => {
             const k = x?.concepts.get(c.concept_id);
@@ -301,43 +346,21 @@ export function EnglishBody({ d, x, err, isCurrent, onVersion, actions, h }: { d
               : <div key={c.concept_id} className="small"><span className="mono">{c.concept_id}</span> {c.involvement}</div>;
           })}
         <div className="small"><span className="muted">Misconception targeted:</span> {v.misconception_id ? <><span className="mono">{v.misconception_id}</span> {item(v.misconception_id)?.description ?? ''}</> : '—'}</div>
-      </Section>
-      {isCurrent && d.flags && (d.flags.attributes_pending || d.flags.originality_pending) && <div className="notice small">
-        {d.flags.originality_pending && <div>Originality check pending (runs on the Mac: <code>npm run check:originality -- --pending</code>).</div>}
-        {d.flags.attributes_pending && <div>Attributes pending: set every driver (Reading, Steps, Inhibition, Visual, Irrelevant info, IsPureFact, Hidden idea, Setting familiarity).</div>}
-      </div>}
-      <div className="tint-box signature">
-        <div className="tint-title">Attributes (English)</div>
-        <KV rows={[
-          { k: 'Question level', v: v.question_level ? lvlText(v.question_level) : <span className="warn-text">Not set (needed to approve)</span> },
-          { k: 'Item type', v: v.item_type_id ? <>{v.item_type_id} · {x?.itemType?.name ?? ''}{x?.itemType?.status === 'retired' ? ' (retired)' : ''}</> : <span className="warn-text">Not set (needed to approve)</span> },
-          { k: 'Reading', v: v.reading ?? '—' }, { k: 'Steps', v: v.steps ?? '—' }, { k: 'Inhibition', v: v.inhibition ?? '—' }, { k: 'Visual', v: v.visual ?? '—' },
-          { k: 'Irrelevant info', v: yn(v.has_irrelevant_info) }, { k: 'IsPureFact', v: yn(v.is_pure_fact) }, { k: 'Hidden idea', v: yn(v.has_hidden_idea) },
-          { k: 'Setting', v: d.setting ? <>{d.setting.name} <Id>{d.setting.setting_id}</Id></> : 'Bare (none)' }, { k: 'Setting familiarity', v: v.setting_familiarity ?? '—' },
-          { k: 'Word set', v: v.word_set_id ?? '—' },
-          { k: 'Regional item rule', v: <>{ruleText(v.regional_item_rule)}{flagged.length ? <span className="muted"> · flagged: {flagged.map((c) => c.concept_id).join(', ')}</span> : null}</> },
-          { k: 'Expected duration', v: v.duration_s ? `${v.duration_s} s` : '—' },
-        ]} />
-      </div>
-      <div className="tint-box derived">
-        <div className="tint-title">Derived <span className="muted small">(computed)</span></div>
-        <KV rows={[
-          { k: 'Tier', v: x?.level?.tier ?? tierOf(v.question_level) ?? '—' },
-          { k: 'Load', v: x?.derived?.load != null ? `${x.derived.load} (${x.derived.load_driver === 'reading' ? 'reading' : 'steps'})` : '—' },
-          { k: 'Trap level', v: x?.derived?.trap_level ?? '—' },
-          { k: 'Markers', v: x?.derived ? `${x.derived.markers}${x.derived.marker_list.length ? ` · ${x.derived.marker_list.join(', ')}` : ''}` : '—' },
-          { k: 'Clone group', v: x?.derived?.clone_key ? <>{x.derived.central_concepts} · {v.item_type_id} · {d.setting?.setting_id ?? 'bare'}{d.clones.length > 1 ? <> · {d.clones.length} in the group: {d.clones.filter((c) => c.question_id !== q.question_id).slice(0, 6).map((c, i) => <span key={c.question_id}>{i > 0 && ', '}<a href={`#/q/${c.question_id}`}>{c.question_id}</a></span>)}</> : ' · no clones'}</> : <span className="muted">— (central concept and item type needed)</span> },
-        ]} />
-      </div>
-      <Section title="Placement">
-        <KV one rows={[
-          { k: 'Level', v: q.level ? `${q.level} (written for class ${q.level})` : `— (class ${q.class} used)` },
-          { k: 'Appears in', v: d.placements.length ? d.placements.map((pl, i) => <span key={pl.class}>{i > 0 && ' · '}<a href={browseHash({ subject: subjectOfChapter(q.chapter_id), cls: String(pl.class), ch: q.chapter_id, topic: q.topic_id, q: q.question_id })}>Class {pl.class}</a><span className="muted"> ({pl.is_home ? 'home' : 'revision'})</span></span>) : <strong className="error">no class</strong> },
-          { k: 'Topic', v: d.topic ? <>{d.topic.name} <Id>{d.topic.topic_id}</Id></> : q.topic_id },
-          { k: 'Chapter', v: d.topic ? <>{d.topic.cms_chapters?.name ?? ''} <Id>{d.topic.chapter_id}</Id></> : q.chapter_id },
-          ...(x?.runCode ? [{ k: 'Generation run', v: <a href={`#/review?run=${encodeURIComponent(x.runCode)}`}>{x.runCode}</a> }] : []),
-        ]} />
-      </Section>
+      </Fold>
+      {h.sources}
+      <Warnings n={nWarn}>
+        {x && x.warnings.length > 0 && (
+          <div className="sci-warnings notice small" role="note">
+            <strong>Review warnings</strong> <span className="muted">(never block approval)</span>
+            <ul>{x.warnings.map((w, i) => <li key={i} className={`eng-warn ${w.code}`}>{w.message}</li>)}</ul>
+          </div>
+        )}
+        {isCurrent && d.flags && (d.flags.attributes_pending || d.flags.originality_pending) && <div className="notice small">
+          {d.flags.originality_pending && <div>Originality check pending (runs on the Mac: <code>npm run check:originality -- --pending</code>).</div>}
+          {d.flags.attributes_pending && <div>Attributes pending: set every driver (Reading, Steps, Inhibition, Visual, Irrelevant info, IsPureFact, Hidden idea, Setting familiarity).</div>}
+        </div>}
+      </Warnings>
+      {h.history}
     </>
   );
 }

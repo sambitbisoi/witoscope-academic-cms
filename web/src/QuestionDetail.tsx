@@ -22,6 +22,8 @@ import { ItemDecide, PrimaryDecide, SettingDecide } from './Proposals';
 import { ScienceReview } from './ScienceReview';
 import { EnglishBody, englishBlockersOf, useEnglishInfo } from './English';
 import { TimeBoxes } from './TimeBoxes';
+import { Fold } from './Fold';
+import { openFold, useViewPrefs } from './viewPrefs';
 
 /** Images PR (DL-040): the image panel of the version shown (current versions only). */
 function imagePanelOf(d: QuestionDetailData, onChanged: () => void) {
@@ -65,6 +67,10 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
     ? d.parts.map((p) => ({ part: p.part_label, text: p.text, format: p.format, correct: p.correct, accepted: p.accepted }))
     : [{ part: '', text: null as string | null, format: v.format, correct: v.correct ?? '', accepted: v.accepted }];
 
+  const refresh = () => { setTick((t) => t + 1); onChanged?.(); };
+  // Clean reading view §4: question first (header, actions, preview), then folded sections with remembered pins
+  const history = <HistoryFold d={d} compare={compare} setCompare={setCompare} onVersion={onVersion} />;
+  const sources = <SourcesFold d={d} />;
   return (
     <div className="detail">
       <div className="detail-head">
@@ -75,21 +81,19 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
           <div className="muted small">{q.file_key ? `${q.file_key} · ` : ''}{v.format}</div>
         </div>
         <div className="muted small right">
-          {STATUS_LABEL[v.status] ?? v.status} · v{v.version_no}{!isCurrent && <> of {q.current_version}</>}
+          <span className={`qstatus st-${q.retired_at ? 'retired' : v.status}`}>{q.retired_at ? 'Retired' : STATUS_LABEL[v.status] ?? v.status}</span> · v{v.version_no}{!isCurrent && <> of {q.current_version}</>}
           {q.approved_version && q.approved_version !== v.version_no ? <> · approved v{q.approved_version}</> : null}
-          {q.retired_at && <strong> · retired</strong>}
         </div>
       </div>
-      {q.subject === 'science' ? <ScienceBody d={d} x={sx} err={sxErr} isCurrent={isCurrent} onVersion={onVersion} onSaved={() => { setTick((t) => t + 1); onChanged?.(); }}
-        actions={isCurrent ? <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={() => { setTick((t) => t + 1); onChanged?.(); }} command={command} onAdvance={onAdvance}
+      {q.subject === 'science' ? <ScienceBody d={d} x={sx} err={sxErr} isCurrent={isCurrent} onVersion={onVersion} onSaved={refresh} history={history}
+        actions={isCurrent ? <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={refresh} command={command} onAdvance={onAdvance}
           extra={q.bank === 'production' ? (sx ? scienceBlockersOf(d, sx) : ['checking its content rows…']) : []}
-          fixes={sx ? <PendingFixes d={d} x={sx} onDone={() => { setTick((t) => t + 1); onChanged?.(); }} /> : null} /> : null} />
-        : q.subject === 'grammar' ? <EnglishBody d={d} x={ex} err={exErr} isCurrent={isCurrent} onVersion={onVersion} h={{ Section, KV }}
-            actions={isCurrent ? <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={() => { setTick((t) => t + 1); onChanged?.(); }} command={command} onAdvance={onAdvance}
+          fixes={sx ? <PendingFixes d={d} x={sx} onDone={refresh} /> : null} /> : null} />
+        : q.subject === 'grammar' ? <EnglishBody d={d} x={ex} err={exErr} isCurrent={isCurrent} onVersion={onVersion} h={{ Section, KV, Fold, Warnings: WarningsFold, history, sources, pending: isCurrent && d.flags ? <PendingBanners f={d.flags} gold={q.bank === 'gold'} /> : null, nPending: pendingCount(d) }}
+            actions={isCurrent ? <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={refresh} command={command} onAdvance={onAdvance}
               extra={q.bank === 'production' ? (ex ? englishBlockersOf(d, ex) : ['checking its English fields…']) : []} /> : null} /> : <>
       {!isCurrent && <div className="notice small">You're looking at an older version. <button className="link" onClick={() => onVersion(null)}>Show current (v{q.current_version})</button></div>}
-      {isCurrent && <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={() => { setTick((t) => t + 1); onChanged?.(); }} command={command} onAdvance={onAdvance} />}
-      {isCurrent && imagePanelOf(d, () => { setTick((t) => t + 1); onChanged?.(); })}
+      {isCurrent && <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={refresh} command={command} onAdvance={onAdvance} />}
 
       <div className="preview">
         <div className="eyebrow">Preview (as the child sees it)</div>
@@ -132,60 +136,63 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
         })}
       </div>
 
-      <Section title="Solution">
+      <Fold id="solution" byDefault title="Solution 1" summary={d.solutions.some((s) => s.slot === 1 && s.text.trim()) ? (d.solutions.some((s) => s.slot === 2) ? '+ a second way' : null) : <span className="warn-text">empty</span>}>
         {d.solutions.map((s) => (
           <div key={s.slot} className="small sol">
             {s.slot === 2 && <span className="muted">{s.type ?? 'Second way'}{s.strategy ? ` · ${s.strategy}` : ''}: </span>}
             <span className="prewrap">{s.text}</span>
           </div>
         ))}
-      </Section>
-      {d.hints.length > 0 && (
-        <Section title="Hints (after a wrong answer)">
-          <ol className="hints small">{d.hints.map((h) => <li key={h.level} className="prewrap">{h.text}</li>)}</ol>
-        </Section>
-      )}
-
-      <Section title="Placement">
-        <div className="placement small">
-          <div><span className="muted">Level</span> <strong>{q.level ?? '—'}</strong>{q.level ? ` (written for class ${q.level})` : ` (not set yet; class ${q.class} is used)`}</div>
-          <div><span className="muted">Appears in</span>{' '}
-            {d.placements.length === 0 ? <strong className="error">no class: the level is above every class its topic is in</strong>
-              : d.placements.map((pl, i) => <span key={pl.class}>{i > 0 && ' · '}
-                <a href={browseHash({ subject: subjectOfChapter(q.chapter_id), cls: String(pl.class), ch: q.chapter_id, topic: q.topic_id, q: q.question_id })}>Class {pl.class}</a>
-                <span className="muted"> ({pl.is_home ? 'home' : 'revision'})</span></span>)}
+      </Fold>
+      <Fold id="hints" title="Hints" summary={d.hints.length ? `${d.hints.length} · after a wrong answer` : 'none'}>
+        {d.hints.length ? <ol className="hints small">{d.hints.map((h) => <li key={h.level} className="prewrap">{h.text}</li>)}</ol> : <div className="muted small">None.</div>}
+      </Fold>
+      <Fold id="image" title="Image" summary={v.image_status ? IMAGE_STATUS_LABEL[v.image_status] ?? v.image_status : v.figure_description ? 'figure described' : 'none'}>
+        {isCurrent ? imagePanelOf(d, refresh) : <div className="muted small">{v.figure_description ?? 'No figure.'}</div>}
+      </Fold>
+      <Fold id="attributes" title="Attributes" summary={d.flags?.attributes_pending && q.bank === 'production' ? <span className="warn-text">pending</span> : [v.math_difficulty, v.tier && `tier ${v.tier}`, v.strategy !== null && `strategy ${v.strategy}`].filter(Boolean).join(' · ') || null}>
+        <Section title="Placement">
+          <div className="placement small">
+            <div><span className="muted">Level</span> <strong>{q.level ?? '—'}</strong>{q.level ? ` (written for class ${q.level})` : ` (not set yet; class ${q.class} is used)`}</div>
+            <div><span className="muted">Appears in</span>{' '}
+              {d.placements.length === 0 ? <strong className="error">no class: the level is above every class its topic is in</strong>
+                : d.placements.map((pl, i) => <span key={pl.class}>{i > 0 && ' · '}
+                  <a href={browseHash({ subject: subjectOfChapter(q.chapter_id), cls: String(pl.class), ch: q.chapter_id, topic: q.topic_id, q: q.question_id })}>Class {pl.class}</a>
+                  <span className="muted"> ({pl.is_home ? 'home' : 'revision'})</span></span>)}
+            </div>
+            <div><span className="muted">Setting</span> {d.setting ? <><SettingDecide setting={d.setting} onDone={refresh} />
+              {q.setting_confidence && <span className="muted"> · {q.setting_confidence} confidence</span>}{q.setting_note && <span className="muted"> · {q.setting_note}</span>}</> : <span className="muted">—</span>}</div>
+            <div><span className="muted">Clone group</span>{' '}
+              {d.clones.length > 1 ? <>{d.clones.findIndex((c) => c.question_id === q.question_id) + 1} of {d.clones.length} clones ·{' '}
+                {d.clones.filter((c) => c.question_id !== q.question_id).slice(0, 8).map((c, i) => <span key={c.question_id}>{i > 0 && ', '}<a href={`#/q/${c.question_id}`}>{c.question_id}</a></span>)}
+                {d.clones.length > 9 && ' …'}</>
+                : <span className="muted">{q.pattern_id ? 'no clones (unique signature in its pattern)' : '— (no pattern)'}</span>}</div>
           </div>
-          <div><span className="muted">Setting</span> {d.setting ? <><SettingDecide setting={d.setting} onDone={() => { setTick((t) => t + 1); onChanged?.(); }} />
-            {q.setting_confidence && <span className="muted"> · {q.setting_confidence} confidence</span>}{q.setting_note && <span className="muted"> · {q.setting_note}</span>}</> : <span className="muted">—</span>}</div>
-          <div><span className="muted">Clone group</span>{' '}
-            {d.clones.length > 1 ? <>{d.clones.findIndex((c) => c.question_id === q.question_id) + 1} of {d.clones.length} clones ·{' '}
-              {d.clones.filter((c) => c.question_id !== q.question_id).slice(0, 8).map((c, i) => <span key={c.question_id}>{i > 0 && ', '}<a href={`#/q/${c.question_id}`}>{c.question_id}</a></span>)}
-              {d.clones.length > 9 && ' …'}</>
-              : <span className="muted">{q.pattern_id ? 'no clones (unique signature in its pattern)' : '— (no pattern)'}</span>}</div>
+          <KV one rows={[
+            { k: 'Chapter', v: d.topic ? <>{d.topic.cms_chapters?.name ?? ''} <Id>{d.topic.chapter_id}</Id></> : q.chapter_id },
+            { k: 'Topic', v: d.topic ? <>{d.topic.name} <Id>{d.topic.topic_id}</Id></> : (v.topic_id ?? q.topic_id) },
+            { k: 'Class', v: `${q.class}${q.class_override ? ` (shown in class ${q.class_override})` : ''}` },
+            { k: 'Clone batch', v: q.clone_batch_id ?? '—' },
+            { k: 'Duration', v: v.duration_s ? `${v.duration_s} s` : '—' },
+            ...(q.placement_note ? [{ k: 'Placement note', v: q.placement_note }] : []),
+          ]} />
+        </Section>
+        <div className="tint-box signature">
+          <div className="tint-title">Signature — review</div>
+          <KV rows={signatureRows(v, d.insightName)} />
         </div>
+        <div className="tint-box derived">
+          <div className="tint-title">Derived <span className="muted small">(computed on save)</span></div>
+          <KV rows={derivedRows(v, tierBasisLabel(q as { level?: number | null; class_override?: number | null; class: number }))} />
+        </div>
+        <TaggingNotes v={v} />
+      </Fold>
+      <Fold id="concepts" title="Concepts & pattern" summary={[d.concepts.filter((c) => Number(c.involvement) === 1).map((c) => c.concept_id).join(', '), d.pattern?.pattern_id].filter(Boolean).join(' · ') || 'none'}>
         <KV one rows={[
-          { k: 'Chapter', v: d.topic ? <>{d.topic.cms_chapters?.name ?? ''} <Id>{d.topic.chapter_id}</Id></> : q.chapter_id },
-          { k: 'Topic', v: d.topic ? <>{d.topic.name} <Id>{d.topic.topic_id}</Id></> : (v.topic_id ?? q.topic_id) },
-          { k: 'Class', v: `${q.class}${q.class_override ? ` (shown in class ${q.class_override})` : ''}` },
           { k: 'Typical set', v: d.set ? `${d.set.typical_set_id} · ${d.set.name}${d.set.status === 'proposed' ? ' · PROPOSED (not approved)' : ''}` : '—' },
           { k: 'Pattern', v: d.pattern ? `${d.pattern.pattern_id} · ${d.pattern.name}${d.pattern.status === 'proposed' ? ' · PROPOSED (not approved)' : ''}` : '—' },
-          { k: 'Clone batch', v: q.clone_batch_id ?? '—' },
-          { k: 'Duration', v: v.duration_s ? `${v.duration_s} s` : '—' },
-          ...(q.placement_note ? [{ k: 'Placement note', v: q.placement_note }] : []),
         ]} />
-      </Section>
-
-      {isCurrent && d.flags && <PendingBanners f={d.flags} gold={q.bank === 'gold'} />}
-      <div className="tint-box signature">
-        <div className="tint-title">Signature — review</div>
-        <KV rows={signatureRows(v, d.insightName)} />
-      </div>
-      <div className="tint-box derived">
-        <div className="tint-title">Derived <span className="muted small">(computed on save)</span></div>
-        <KV rows={derivedRows(v, tierBasisLabel(q as { level?: number | null; class_override?: number | null; class: number }))} />
-      </div>
-
-      <Section title="Concepts · involvement (main 1.0 · secondary 0.5 · minor 0.2)">
+        <div className="eyebrow">Concepts · involvement (main 1.0 · secondary 0.5 · minor 0.2)</div>
         {d.concepts.length === 0 ? <div className="muted small">None.</div> : (
           <ul className="plain small">
             {[...d.concepts].sort((a, b) => a.part_label.localeCompare(b.part_label) || b.involvement - a.involvement).map((c) => (
@@ -197,57 +204,90 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
             ))}
           </ul>
         )}
-      </Section>
-
+      </Fold>
+      {sources}
+      <WarningsFold n={pendingCount(d)}>{isCurrent && d.flags ? <PendingBanners f={d.flags} gold={q.bank === 'gold'} /> : null}</WarningsFold>
+      {history}
       </>}
-      <details className="background-fold">
-        <summary className="background-divider"><span>Background — tagging, sources, history</span></summary>
-        <div className="background">
-          <Section title={`Tagging${v.tagged_by ? ` (by ${v.tagged_by})` : ''}`}>
-            {v.tagging_summary && <div className="small prewrap">{v.tagging_summary}</div>}
-            {v.tagging_why && Object.keys(v.tagging_why).length > 0 ? (
-              <ul className="plain small">{Object.entries(v.tagging_why).map(([k, w]) => <li key={k}><strong>{k}</strong> <span className="muted">({w.confidence})</span>: {w.why}</li>)}</ul>
-            ) : !v.tagging_summary && <div className="muted small">No tagging notes.</div>}
-            {v.author_notes && <div className="small"><span className="muted">Author notes:</span> {v.author_notes}</div>}
-          </Section>
-          {d.gold && (
-            <Section title="Gold set">
-              <KV rows={[
-                { k: 'Use', v: d.gold.use === 'prompt_example' ? 'Prompt example' : 'Test only' },
-                ...(d.gold.old_qid ? [{ k: 'Old IDs', v: d.gold.old_qid }] : []),
-                ...(d.gold.review_verdict ? [{ k: 'Verdict', v: d.gold.review_verdict }] : []),
-              ]} />
-              {d.gold.final_reasoning && <div className="small prewrap"><span className="muted">Final reasoning:</span> {d.gold.final_reasoning}</div>}
-              {d.gold.review_notes && <div className="small prewrap"><span className="muted">Review notes:</span> {d.gold.review_notes}</div>}
-            </Section>
-          )}
-          <Section title="Source refs (internal, never published)">
-            {d.refs.length === 0 ? <div className="muted small">None.</div> : <Refs refs={d.refs} />}
-            <BookCheck versionId={d.version.version_id} bank={d.question.bank} />
-          </Section>
-          <Section title="Versions">
-            <ul className="plain small">
-              {d.versions.map((x) => (
-                <li key={x.version_no}>
-                  {x.version_no === v.version_no ? <strong>v{x.version_no}</strong> : <button className="link" onClick={() => onVersion(x.version_no === q.current_version ? null : x.version_no)}>v{x.version_no}</button>}
-                  {' '}· {STATUS_LABEL[x.status] ?? x.status} · {x.created_from} · {new Date(x.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                  {x.edited_at && <span className="muted"> · edited</span>}
-                  {x.version_no !== v.version_no && <> · <button className="link" onClick={() => setCompare(compare === x.version_no ? null : x.version_no)}>{compare === x.version_no ? 'hide comparison' : `compare with v${v.version_no}`}</button></>}
-                </li>
-              ))}
-            </ul>
-            {compare !== null && <Compare id={q.question_id} a={compare} b={v.version_no} />}
-          </Section>
-          <Section title="Audit log">
-            {d.reviews.length === 0 ? <div className="muted small">Nothing logged yet.</div> : (
-              <ul className="plain small">{d.reviews.map((r) => (
-                <li key={r.review_id}>{new Date(r.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} {r.target_id.split(' ')[1] ? ` · ${r.target_id.split(' ')[1]}` : ''} · {ACTION_LABEL[r.action] ?? r.action.replace(/_/g, ' ')} · {r.by_label}{r.reason ? <span className="muted"> — {r.reason}</span> : null}{r.action === 'import_update' && r.field_diff ? <span className="muted"> ({Object.entries(r.field_diff as Record<string, { before: unknown; after: unknown }>).map(([k, x]) => `${k} ${String(x.before ?? '—')} → ${String(x.after ?? '—')}`).join(', ')})</span> : null}</li>
-              ))}</ul>
-            )}
-          </Section>
-        </div>
-      </details>
     </div>
+  );
+}
+
+/** Pending flags that explain a blocked approval (shown in Warnings). */
+function pendingCount(d: QuestionDetailData): number {
+  const f = d.flags;
+  if (!f) return 0;
+  const gold = d.question.bank === 'gold';
+  return (f.originality_pending ? 1 : 0) + (!gold && f.image_pending ? 1 : 0) + (!gold && f.attributes_pending ? 1 : 0);
+}
+
+/** Warnings: review warnings (never block) and the pending flags (they block approval). */
+export function WarningsFold({ n, children }: { n: number; children: ReactNode }) {
+  return <Fold id="warnings" title="Warnings" tone={n ? 'warn' : undefined} summary={n ? <span className="warn-text">{n}</span> : 'none'}>{n ? children : <div className="muted small">None.</div>}</Fold>;
+}
+
+function TaggingNotes({ v }: { v: QuestionDetailData['version'] }) {
+  return (
+    <Section title={`Tagging${v.tagged_by ? ` (by ${v.tagged_by})` : ''}`}>
+      {v.tagging_summary && <div className="small prewrap">{v.tagging_summary}</div>}
+      {v.tagging_why && Object.keys(v.tagging_why).length > 0 ? (
+        <ul className="plain small">{Object.entries(v.tagging_why).map(([k, w]) => <li key={k}><strong>{k}</strong> <span className="muted">({w.confidence})</span>: {w.why}</li>)}</ul>
+      ) : !v.tagging_summary && <div className="muted small">No tagging notes.</div>}
+      {v.author_notes && <div className="small"><span className="muted">Author notes:</span> {v.author_notes}</div>}
+    </Section>
+  );
+}
+
+/** Sources & originality: source refs (citations only), the Mac book check, and the gold record. */
+function SourcesFold({ d, children }: { d: QuestionDetailData; children?: ReactNode }) {
+  return (
+    <Fold id="sources" title="Sources & originality" summary={`${d.refs.length} ref${d.refs.length === 1 ? '' : 's'}${d.flags?.originality_pending ? ' · originality pending' : ''}`}>
+      {children}
+      <Section title="Source refs (internal, never published)">
+        {d.refs.length === 0 ? <div className="muted small">None.</div> : <Refs refs={d.refs} />}
+        <BookCheck versionId={d.version.version_id} bank={d.question.bank} />
+      </Section>
+      {d.gold && (
+        <Section title="Gold set">
+          <KV rows={[
+            { k: 'Use', v: d.gold.use === 'prompt_example' ? 'Prompt example' : 'Test only' },
+            ...(d.gold.old_qid ? [{ k: 'Old IDs', v: d.gold.old_qid }] : []),
+            ...(d.gold.review_verdict ? [{ k: 'Verdict', v: d.gold.review_verdict }] : []),
+          ]} />
+          {d.gold.final_reasoning && <div className="small prewrap"><span className="muted">Final reasoning:</span> {d.gold.final_reasoning}</div>}
+          {d.gold.review_notes && <div className="small prewrap"><span className="muted">Review notes:</span> {d.gold.review_notes}</div>}
+        </Section>
+      )}
+    </Fold>
+  );
+}
+
+/** History: versions (with compare) and the audit log. */
+function HistoryFold({ d, compare, setCompare, onVersion }: { d: QuestionDetailData; compare: number | null; setCompare: (n: number | null) => void; onVersion: (v: number | null) => void }) {
+  const q = d.question, v = d.version;
+  return (
+    <Fold id="history" title="History" summary={`${d.versions.length} version${d.versions.length === 1 ? '' : 's'} · ${d.reviews.length} change${d.reviews.length === 1 ? '' : 's'}`}>
+      <Section title="Versions">
+        <ul className="plain small">
+          {d.versions.map((x) => (
+            <li key={x.version_no}>
+              {x.version_no === v.version_no ? <strong>v{x.version_no}</strong> : <button className="link" onClick={() => onVersion(x.version_no === q.current_version ? null : x.version_no)}>v{x.version_no}</button>}
+              {' '}· {STATUS_LABEL[x.status] ?? x.status} · {x.created_from} · {new Date(x.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+              {x.edited_at && <span className="muted"> · edited</span>}
+              {x.version_no !== v.version_no && <> · <button className="link" onClick={() => setCompare(compare === x.version_no ? null : x.version_no)}>{compare === x.version_no ? 'hide comparison' : `compare with v${v.version_no}`}</button></>}
+            </li>
+          ))}
+        </ul>
+        {compare !== null && <Compare id={q.question_id} a={compare} b={v.version_no} />}
+      </Section>
+      <Section title="Audit log">
+        {d.reviews.length === 0 ? <div className="muted small">Nothing logged yet.</div> : (
+          <ul className="plain small">{d.reviews.map((r) => (
+            <li key={r.review_id}>{new Date(r.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} {r.target_id.split(' ')[1] ? ` · ${r.target_id.split(' ')[1]}` : ''} · {ACTION_LABEL[r.action] ?? r.action.replace(/_/g, ' ')} · {r.by_label}{r.reason ? <span className="muted"> — {r.reason}</span> : null}{r.action === 'import_update' && r.field_diff ? <span className="muted"> ({Object.entries(r.field_diff as Record<string, { before: unknown; after: unknown }>).map(([k, x]) => `${k} ${String(x.before ?? '—')} → ${String(x.after ?? '—')}`).join(', ')})</span> : null}</li>
+          ))}</ul>
+        )}
+      </Section>
+    </Fold>
   );
 }
 
@@ -353,6 +393,7 @@ function Actions({ d, onEdit, onChanged, command, onAdvance, extra, fixes }: { d
   const viaKey = useRef(false);
   const mounted = useRef(Date.now());
   const q = d.question, v = d.version;
+  const { edit, setMode } = useViewPrefs();
   const [overrides, setOverrides] = useState<{ field: string; status: string }[]>([]);
   useEffect(() => {
     setCheck(null); setOverride(false); latestOriginality(v.version_id).then(setCheck).catch(() => setCheck(null));
@@ -400,20 +441,23 @@ function Actions({ d, onEdit, onChanged, command, onAdvance, extra, fixes }: { d
       </div>
     );
   }
+  const gen = q.bank === 'production' && q.subject === 'math';
+  const moreItems = [
+    v.status === 'draft' && { key: 'flag', label: 'Needs review…', title: 'F', run: () => { viaKey.current = false; setAsk(ask === 'flag' ? null : 'flag'); } },
+    v.status === 'in_review' && { key: 'clear', label: '⚑ Needs review · clear', title: 'Clear the Needs review flag (back to draft)', run: () => run(() => setStatus(q.question_id, v.version_no, 'withdraw', null)) },
+    open && { key: 'reject', label: 'Reject…', title: 'R', run: () => { viaKey.current = false; setAsk(ask === 'reject' ? null : 'reject'); } },
+    gen && { key: 'gen', label: 'Generate similar…', title: 'Open the generator with this question', run: () => { location.hash = `#/generate?q=${encodeURIComponent(q.question_id)}`; } },
+  ].filter((x): x is { key: string; label: string; title: string; run: () => void } => !!x);
   return (
     <div className="actions">
       {onEdit && <button className="secondary" onClick={onEdit}>Edit</button>}
-      {v.status === 'draft' && <button className="secondary flag" disabled={busy} onClick={() => { viaKey.current = false; setAsk(ask === 'flag' ? null : 'flag'); }} title="F">Needs review…</button>}
-      {v.status === 'in_review' && <button className="secondary flag on" disabled={busy} title="Clear the Needs review flag (back to draft)" onClick={() => run(() => setStatus(q.question_id, v.version_no, 'withdraw', null))}>⚑ Needs review · clear</button>}
-      {open && <>
-        <button className={`approve ${blockers.length ? 'blocked' : ''}`} disabled={busy || blockers.length > 0} aria-disabled={busy || blockers.length > 0} title={blockers.length ? `Can't approve yet: ${blockers.join('; ')}` : 'A'} onClick={() => { viaKey.current = false; approve(); }}>Approve{nearCopy ? '…' : ''}</button>
-        <button className="reject" disabled={busy} title="R" onClick={() => { viaKey.current = false; setAsk(ask === 'reject' ? null : 'reject'); }}>Reject…</button>
-      </>}
+      {open && <button className={`approve ${blockers.length ? 'blocked' : ''}`} disabled={busy || blockers.length > 0} aria-disabled={busy || blockers.length > 0} title={blockers.length ? `Can't approve yet: ${blockers.join('; ')}` : 'A'} onClick={() => { viaKey.current = false; approve(); }}>Approve{nearCopy ? '…' : ''}</button>}
+      {v.status === 'in_review' && <span className="tag flag-on" title="Flagged Needs review">⚑ Needs review</span>}
+      {moreItems.length > 0 && <MoreMenu items={moreItems} busy={busy} />}
       {open && blockers.length > 0 && <span className="muted small blockers">Approve is off until: {blockers.join(' · ')}</span>}
-      {open && fixes}
+      {open && fixes && (edit ? fixes : <span className="muted small read-hint"><span className="amber-dot" aria-hidden /> Proposals to decide: switch to <button className="link small" onClick={() => setMode('edit')}>Edit</button></span>)}
       {v.status === 'approved' && <span className="muted small">Approved. Edit makes a new version (a typo fix keeps this one).</span>}
       {v.status === 'rejected' && <span className="muted small">Rejected. Edit to make a new version.</span>}
-      {q.bank === 'production' && q.subject === 'math' && <a className="small" href={`#/generate?q=${encodeURIComponent(q.question_id)}`}>Generate similar</a>}
       {ask === 'flag' && <Reason label="Needs review: note (optional; shown in the Review tab)" optional value={reason} set={setReason} busy={busy} go={() => run(() => setStatus(q.question_id, v.version_no, 'submit', reason.trim() || null))} cancel={() => { viaKey.current = false; setAsk(null); }} />}
       {ask === 'reject' && <Reason label="Why reject it? (required; kept with the version and shown in the Review tab)" value={reason} set={setReason} busy={busy} go={() => run(() => setStatus(q.question_id, v.version_no, 'reject', reason))} cancel={() => { viaKey.current = false; setAsk(null); }} />}
       {ask === 'override' && (
@@ -427,6 +471,26 @@ function Actions({ d, onEdit, onChanged, command, onAdvance, extra, fixes }: { d
       )}
       {err && <div className="error small">{err}</div>}
     </div>
+  );
+}
+
+/** "More ▾": the less frequent actions (Needs review, Reject, Generate similar…). Escape or a click outside closes it. */
+function MoreMenu({ items, busy }: { items: { key: string; label: string; title: string; run: () => void }[]; busy: boolean }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  return (
+    <span className="more-menu" ref={box}>
+      <button type="button" className="secondary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>More ▾</button>
+      {open && <div className="more-list" role="menu">{items.map((i) => (
+        <button key={i.key} type="button" role="menuitem" disabled={busy} title={i.title} onClick={() => { setOpen(false); i.run(); }}>{i.label}</button>))}</div>}
+    </span>
   );
 }
 
@@ -563,7 +627,7 @@ function PendingFixes({ d, x, onDone }: { d: QuestionDetailData; x: ScienceDetai
   const refs = [...new Set([...(x.version.misconception_row_id ? [`${x.version.misconception_row_id} #${x.version.misconception_item_no}`] : []), ...x.wrongItems.values()])];
   const items = refs.map((r) => { const [rowId, no] = r.split(' #'); return itemOf(rowId!, Number(no)); }).filter((i): i is NonNullable<typeof i> => !!i && i.status === 'needs_review');
   const setting = d.setting && d.setting.status !== 'active' ? d.setting : null;
-  const toLinks = () => document.querySelector('.tint-box.linked')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const toLinks = () => { openFold('detail:concepts'); setTimeout(() => document.querySelector('.tint-box.linked')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); };
   if (!proposed && !(noPrimary && rejected.length) && !items.length && !setting) return null;
   return (
     <div className="pending-fixes small" aria-label="Pending proposals">
@@ -595,31 +659,33 @@ function scienceOf(d: QuestionDetailData, x: ScienceDetail) {
   return { derived, warnings: scienceWarnings({ ...sig, level: (d.question.level as number | null) ?? null, rows, derived }) };
 }
 
-function ScienceBody({ d, x, err, isCurrent, onVersion, onSaved, actions }: { d: QuestionDetailData; x: ScienceDetail | null; err: string | null; isCurrent: boolean;
-  onVersion: (v: number | null) => void; onSaved: () => void; actions: ReactNode }) {
+function ScienceBody({ d, x, err, isCurrent, onVersion, onSaved, actions, history }: { d: QuestionDetailData; x: ScienceDetail | null; err: string | null; isCurrent: boolean;
+  onVersion: (v: number | null) => void; onSaved: () => void; actions: ReactNode; history: ReactNode }) {
   const { question: q, version: v } = d;
+  const { edit, setMode } = useViewPrefs();
   const itemText = (r: string | null, n: number | null) => (r ? x?.items.find((i) => i.row_id === r && i.item_no === n) : undefined);
   const open = isCurrent && (v.status === 'draft' || v.status === 'in_review') && !q.retired_at;
   const vr = v as unknown as Record<string, unknown>;
   const attr = (c: (typeof SCIENCE_ATTRS)[number]['col']) => (vr[c] === null || vr[c] === undefined ? PENDING : typeof vr[c] === 'boolean' ? (vr[c] ? 'yes' : 'no') : String(vr[c]));
   const subj = subjectOfChapter(q.chapter_id);
-  // Order (Sambit, 14 Nov 2026): actions · preview · explanation · misconception · safety / taught in / level and placement
-  // · the boxes (attributes pending · linked content · attributes) · background (folded, shared with Math)
+  // Clean reading view §4: actions · preview (+ safety) · folded Solution 1 (open) · Hints · Image · Attributes · Linked content
+  // · Sources & originality · Warnings · History. Every field of the earlier layout is in one of the folds.
   const hasCites = !!x && (x.citations.length > 0 || !!x.version.confidence);
   const yn = (b: boolean | null | undefined) => (b === null || b === undefined ? '—' : b ? 'yes' : 'no');
   const sci = x ? scienceOf(d, x) : null;
+  const sol1 = d.solutions.find((s) => s.slot === 1)?.text;
+  const primary = x?.links.find((l) => l.rank === 'primary');
+  const nWarn = (sci?.warnings.length ?? 0) + pendingCount(d);
   return (
     <>
       {!isCurrent && <div className="notice small">You're looking at an older version. <button className="link" onClick={() => onVersion(null)}>Show current (v{q.current_version})</button></div>}
       {actions}
       {err && <p className="error small">Couldn't load the linked content: {err}</p>}
-      {isCurrent && imagePanelOf(d, onSaved)}
 
       <div className="preview">
         <div className="eyebrow">Preview (as the child sees it){x?.version.display_format ? ` · ${x.version.display_format}` : ''}</div>
         <div className="stem">{v.text}</div>
         {v.image_path && <FigureImage path={v.image_path} alt={v.figure_description ?? 'Figure'} />}
-        {v.figure_description && !isCurrent && <div className="figure small prewrap"><span className="tag">{IMAGE_STATUS_LABEL[v.image_status ?? 'needs_image'] ?? 'Image'}</span> {v.figure_description}</div>}
         {v.format === 'Typed-time' && <div className="typed small"><TimeBoxes value={v.correct ?? ''} /> <span className="muted">Typed-time · answer {v.correct}{v.accepted?.length ? `; also accepted: ${v.accepted.join(', ')}` : ''}</span></div>}
         <div className="options">
           {d.options.filter((o) => o.part_label === '').map((o) => (
@@ -629,81 +695,99 @@ function ScienceBody({ d, x, err, isCurrent, onVersion, onSaved, actions }: { d:
           ))}
         </div>
       </div>
-      <Section title="Solution 1">{d.solutions.find((s) => s.slot === 1)?.text ? <div className="small prewrap">{d.solutions.find((s) => s.slot === 1)!.text}</div>
-        : <div className="small warn-text">Empty: approval needs the answer + short reasoning from its content rows.</div>}</Section>
-      {x && (x.version.misconception_row_id || x.version.misconception_targeted || x.version.misconception_targeted_legacy) && <Section title="Misconception targeted">
-        {x.version.misconception_row_id ? <div className="small">{itemText(x.version.misconception_row_id, x.version.misconception_item_no)?.text ?? '—'}{' '}
-          {itemText(x.version.misconception_row_id, x.version.misconception_item_no)?.status === 'needs_review' && <span className="tag proposed">Needs review</span>}
-          <span className="mono muted small">{x.version.misconception_row_id} #{x.version.misconception_item_no}</span></div>
-          : x.version.misconception_targeted ? <div className="small">{x.version.misconception_targeted} <span className="tag mismatch">Free text</span></div>
-          : <div className="muted small">None.</div>}
-        {x.version.misconception_targeted_legacy && <div className="muted small">Before 16 Nov: “{x.version.misconception_targeted_legacy}”</div>}
-      </Section>}
-      {x?.version.safety_note && <Section title="Safety note"><div className="small banner safety">{x.version.safety_note}</div></Section>}
-      {hasCites && <Section title="Taught in (citations)">
-        {x!.citations.length > 0 && <ul className="plain small">{x!.citations.map((c, i) => (
-          <li key={i}>{c.for_row_id && <span className="mono muted">{c.for_row_id}: </span>}{x!.sources.get(c.source_id)?.title ?? c.source_id}, p.{c.page_from}{c.page_to !== c.page_from ? `–${c.page_to}` : ''}
-            {/^Claude-added/.test(c.raw) && <span className="muted"> (Claude-added, extends this page)</span>}</li>))}</ul>}
-        {x!.version.confidence && <div className="muted small">Confidence: {x!.version.confidence}</div>}
-      </Section>}
-      <Section title="Level / class and placement">
-        <KV one rows={[
-          { k: 'Level (class)', v: q.level ? `${q.level} (written for class ${q.level})` : '—' },
-          { k: 'Class', v: String(q.class) },
-          { k: 'Chapter', v: d.topic ? <>{d.topic.cms_chapters?.name ?? ''} <Id>{d.topic.chapter_id}</Id></> : q.chapter_id },
-          { k: 'Topic', v: d.topic ? <>{d.topic.name} <Id>{d.topic.topic_id}</Id></> : q.topic_id },
-        ]} />
-      </Section>
+      {x?.version.safety_note && <div className="small banner safety">{x.version.safety_note}</div>}
 
-      {isCurrent && d.flags && <PendingBanners f={d.flags} gold={q.bank === 'gold'} />}
-      <div className="tint-box linked">
-        <div className="tint-title">Linked content{x ? ` · ${x.links.filter((l) => l.role === 'direct').length} direct · ${x.links.filter((l) => l.role === 'supporting').length} supporting` : ''}
-          <span className="muted small"> · weights: primary 1.0 · secondary 0.5 · supporting 0</span></div>
-        {!x ? <div className="muted small">Loading…</div> : x.links.length === 0 ? <div className="muted small">No content rows linked.</div> : (
-          <ul className="plain linked-rows">
-            {x.links.map((l) => (
-              <li key={l.row_id} className={`linked-row ${l.role}`}>
-                <div className="small"><span className={`tag role-${l.role} rank-${l.rank}${l.rank_proposed ? ' rank-proposed' : ''}`} title={l.role === 'direct' ? 'tests this row' : 'uses it as background'}>{rankLabel(l)}</span>
-                  {l.row && <> <span className="muted">{l.row.type} · {l.row.chapter_role} · {l.row.source === 'Claude-added' ? <span className="tag claude">Claude-added</span> : `Book · ${l.row.found_in === 'Both' ? 'NCERT + DAV' : l.row.found_in === 'DAV only' ? 'DAV' : l.row.found_in ?? '—'}`}</span>
-                    {l.row.question_use !== 'OK' && <span className="tag use">{l.row.question_use}</span>}</>}
-                  {' '}<a className="small" href={browseHash({ subject: subj, cls: String(l.row?.row_class ?? 'all'), topic: l.row?.topic_id ?? q.topic_id, row: l.row_id, q: q.question_id, tab: 'content' })}><Id>{l.row_id}</Id></a></div>
-                {l.row ? <div className="linked-text">{l.row.content}</div> : <div className="muted small">Row not found.</div>}
-                {(x.items.filter((i) => i.row_id === l.row_id && i.status !== 'retired')).map((i) => (
-                  <div key={i.item_no} className="small"><span className="muted">Misconception</span> <span className="mono muted">#{i.item_no}</span> {i.text}
-                    {i.status === 'needs_review' && <span className="tag proposed">Needs review</span>}</div>))}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {open && x && <ScienceReview key={`${v.version_id}-${x.links.map((l) => l.rank + l.rank_proposed).join()}-${x.version.misconception_row_id}`} questionId={q.question_id} versionNo={v.version_no} versionId={v.version_id} status={v.status} x={x}
-        options={d.options.filter((o) => o.part_label === '')} solution1={d.solutions.find((s) => s.slot === 1)?.text ?? null} onSaved={onSaved}
-        derived={sci?.derived ?? null} warnings={sci?.warnings ?? []} />}
-
-      {/* Q30 (0042): Science attributes in form order; derived values read-only; Q31 warnings never block */}
-      <div className="tint-box signature">
-        <div className="tint-title">Attributes{d.flags?.attributes_pending ? <span className="muted small"> · pending</span> : ''}</div>
-        <KV rows={[
-          { k: 'Science question type', v: x?.version.science_question_type ? `${x.version.science_question_type} · ${SCIENCE_QUESTION_TYPES[x.version.science_question_type as 1]}` : <span className="warn-text">Not set (needed to approve)</span> },
-          { k: 'Setting', v: d.setting ? <SettingDecide setting={d.setting} onDone={onSaved} /> : <span className="muted">bare (no setting)</span> },
-          { k: 'Setting familiarity', v: x?.version.setting_familiarity ?? '—' },
-          { k: 'Hidden idea', v: yn(x?.version.has_hidden_idea) },
-          { k: 'Experiment', v: yn(x?.version.has_experiment) },
-          ...SCIENCE_ATTRS.map((a) => ({ k: a.k, v: attr(a.col) })),
-          { k: 'Level (class)', v: q.level ?? '—' },
-          { k: 'Old tier (legacy)', v: <span className="muted" title="The authored L1–L3 tier is retired (Q27); kept read-only">{x?.version.science_tier_legacy ?? x?.version.level_tier ?? '—'}</span> },
-        ]} />
-      </div>
-      {sci && <div className="tint-box derived">
-        <div className="tint-title">Derived <span className="muted small">· read-only</span></div>
-        <ScienceDerivedKV d={sci.derived} storedTier={(v as unknown as { tier: string | null }).tier ?? null} />
-      </div>}
-      {sci && sci.warnings.length > 0 && <div className="tint-box warn-box">
-        <div className="tint-title">Review warnings <span className="muted small">· never block approval</span></div>
-        <ul className="small">{sci.warnings.map((w, i) => <li key={i} className="warn">{w}</li>)}</ul>
-      </div>}
-
+      <Fold id="solution" byDefault title="Solution 1" summary={sol1 ? null : <span className="warn-text">empty</span>}>
+        {sol1 ? <div className="small prewrap">{sol1}</div> : <div className="small warn-text">Empty: approval needs the answer + short reasoning from its content rows.</div>}
+      </Fold>
+      <Fold id="hints" title="Hints" summary={d.hints.length ? `${d.hints.length}` : 'none'}>
+        {d.hints.length ? <ol className="hints small">{d.hints.map((h) => <li key={h.level} className="prewrap">{h.text}</li>)}</ol> : <div className="muted small">None.</div>}
+      </Fold>
+      <Fold id="image" title="Image" summary={v.image_status ? IMAGE_STATUS_LABEL[v.image_status] ?? v.image_status : 'none'}>
+        {isCurrent ? imagePanelOf(d, onSaved) : v.figure_description ? <div className="figure small prewrap"><span className="tag">{IMAGE_STATUS_LABEL[v.image_status ?? 'needs_image'] ?? 'Image'}</span> {v.figure_description}</div> : <div className="muted small">No figure.</div>}
+      </Fold>
+      <Fold id="attributes" title="Attributes" summary={d.flags?.attributes_pending && q.bank === 'production' ? <span className="warn-text">pending</span>
+        : [x?.version.science_question_type && `Type ${x.version.science_question_type}`, sci?.derived.tier, d.setting ? d.setting.name : 'bare'].filter(Boolean).join(' · ')}>
+        {/* Q30 (0042): Science attributes in form order; derived values read-only */}
+        <div className="tint-box signature">
+          <div className="tint-title">Attributes{d.flags?.attributes_pending ? <span className="muted small"> · pending</span> : ''}</div>
+          <KV rows={[
+            { k: 'Science question type', v: x?.version.science_question_type ? `${x.version.science_question_type} · ${SCIENCE_QUESTION_TYPES[x.version.science_question_type as 1]}` : <span className="warn-text">Not set (needed to approve)</span> },
+            { k: 'Setting', v: d.setting ? <SettingDecide setting={d.setting} onDone={onSaved} /> : <span className="muted">bare (no setting)</span> },
+            { k: 'Setting familiarity', v: x?.version.setting_familiarity ?? '—' },
+            { k: 'Hidden idea', v: yn(x?.version.has_hidden_idea) },
+            { k: 'Experiment', v: yn(x?.version.has_experiment) },
+            ...SCIENCE_ATTRS.map((a) => ({ k: a.k, v: attr(a.col) })),
+            { k: 'Level (class)', v: q.level ?? '—' },
+            { k: 'Old tier (legacy)', v: <span className="muted" title="The authored L1–L3 tier is retired (Q27); kept read-only">{x?.version.science_tier_legacy ?? x?.version.level_tier ?? '—'}</span> },
+          ]} />
+        </div>
+        {sci && <div className="tint-box derived">
+          <div className="tint-title">Derived <span className="muted small">· read-only</span></div>
+          <ScienceDerivedKV d={sci.derived} storedTier={(v as unknown as { tier: string | null }).tier ?? null} />
+        </div>}
+        <Section title="Level / class and placement">
+          <KV one rows={[
+            { k: 'Level (class)', v: q.level ? `${q.level} (written for class ${q.level})` : '—' },
+            { k: 'Class', v: String(q.class) },
+            { k: 'Chapter', v: d.topic ? <>{d.topic.cms_chapters?.name ?? ''} <Id>{d.topic.chapter_id}</Id></> : q.chapter_id },
+            { k: 'Topic', v: d.topic ? <>{d.topic.name} <Id>{d.topic.topic_id}</Id></> : q.topic_id },
+          ]} />
+        </Section>
+        <TaggingNotes v={v} />
+      </Fold>
+      <Fold id="concepts" title="Linked content" summary={!x ? '…' : `${primary ? `main row ${primary.row_id}${primary.rank_proposed ? ' (proposed)' : ''} · ` : ''}${x.links.filter((l) => l.role === 'direct').length} direct${x.links.some((l) => l.role === 'supporting') ? ` · ${x.links.filter((l) => l.role === 'supporting').length} supporting` : ''}`}>
+        {x && (x.version.misconception_row_id || x.version.misconception_targeted || x.version.misconception_targeted_legacy) && <Section title="Misconception targeted">
+          {x.version.misconception_row_id ? <div className="small">{itemText(x.version.misconception_row_id, x.version.misconception_item_no)?.text ?? '—'}{' '}
+            {itemText(x.version.misconception_row_id, x.version.misconception_item_no)?.status === 'needs_review' && <span className="tag proposed">Needs review</span>}
+            <span className="mono muted small">{x.version.misconception_row_id} #{x.version.misconception_item_no}</span></div>
+            : x.version.misconception_targeted ? <div className="small">{x.version.misconception_targeted} <span className="tag mismatch">Free text</span></div>
+            : <div className="muted small">None.</div>}
+          {x.version.misconception_targeted_legacy && <div className="muted small">Before 16 Nov: “{x.version.misconception_targeted_legacy}”</div>}
+        </Section>}
+        <div className="tint-box linked">
+          <div className="tint-title">Linked content{x ? ` · ${x.links.filter((l) => l.role === 'direct').length} direct · ${x.links.filter((l) => l.role === 'supporting').length} supporting` : ''}
+            <span className="muted small"> · weights: primary 1.0 · secondary 0.5 · supporting 0</span></div>
+          {!x ? <div className="muted small">Loading…</div> : x.links.length === 0 ? <div className="muted small">No content rows linked.</div> : (
+            <ul className="plain linked-rows">
+              {x.links.map((l) => (
+                <li key={l.row_id} className={`linked-row ${l.role}`}>
+                  <div className="small"><span className={`tag role-${l.role} rank-${l.rank}${l.rank_proposed ? ' rank-proposed' : ''}`} title={l.role === 'direct' ? 'tests this row' : 'uses it as background'}>{rankLabel(l)}</span>
+                    {l.row && <> <span className="muted">{l.row.type} · {l.row.chapter_role} · {l.row.source === 'Claude-added' ? <span className="tag claude">Claude-added</span> : `Book · ${l.row.found_in === 'Both' ? 'NCERT + DAV' : l.row.found_in === 'DAV only' ? 'DAV' : l.row.found_in ?? '—'}`}</span>
+                      {l.row.question_use !== 'OK' && <span className="tag use">{l.row.question_use}</span>}</>}
+                    {' '}<a className="small" href={browseHash({ subject: subj, cls: String(l.row?.row_class ?? 'all'), topic: l.row?.topic_id ?? q.topic_id, row: l.row_id, q: q.question_id, tab: 'content' })}><Id>{l.row_id}</Id></a></div>
+                  {l.row ? <div className="linked-text">{l.row.content}</div> : <div className="muted small">Row not found.</div>}
+                  {(x.items.filter((i) => i.row_id === l.row_id && i.status !== 'retired')).map((i) => (
+                    <div key={i.item_no} className="small"><span className="muted">Misconception</span> <span className="mono muted">#{i.item_no}</span> {i.text}
+                      {i.status === 'needs_review' && <span className="tag proposed">Needs review</span>}</div>))}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {open && x && (edit ? <ScienceReview key={`${v.version_id}-${x.links.map((l) => l.rank + l.rank_proposed).join()}-${x.version.misconception_row_id}`} questionId={q.question_id} versionNo={v.version_no} versionId={v.version_id} status={v.status} x={x}
+          options={d.options.filter((o) => o.part_label === '')} solution1={sol1 ?? null} onSaved={onSaved}
+          derived={sci?.derived ?? null} warnings={sci?.warnings ?? []} />
+          : <div className="muted small read-hint">Review the links, ranks, type and misconception: switch to <button className="link small" onClick={() => setMode('edit')}>Edit</button></div>)}
+      </Fold>
+      <SourcesFold d={d}>{hasCites && <>
+        <Section title="Taught in (citations)">
+          {x!.citations.length > 0 && <ul className="plain small">{x!.citations.map((c, i) => (
+            <li key={i}>{c.for_row_id && <span className="mono muted">{c.for_row_id}: </span>}{x!.sources.get(c.source_id)?.title ?? c.source_id}, p.{c.page_from}{c.page_to !== c.page_from ? `–${c.page_to}` : ''}
+              {/^Claude-added/.test(c.raw) && <span className="muted"> (Claude-added, extends this page)</span>}</li>))}</ul>}
+          {x!.version.confidence && <div className="muted small">Confidence: {x!.version.confidence}</div>}
+        </Section></>}
+      </SourcesFold>
+      <WarningsFold n={nWarn}>
+        {/* Q31 (0042): review warnings never block approval */}
+        {sci && sci.warnings.length > 0 && <div className="tint-box warn-box">
+          <div className="tint-title">Review warnings <span className="muted small">· never block approval</span></div>
+          <ul className="small">{sci.warnings.map((w, i) => <li key={i} className="warn">{w}</li>)}</ul>
+        </div>}
+        {isCurrent && d.flags && <PendingBanners f={d.flags} gold={q.bank === 'gold'} />}
+      </WarningsFold>
+      {history}
     </>
   );
 }
+

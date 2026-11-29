@@ -16,6 +16,7 @@ import { CurriculumMap } from './Curriculum';
 import { CourseEditor, CoursesScreen } from './Courses';
 import { CloneScreen, CompareScreen, UploadScreen } from './CourseTools';
 import { configError, isAdmin, supabase } from './supabase';
+import { setPrefUser } from './viewPrefs';
 
 type Access = 'checking' | 'admin' | 'denied' | 'error';
 
@@ -30,6 +31,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    setPrefUser(session?.user.id); // clean reading view: Read / Edit, Expand and pins are remembered per user
     if (!session) return;
     setAccess('checking');
     isAdmin(session.user.id).then((ok) => setAccess(ok ? 'admin' : 'denied')).catch(() => setAccess('error'));

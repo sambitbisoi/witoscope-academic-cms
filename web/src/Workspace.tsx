@@ -22,6 +22,7 @@ import { ClassTag, LevelTag } from './Tags';
 import { MultiSelect } from './MultiSelect';
 import { clamp, Handle } from './Handle';
 import type { WalkTopic } from './scienceLogic';
+import { useViewPrefs } from './viewPrefs';
 
 type R = { subject: Subject; cls: string; strand: string | null; ch: string | null; topic: string | null; q: string | null; v: number | null; tab: 'types' | 'concepts' | 'sources' | 'content'; edit: boolean; row: string | null; chview: boolean;
   /** Q8: a catalogue item open in the right-hand pane (kind:id); a question and an item never show together */ item: string | null };
@@ -197,7 +198,9 @@ export function Workspace(r: R) {
           <input type="checkbox" checked={extra} onChange={(e) => setExtra(e.target.checked)} /> Include extra topics (lower / higher class){nExtra ? <span className="muted"> · {nExtra}</span> : null}</label>}
         {r.cls !== 'all' && <label className="check small extra-toggle" title={`Also show each topic's questions whose Level is above ${sel.length > 1 ? 'the highest selected class the topic is in' : `Class ${r.cls}`}, tagged "above class". Levels are never changed.`}>
           <input type="checkbox" checked={higher} onChange={(e) => setHigher(e.target.checked)} /> Show higher-level questions{showHigher && levels ? <span className="muted"> · {shownTopics.reduce((x, t) => x + higherOf(t), 0)}</span> : null}</label>}
-        <span className="muted small keys" title="Keyboard shortcuts in Browse">Keys: <kbd>A</kbd> approve · <kbd>R</kbd> reject · <kbd>F</kbd> needs review · <kbd>↓</kbd><kbd>↑</kbd> next / previous · <kbd>[</kbd> tree</span>
+        <span className="spacer" />
+        <ModeSwitch />
+        <KeysHelp />
       </div>
       <div className={`ws-cols ${panes.pinned ? '' : 'unpinned'} ${sciLayout ? 'sci-layout' : ''}`} style={style}>
         {panes.pinned ? <nav className="ws-tree" aria-label="Chapters and topics">{treeEl}</nav> : (
@@ -230,6 +233,48 @@ export function Workspace(r: R) {
         </>}
       </div>
     </div>
+  );
+}
+
+/** Clean reading view §1: Read / Edit (default Read; the add, edit and decide actions show only in Edit). Remembered per user. */
+export function ModeSwitch() {
+  const { mode, setMode } = useViewPrefs();
+  return (
+    <span className="seg" role="group" aria-label="Read or Edit mode">
+      {(['read', 'edit'] as const).map((m) => <button key={m} type="button" className={mode === m ? 'on' : ''} aria-pressed={mode === m}
+        title={m === 'read' ? 'Read: a clean view; actions are folded away' : 'Edit: add, edit and decide actions on the topic, rows and proposals'}
+        onClick={() => setMode(m)}>{m === 'read' ? 'Read' : 'Edit'}</button>)}
+    </span>
+  );
+}
+
+/** The keyboard shortcuts, behind "?" (Escape or a click outside closes it). */
+function KeysHelp() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  return (
+    <span className="keys-help" ref={box}>
+      <button type="button" className={`help-btn ${open ? 'on' : ''}`} aria-expanded={open} aria-label="Keyboard shortcuts" title="Keyboard shortcuts" onClick={() => setOpen(!open)}>?</button>
+      {open && <div className="info-panel keys-panel small" role="dialog" aria-label="Keyboard shortcuts in Browse">
+        <div className="eyebrow">Keyboard shortcuts in Browse</div>
+        <dl className="kv one">
+          <div><dt><kbd>A</kbd></dt><dd>Approve the open question</dd></div>
+          <div><dt><kbd>R</kbd></dt><dd>Reject… (asks why)</dd></div>
+          <div><dt><kbd>F</kbd></dt><dd>Needs review…</dd></div>
+          <div><dt><kbd>↓</kbd> <kbd>↑</kbd> (<kbd>J</kbd> <kbd>K</kbd>)</dt><dd>Next / previous question (inside an open row: that row's questions)</dd></div>
+          <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Science: previous / next in the chapter</dd></div>
+          <div><dt><kbd>[</kbd></dt><dd>Pin / unpin the topic tree</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>Close this, a popover or a reason box</dd></div>
+        </dl>
+      </div>}
+    </span>
   );
 }
 
