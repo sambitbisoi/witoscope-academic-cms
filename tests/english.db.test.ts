@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect } from '../scripts/lib/db.ts';
 import { assertLocal, LOCAL_CMS_OWNER_URL, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
 import { englishDerive, englishWarnings } from '../shared/english.ts';
+import { tierChanges } from '../scripts/lib/tier.ts';
 
 assertLocal(LOCAL_SUPERUSER_URL);
 const owner = connect(LOCAL_CMS_OWNER_URL);
@@ -267,6 +268,18 @@ describe('derived values and warnings: SQL = TS (0056)', () => {
       expect(await key(a.version_id)).toBe(await key(b.version_id));
       expect(await key(c.version_id)).not.toBe(await key(a.version_id));
       expect((await tx`select question_level, item_type_id, tier from cms.cms_question_list where version_id = ${a.version_id}`)[0]).toEqual({ question_level: 1, item_type_id: 'IT1', tier: 'School' });
+    });
+  });
+});
+
+describe('the Math tier rule leaves English alone (db:verify fix, 29 Nov)', () => {
+  it('tierChanges never judges an English version: its tier comes from its question level', async () => {
+    await inRollback(async (tx) => {
+      await seedConcepts(tx);
+      const r = await save(tx, mcq({ question_level: 5, hidden_idea: true, inhibition: 3 }));   // Super Achiever by level; the Math rule would say School
+      expect((await ver(tx, r.question_id)).tier).toBe('Super Achiever');
+      await tx.unsafe('reset role');
+      expect(await tierChanges(tx as never, [r.question_id])).toEqual([]);
     });
   });
 });
