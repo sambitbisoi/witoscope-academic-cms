@@ -36,6 +36,10 @@ export async function itemsOf(conceptIds: string[]): Promise<Item[]> {
 export async function topicConcepts(topicId: string) {
   return must<GrammarConcept[]>(await supabase.from('cms_concepts').select(CONCEPT_COLS).eq('topic_id', topicId).neq('status', 'retired').order('concept_id'));
 }
+/** Q43: the topic's retired concepts (kept, never deleted; restored from the Concepts tab in Edit mode). */
+export async function retiredConcepts(topicId: string) {
+  return must<GrammarConcept[]>(await supabase.from('cms_concepts').select(CONCEPT_COLS).eq('topic_id', topicId).eq('status', 'retired').order('concept_id'));
+}
 export async function findConcepts(text: string): Promise<GrammarConcept[]> {
   const s = text.trim().replace(/[,()*%]/g, ' ').trim();
   if (s.length < 2) return [];
@@ -76,7 +80,9 @@ export async function englishTopicData(topicId: string) {
     return { ...q, run_code: runs.find((r) => r.run_id === x?.run_id)?.run_code ?? null, regional_item_rule: x?.regional_item_rule ?? null, misconception_id: x?.misconception_id ?? null,
       warnings: w.filter((y) => y.version_id === q.version_id).map((y) => y.code), concepts: cs, flagged: cs.some((c) => allConcepts.get(c.concept_id)?.regional_flag) };
   });
-  return { questions: rows, concepts: allConcepts, topicConcepts: concepts, itemTypes: types };
+  // clean reading view (Q42): each concept's numbered items for "▸ more"; Q43: retired concepts (restore in Edit mode)
+  const [items, retired] = await Promise.all([itemsOf(concepts.map((c) => c.concept_id)), retiredConcepts(topicId)]);
+  return { questions: rows, concepts: allConcepts, topicConcepts: concepts, itemTypes: types, items, retired };
 }
 
 // ---------------------------------------------------------------- one version (detail)
@@ -138,4 +144,16 @@ export async function saveItemType(p: { action: 'create' | 'edit' | 'retire' | '
 }
 export async function settingsList() {
   return must<{ setting_id: string; name: string; subject: string; status: string }[]>(await supabase.from('cms_settings').select('setting_id, name, subject, status').neq('status', 'retired').order('name'));
+}
+
+/** Q43 (0058): add / edit / retire / restore an English concept with its misconception items (admin; audited before → after). */
+export interface ConceptSave {
+  action: 'create' | 'edit' | 'retire' | 'restore'; concept_id?: string; topic_id?: string; reason?: string | null;
+  name?: string; rule?: string; examples?: string | null; class?: number; classes?: number[]; frequency?: string | null; is_exception?: boolean | null;
+  secondary_topic_ids?: string[]; source_note?: string | null; check_notes?: string | null; notes?: string | null; aliases?: string[];
+  regional_flag?: boolean; regional_item_rule?: string | null; regional_note?: string | null; regional_other_forms?: string[];
+  items?: { item_no?: number; text: string; status: 'active' | 'retired' }[];
+}
+export async function saveGrammarConcept(p: ConceptSave): Promise<{ concept_id: string; result: string }> {
+  return must(await supabase.rpc('cms_save_grammar_concept', { p }));
 }

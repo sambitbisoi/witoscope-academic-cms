@@ -78,7 +78,8 @@ try {
     'cms_set_image_brief', 'cms_set_image', 'cms_check_image', 'cms_undo_image', 'cms_image_run_open', 'cms_image_run_claim', 'cms_image_run_item', 'cms_image_run_close', 'cms_gen_set_briefs',
     'cms_gen_config', 'cms_take_lease', 'cms_heartbeat_lease', 'cms_release_lease', 'cms_lease_state',
     'cms_reserve_keys', 'cms_close_keys', 'cms_import_key_blocks', 'cms_import_grammar_concepts', 'cms_create_strand',
-    'cms_save_item_type', 'cms_save_english_question'];  // 0056 (English E3)
+    'cms_save_item_type', 'cms_save_english_question',  // 0056 (English E3)
+    'cms_save_grammar_concept'];  // 0058 (Q43: English concepts added and edited in the CMS)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 

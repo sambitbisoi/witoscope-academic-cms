@@ -1125,3 +1125,19 @@ input.time-box { font: inherit; font-weight: 600; }
 .crow-more dl.kv.one dd { text-align: left; margin: 0; }
 .crow-actions .row-primaries { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
 .crow-actions .row-primaries button { margin-top: 0; }
+/* English (Q42–Q44) */
+.untagged { color: var(--muted); }   /* Q44: "Not tagged" is grey, not red (tags are optional: only where confident) */
+.tag.qlevel { background: var(--sig-bg); color: var(--accent); border: 1px solid var(--sig-line); margin-left: 6px; }
+.list-actions { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.list-actions button.secondary { margin-top: 0; }
+.crow-head.static { cursor: default; }
+.retired-concept { opacity: 0.75; }
+.concept-form .class-checks { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.item-edit { display: grid; gap: 6px; margin: 4px 0; padding: 0; list-style: none; }
+.item-edit li { display: flex; gap: 8px; align-items: center; }
+.item-edit li input { flex: 1; }
+.item-edit li.retired input { text-decoration: line-through; color: var(--muted); }
+.field.grow { flex: 1; }
+button.link.danger { color: var(--error); }
+.tag.qlevel, .detail-head .right { white-space: nowrap; }
+.detail-id { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 0; }

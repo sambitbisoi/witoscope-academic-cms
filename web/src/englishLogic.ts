@@ -1,4 +1,5 @@
 // English E4: pure helpers for the English screens (no React, no network). Unit-tested in tests/english-screens.test.ts.
+import { ENGLISH_LEVELS } from '../../shared/english.ts';
 
 export interface EnglishFilter {
   itemTypes: string[]; levels: string[]; tier: 'all' | 'School' | 'Achiever' | 'Super Achiever'; concept: string; regional: 'all' | 'flagged' | 'not';
@@ -74,3 +75,56 @@ export const aliasCandidates = (s: string): string[] => {
   if (!m) return [];
   return m[2] ? [`NEW-${m[1]}-C${m[2]}`] : Array.from({ length: 30 }, (_, i) => `NEW-${m[1]}-C${String(i + 1).padStart(2, '0')}`);
 };
+
+// ---------------------------------------------------------------- Q44 and Q43 (clean reading view, 29 Nov 2026)
+/** Q44: "Q-level 3 · Complex", shown next to the question's class Level (never "Level 6" alone for English). */
+export const qLevelText = (n: number | null | undefined): string | null =>
+  n === 1 || n === 2 || n === 3 || n === 4 || n === 5 ? `Q-level ${n} · ${ENGLISH_LEVELS[n]}` : null;
+
+/** Q43: the add / edit concept form as typed (strings as in the inputs). */
+export interface ConceptDraft {
+  name: string; rule: string; examples: string; cls: number; classes: number[]; frequency: '' | 'Common' | 'Less common'; exception: '' | 'Y' | 'N';
+  regionalRule: '' | 'accept_both' | 'never_test' | 'teach_uk_never_us_wrong'; regionalNote: string; otherForms: string;
+  secondary: string; sourceNote: string; notes: string; checkNotes: string; aliases: string;
+  items: { item_no?: number; text: string; status: 'active' | 'retired' }[];
+}
+export const BLANK_CONCEPT = (cls: number): ConceptDraft => ({ name: '', rule: '', examples: '', cls, classes: [cls], frequency: '', exception: '', regionalRule: '', regionalNote: '',
+  otherForms: '', secondary: '', sourceNote: '', notes: '', checkNotes: '', aliases: '', items: [{ text: '', status: 'active' }] });
+const list = (s: string) => [...new Set(s.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean))];
+
+/** A stored concept (and its items) as a draft. */
+export function draftOf(c: { name: string; rule: string | null; examples: string | null; class: number; classes: number[] | null; frequency: string | null; is_exception: boolean | null;
+  regional_item_rule: string | null; regional_note: string | null; regional_other_forms: string[] | null; secondary_topic_ids: string[] | null; source_note: string | null;
+  notes: string | null; check_notes: string | null; aliases: string[] | null }, items: { item_no: number; description: string; status: string }[]): ConceptDraft {
+  return {
+    name: c.name, rule: c.rule ?? '', examples: c.examples ?? '', cls: c.class, classes: c.classes?.length ? [...c.classes] : [c.class],
+    frequency: c.frequency === 'Common' || c.frequency === 'Less common' ? c.frequency : '', exception: c.is_exception === null ? '' : c.is_exception ? 'Y' : 'N',
+    regionalRule: (c.regional_item_rule ?? '') as ConceptDraft['regionalRule'], regionalNote: c.regional_note ?? '', otherForms: (c.regional_other_forms ?? []).join(', '),
+    secondary: (c.secondary_topic_ids ?? []).join(', '), sourceNote: c.source_note ?? '', notes: c.notes ?? '', checkNotes: c.check_notes ?? '', aliases: (c.aliases ?? []).join(', '),
+    items: [...items].sort((a, b) => a.item_no - b.item_no).map((i) => ({ item_no: i.item_no, text: i.description, status: i.status === 'retired' ? 'retired' : 'active' })),
+  };
+}
+
+/** What still stops Save (the SQL checks the same). */
+export function conceptProblems(d: ConceptDraft): string[] {
+  const out: string[] = [];
+  if (!d.name.trim()) out.push('name');
+  if (!d.rule.trim()) out.push('rule');
+  if (!d.classes.includes(d.cls)) out.push('the classes must include the first taught class');
+  if (d.items.some((i) => i.item_no === undefined && !i.text.trim() && d.items.length > 1)) out.push('an empty new misconception item (remove it or write it)');
+  if (d.items.some((i) => i.item_no !== undefined && !i.text.trim())) out.push('a misconception item has no text');
+  if (!d.items.some((i) => i.status === 'active' && i.text.trim())) out.push('at least one active misconception item');
+  if (list(d.secondary).some((t) => !/^[GMS]T\d{4}$/.test(t))) out.push('secondary topics are topic IDs (GT0001, …)');
+  return out;
+}
+
+/** The save payload (0058) of a draft; empty new items are left out. */
+export function conceptPayload(d: ConceptDraft, at: { action: 'create'; topic_id: string } | { action: 'edit'; concept_id: string }, reason: string) {
+  return {
+    ...at, reason: reason.trim() || null, name: d.name.trim(), rule: d.rule.trim(), examples: d.examples.trim() || null, class: d.cls, classes: [...new Set(d.classes)].sort((a, b) => a - b),
+    frequency: d.frequency || null, is_exception: d.exception === '' ? null : d.exception === 'Y', regional_flag: d.regionalRule !== '', regional_item_rule: d.regionalRule || null,
+    regional_note: d.regionalRule ? d.regionalNote.trim() || null : null, regional_other_forms: d.regionalRule ? list(d.otherForms) : [],
+    secondary_topic_ids: list(d.secondary).map((x) => x.toUpperCase()), source_note: d.sourceNote.trim() || null, notes: d.notes.trim() || null, check_notes: d.checkNotes.trim() || null,
+    aliases: list(d.aliases), items: d.items.filter((i) => i.item_no !== undefined || i.text.trim()).map((i) => ({ ...(i.item_no !== undefined ? { item_no: i.item_no } : {}), text: i.text.trim(), status: i.status })),
+  };
+}

@@ -18,12 +18,15 @@ import type { Chapter, QuestionDetailData, TopicReview, TopicWithStats } from '.
 import { questionDetail } from './api';
 import { CurriculumForm } from './CurriculumForms';
 import {
-  conceptPage, conceptsByIds, englishTopicData, englishVersionInfo, findConcepts, itemsOf, itemTypes, saveEnglish, settingsList, topicConcepts,
+  conceptPage, conceptsByIds, englishTopicData, englishVersionInfo, findConcepts, itemsOf, itemTypes, saveEnglish, saveGrammarConcept, settingsList, topicConcepts,
   type EnglishRow, type EnglishSave, type EnglishVersionInfo, type GrammarConcept, type Item, type ItemType,
 } from './englishApi';
-import { countsText, coverage, englishFilter, isFiltered, NO_ENGLISH_FILTER, parseList, parseTiles, resizeOptions, splitWords, type EnglishFilter } from './englishLogic';
+import { BLANK_CONCEPT, conceptPayload, conceptProblems, countsText, coverage, draftOf, englishFilter, NO_ENGLISH_FILTER, parseList, parseTiles, qLevelText, resizeOptions, splitWords, type ConceptDraft, type EnglishFilter } from './englishLogic';
+import { CRow, FiltersBar, ProposedDot, TopicHead } from './Middle';
+import { chipsOf, detailsLine, reviewText } from './viewLogic';
+import { useViewPrefs } from './viewPrefs';
 import { Id } from './Id';
-import { browseHash, statusLabel, subjectOfChapter } from './logic';
+import { browseHash, classesLabel, statusLabel, subjectOfChapter } from './logic';
 import { numbered } from '../../shared/sequence.ts';
 import { MultiSelect } from './MultiSelect';
 import { OriginFlags } from './AddQuestions';
@@ -38,51 +41,95 @@ const ruleText = (r: string | null | undefined) => (r ? REGIONAL_RULE_LABEL[r as
 
 // ================================================================ the topic view
 type Tab = 'questions' | 'concepts' | 'coverage' | 'sources';
+/** Which concept rows are open (in place, with their questions), per topic; remembered (best effort). */
+function useOpenSet(key: string) {
+  const [open, setOpenState] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(key) ?? '[]') as string[]); } catch { return new Set(); } });
+  const setOpen = (x: Set<string>) => { setOpenState(x); try { localStorage.setItem(key, JSON.stringify([...x])); } catch { /* best effort */ } };
+  return [open, setOpen] as const;
+}
+const ENG_STATUS: Record<string, string> = { draft: 'Draft', in_review: 'Needs review', approved: 'Approved', rejected: 'Rejected', retired: 'Retired' };
+
 export function EnglishTopicView({ topic, no, chapterNo, chapter, review, tab, q, reload, ceiling, higher, go, onOrder, onChanged }: {
   topic: TopicWithStats; no: string | null; chapterNo: string | null; chapter?: Chapter; review?: TopicReview; tab: string; q: string | null; reload: number;
   /** the highest selected class the topic is in (null = all classes) */ ceiling: number | null; higher: boolean;
   go: (p: { q?: string | null; v?: number | null; edit?: boolean; tab?: 'types' | 'concepts' | 'sources' | 'content' }) => void;
   onOrder: (ids: string[]) => void; onChanged: () => void;
 }) {
-  const [adding, setAdding] = useState(false);
+  const { edit } = useViewPrefs();
+  /** + Add question: false = closed, true = plain, a concept ID = with that concept central (from its row) */
+  const [adding, setAdding] = useState<boolean | string>(false);
+  /** Q43: the concept form (null id = a new concept) */
+  const [conceptForm, setConceptForm] = useState<{ id: string | null } | null>(null);
   const [data, setData] = useState<Awaited<ReturnType<typeof englishTopicData>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [f, setF] = useState<EnglishFilter>(NO_ENGLISH_FILTER);
   const [editTopic, setEditTopic] = useState(false);
+  const [showRetired, setShowRetired] = useState(false);
+  const [open, setOpen] = useOpenSet(`cms.open.${topic.topic_id}.econcepts`);
   // the English tabs reuse the URL's tab values: types → Questions, concepts → Concepts, content → Coverage, sources → sources
   const t: Tab = tab === 'concepts' ? 'concepts' : tab === 'content' ? 'coverage' : tab === 'sources' ? 'sources' : 'questions';
   useEffect(() => { setError(null); englishTopicData(topic.topic_id).then(setData).catch((e) => setError(e.message)); }, [topic.topic_id, reload]);
   const inClass = useMemo(() => (data ? data.questions.filter((x) => ceiling === null || x.effective_level <= ceiling || higher) : []), [data, ceiling, higher]);
   const shown = useMemo(() => englishFilter(inClass, f), [inClass, f]);
-  useEffect(() => { onOrder(t === 'questions' ? shown.map((x) => x.question_id) : []); }, [shown, t, onOrder]);
+  const usesOf = (cid: string) => inClass.filter((x) => x.concepts.some((k) => k.concept_id === cid))
+    .sort((a, b) => (b.concepts.find((k) => k.concept_id === cid)?.involvement ?? 0) - (a.concepts.find((k) => k.concept_id === cid)?.involvement ?? 0) || a.question_id.localeCompare(b.question_id));
+  // ↓↑: the Questions list, or (Concepts tab) the questions of the open concept rows, in order
+  const order = useMemo(() => (t === 'questions' ? shown.map((x) => x.question_id)
+    : t === 'concepts' && data ? [...new Set(data.topicConcepts.filter((c) => open.has(c.concept_id)).flatMap((c) => usesOf(c.concept_id).map((x) => x.question_id)))] : []),
+  [shown, t, data, open, inClass]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onOrder(order); }, [order, onOrder]);
   useEffect(() => () => onOrder([]), [onOrder]);
+  // a question opened from elsewhere opens its central concept's row
+  useEffect(() => {
+    if (!q || t !== 'concepts' || !data) return;
+    const x = inClass.find((y) => y.question_id === q);
+    const home = x?.concepts.find((k) => k.involvement === 1)?.concept_id;
+    if (home && !open.has(home) && !data.topicConcepts.some((c) => open.has(c.concept_id) && usesOf(c.concept_id).some((y) => y.question_id === q))) setOpen(new Set([...open, home]));
+  }, [q, t, data]); // eslint-disable-line react-hooks/exhaustive-deps
   const runs = useMemo(() => [...new Set(inClass.map((x) => x.run_code).filter((x): x is string => !!x))].sort(), [inClass]);
   const typeName = (id: string | null) => data?.itemTypes.find((x) => x.item_type_id === id)?.name ?? id ?? '—';
   const count = (pred: (x: EnglishRow) => boolean) => inClass.filter(pred).length;
   const tabBtn = (id: Tab, label: string, url: 'types' | 'concepts' | 'content' | 'sources') =>
     <button role="tab" aria-selected={t === id} className={t === id ? 'on' : ''} onClick={() => go({ tab: url })}>{label}</button>;
+  const chips = chipsOf([
+    ...f.itemTypes.map((v) => ({ key: `it${v}`, label: v === 'none' ? 'No item type' : `Item type ${v}`, active: true, clear: () => setF({ ...f, itemTypes: f.itemTypes.filter((x) => x !== v) }) })),
+    ...f.levels.map((v) => ({ key: `lv${v}`, label: v === 'none' ? 'No Q-level' : qLevelText(Number(v)) ?? v, active: true, clear: () => setF({ ...f, levels: f.levels.filter((x) => x !== v) }) })),
+    { key: 'tier', label: `Tier: ${f.tier}`, active: f.tier !== 'all', clear: () => setF({ ...f, tier: 'all' }) },
+    { key: 'concept', label: `Concept ${f.concept}`, active: f.concept !== 'all', clear: () => setF({ ...f, concept: 'all' }) },
+    { key: 'regional', label: f.regional === 'flagged' ? 'Regional flag' : 'No regional flag', active: f.regional !== 'all', clear: () => setF({ ...f, regional: 'all' }) },
+    { key: 'status', label: `Status: ${ENG_STATUS[f.status] ?? f.status}`, active: f.status !== 'all', clear: () => setF({ ...f, status: 'all' }) },
+    { key: 'run', label: f.run === 'none' ? 'Not generated' : `Run ${f.run}`, active: f.run !== 'all', clear: () => setF({ ...f, run: 'all' }) },
+    { key: 'warnings', label: f.warnings === 'with' ? 'With warnings' : 'No warnings', active: f.warnings !== 'all', clear: () => setF({ ...f, warnings: 'all' }) },
+  ]);
+  const nWarn = count((x) => x.warnings.length > 0);
+  const toggle = (id: string) => { const n = new Set(open); if (n.has(id)) n.delete(id); else n.add(id); setOpen(n); };
   return (
     <>
-      <div className="topic-head">
-        <h1>{numbered(no, topic.name)} <Id>{topic.topic_id}</Id></h1>
-        <div className="small">
-          <span className="chapter-name">Chapter {chapter ? <>{numbered(chapterNo, chapter.name)} <Id>{chapter.chapter_id}</Id></> : topic.chapter_id}</span>
-          <span className="muted"> · English · Class {topic.class}{topic.classes.length > 1 ? ` · taught in ${topic.classes.join(', ')}` : ''}</span>
-        </div>
-        <div className="muted small"><strong>{inClass.length} question{inClass.length === 1 ? '' : 's'}</strong>
-          {data && <> · {data.topicConcepts.length} concept{data.topicConcepts.length === 1 ? '' : 's'} · {count((x) => x.status === 'in_review')} need review · {count((x) => x.warnings.length > 0)} with warnings</>}
-          {topic.status !== 'active' && <strong> · {topic.status}</strong>}</div>
-        {topic.sub_skills && <div className="muted small subskills">Sub-skills: {topic.sub_skills.replace(/\s*;\s*\n?/g, '; ')}</div>}
-        <ReviewControl topicId={topic.topic_id} review={review} onSaved={onChanged} />
-      </div>
-      <div className="curriculum-actions small">
-        <button className="link" onClick={() => setEditTopic(true)}>Edit topic</button>
-        {topic.status === 'active' && <><span className="sep" aria-hidden>|</span><button className="link strong" onClick={() => setAdding(!adding)}>+ Add question</button></>}
-      </div>
-      {adding && <EnglishForm topic={topic} onDone={(id) => { setAdding(false); if (id) { onChanged(); go({ q: id, v: null, edit: false }); } }} />}
+      <TopicHead
+        title={<>{numbered(no, topic.name)} <Id>{topic.topic_id}</Id>{classesLabel(topic.classes) && <span className="pill-multi" title="This topic is taught in several classes (D2)">{classesLabel(topic.classes)}</span>}</>}
+        details={detailsLine([`Chapter ${topic.chapter_id}`, `Class ${topic.class}`, topic.sub_skills && 'sub-skills', `${inClass.length} Q${inClass.length === 1 ? '' : 's'}`,
+          data && `${data.topicConcepts.length} concept${data.topicConcepts.length === 1 ? '' : 's'}`, `${nWarn} warning${nWarn === 1 ? '' : 's'}`, reviewText(review)])}
+        detailsBody={<>
+          <div className="small">
+            <span className="chapter-name">Chapter {chapter ? <>{numbered(chapterNo, chapter.name)} <Id>{chapter.chapter_id}</Id></> : topic.chapter_id}</span>
+            <span className="muted"> · English · Class {topic.class}{topic.classes.length > 1 ? ` · taught in ${topic.classes.join(', ')}` : ''}</span>
+          </div>
+          <div className="muted small"><strong>{inClass.length} question{inClass.length === 1 ? '' : 's'}</strong>
+            {data && <> · {data.topicConcepts.length} concept{data.topicConcepts.length === 1 ? '' : 's'} · {count((x) => x.status === 'in_review')} need review · {nWarn} with warnings</>}
+            {topic.status !== 'active' && <strong> · {topic.status}</strong>}</div>
+          {topic.sub_skills && <div className="muted small subskills">Sub-skills: {topic.sub_skills.replace(/\s*;\s*\n?/g, '; ')}</div>}
+          <ReviewControl topicId={topic.topic_id} review={review} onSaved={onChanged} />
+        </>}
+        toolbar={<>
+          <button className="link" onClick={() => setEditTopic(true)}>Edit topic</button>
+          {topic.status === 'active' && <><span className="sep" aria-hidden>|</span><button className="link strong" onClick={() => setAdding(adding ? false : true)}>+ Add question</button>
+            <button className="link strong" onClick={() => setConceptForm(conceptForm?.id === null ? null : { id: null })}>+ Add concept</button></>}
+        </>} />
+      {adding && <EnglishForm key={String(adding)} topic={topic} prefillConcept={typeof adding === 'string' ? adding : undefined} onDone={(id) => { setAdding(false); if (id) { onChanged(); go({ q: id, v: null, edit: false }); } }} />}
       {editTopic && <CurriculumForm kind="topic" id={topic.topic_id} onDone={(saved) => { setEditTopic(false); if (saved) onChanged(); }} />}
+      {conceptForm && <ConceptForm key={conceptForm.id ?? 'new'} topic={topic} conceptId={conceptForm.id} onDone={(id) => { setConceptForm(null); if (id) { onChanged(); if (t !== 'concepts') go({ tab: 'concepts' }); setOpen(new Set([...open, id])); } }} />}
       <div role="tablist" className="tabs">
-        {tabBtn('questions', 'Questions', 'types')}
+        {tabBtn('questions', `Questions${data ? ` · ${inClass.length}` : ''}`, 'types')}
         {tabBtn('concepts', `Concepts${data ? ` · ${data.topicConcepts.length}` : ''}`, 'concepts')}
         {tabBtn('coverage', 'Coverage', 'content')}
         {tabBtn('sources', 'Chapter sources', 'sources')}
@@ -91,32 +138,39 @@ export function EnglishTopicView({ topic, no, chapterNo, chapter, review, tab, q
       {!data && !error && <p className="muted">Loading…</p>}
       {t === 'sources' && <SourcesTab chapterId={topic.chapter_id} chapterName={chapter?.name ?? ''} cls={topic.class} topicId={topic.topic_id} />}
       {data && t === 'questions' && <>
-        <div className="filters">
-          <span className="muted small">Filter</span>
+        <FiltersBar chips={chips} onClear={() => setF(NO_ENGLISH_FILTER)} right={<span className="muted small">{shown.length} of {inClass.length} shown</span>}>
           <MultiSelect label="Item type" options={[...new Set(inClass.map((x) => x.item_type_id ?? 'none'))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
             .map((id) => ({ value: id, label: id === 'none' ? 'No item type' : `${id} · ${typeName(id)}`, count: count((x) => (x.item_type_id ?? 'none') === id) }))} selected={f.itemTypes} onChange={(v) => setF({ ...f, itemTypes: v })} />
-          <MultiSelect label="Level" options={[...LEVELS.map(String), 'none'].filter((l) => count((x) => (x.question_level ? String(x.question_level) : 'none') === l))
-            .map((l) => ({ value: l, label: l === 'none' ? 'No level' : lvlText(Number(l)), count: count((x) => (x.question_level ? String(x.question_level) : 'none') === l) }))} selected={f.levels} onChange={(v) => setF({ ...f, levels: v })} />
+          <MultiSelect label="Q-level" options={[...LEVELS.map(String), 'none'].filter((l) => count((x) => (x.question_level ? String(x.question_level) : 'none') === l))
+            .map((l) => ({ value: l, label: l === 'none' ? 'No Q-level' : qLevelText(Number(l))!, count: count((x) => (x.question_level ? String(x.question_level) : 'none') === l) }))} selected={f.levels} onChange={(v) => setF({ ...f, levels: v })} />
           <Sel label="Tier" value={f.tier} onChange={(v) => setF({ ...f, tier: v as EnglishFilter['tier'] })} options={[['all', 'Tier: all'], ['School', 'School'], ['Achiever', 'Achiever'], ['Super Achiever', 'Super Achiever']]} />
           <Sel label="Concept" value={f.concept} onChange={(v) => setF({ ...f, concept: v })}
             options={[['all', 'Concept: all'], ...[...new Set(inClass.flatMap((x) => x.concepts.map((c) => c.concept_id)))].sort().map((id) => [id, `${id} · ${data.concepts.get(id)?.name ?? ''}`] as [string, string])]} />
           <Sel label="Regional" value={f.regional} onChange={(v) => setF({ ...f, regional: v as EnglishFilter['regional'] })} options={[['all', 'Regional: all'], ['flagged', 'Regional flag'], ['not', 'No regional flag']]} />
-          <Sel label="Status" value={f.status} onChange={(v) => setF({ ...f, status: v as EnglishFilter['status'] })} options={[['all', 'Status: all'], ['draft', 'Draft'], ['in_review', 'Needs review'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['retired', 'Retired']]} />
+          <Sel label="Status" value={f.status} onChange={(v) => setF({ ...f, status: v as EnglishFilter['status'] })} options={[['all', 'Status: all'], ...Object.entries(ENG_STATUS)]} />
           {runs.length > 0 && <Sel label="Run" value={f.run} onChange={(v) => setF({ ...f, run: v })} options={[['all', 'Run: all'], ...runs.map((r) => [r, r] as [string, string]), ['none', 'Not generated']]} />}
           <Sel label="Warnings" value={f.warnings} onChange={(v) => setF({ ...f, warnings: v as EnglishFilter['warnings'] })} options={[['all', 'Warnings: all'], ['with', 'With warnings'], ['without', 'No warnings']]} />
-          <span className="muted small">{shown.length} of {inClass.length} shown</span>
-          {isFiltered(f) && <button className="link small" onClick={() => setF(NO_ENGLISH_FILTER)}>Clear</button>}
-        </div>
+        </FiltersBar>
         {shown.length === 0 ? <p className="muted">{inClass.length ? 'No questions with these filters.' : 'No English questions for this topic yet.'}</p>
           : shown.map((x) => <EnglishQRow key={x.question_id} x={x} typeName={typeName(x.item_type_id)} ceiling={ceiling} selected={x.question_id === q} onPick={() => go({ q: x.question_id, v: null, edit: false })} />)}
       </>}
-      {data && t === 'concepts' && <ConceptList concepts={data.topicConcepts} questions={inClass} />}
+      {data && t === 'concepts' && <>
+        {edit && <div className="list-actions small">
+          {topic.status === 'active' && <button className="secondary small-btn" onClick={() => setConceptForm({ id: null })}>+ Add concept</button>}
+          {data.retired.length > 0 && <button className="link small" onClick={() => setShowRetired(!showRetired)}>{showRetired ? 'Hide' : 'Show'} retired ({data.retired.length})</button>}
+        </div>}
+        <ConceptRows concepts={data.topicConcepts} items={data.items} uses={usesOf} typeName={typeName} ceiling={ceiling} q={q} open={open} onToggle={toggle}
+          onPick={(id) => go({ q: id, v: null, edit: false })} onEdit={(id) => setConceptForm({ id })} onAdd={topic.status === 'active' ? (id) => setAdding(id) : undefined} />
+        {edit && showRetired && data.retired.map((c) => <div key={c.concept_id} className="crow closed retired-concept small"><div className="crow-head static">
+          <span className="crow-main"><span className="crow-line"><span className="crow-title"><a href={`#/concepts/${encodeURIComponent(c.concept_id)}`}>{c.name}</a> <Id>{c.concept_id}</Id> <span className="tag gone">Retired</span></span></span></span>
+          <span className="crow-right"><button className="link small" onClick={() => setConceptForm({ id: c.concept_id })}>Edit or restore…</button></span></div></div>)}
+      </>}
       {data && t === 'coverage' && <Coverage concepts={data.topicConcepts} questions={inClass} itemTypes={data.itemTypes} />}
     </>
   );
 }
 
-function EnglishQRow({ x, typeName, ceiling, selected, onPick }: { x: EnglishRow; typeName: string; ceiling: number | null; selected: boolean; onPick: () => void }) {
+function EnglishQRow({ x, typeName, ceiling, selected, onPick, extra }: { x: EnglishRow; typeName: string; ceiling: number | null; selected: boolean; onPick: () => void; extra?: ReactNode }) {
   return (
     <button className={`qrow ${selected ? 'sel' : ''}`} onClick={onPick} title={x.text} ref={selected ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}>
       <span className="qid mono">{x.question_id}</span>
@@ -124,32 +178,61 @@ function EnglishQRow({ x, typeName, ceiling, selected, onPick }: { x: EnglishRow
       {x.warnings.length > 0 && <span className="tag mismatch" title={x.warnings.join(', ')}>⚠ {x.warnings.length}</span>}
       {x.flagged && <span className="tag setting" title="A tested concept has the regional flag (UK/India vs US)">Regional</span>}
       {x.run_code && <span className="muted small nowrap" title="Generation run">{x.run_code}</span>}
+      {extra && <span className="muted small nowrap">{extra}</span>}
       <span className="tag" title={`Item type ${x.item_type_id ?? 'not set'}: ${typeName}`}>{x.item_type_id ?? 'IT —'}</span>
       <LevelTag q={x} ceiling={ceiling} />
       <OriginFlags q={x} compact />
-      <span className={`lvl eng-l${x.question_level ?? 0}`} title={x.tier ?? 'No level yet'}>{x.question_level ? `L${x.question_level} ${levelLabel('grammar', x.question_level)}` : 'L —'}</span>
+      {/* Q44: the English question level with its label, next to the class Level */}
+      <span className={`lvl eng-l${x.question_level ?? 0}`} title={x.tier ?? 'No question level yet'}>{qLevelText(x.question_level) ?? 'Q-level —'}</span>
       <span className={`qstatus small st-${x.retired_at ? 'retired' : x.status}`}>{statusLabel(x)}</span>
     </button>
   );
 }
 
-function ConceptList({ concepts, questions }: { concepts: GrammarConcept[]; questions: EnglishRow[] }) {
+/** Q42 (clean reading view §3): each concept as a compact row: title · ID, the rule on a second line; click → it opens in
+ *  place with its questions; ▸ more = every remaining field; the title opens the concept page. Rows with 0 questions stay. */
+function ConceptRows({ concepts, items, uses, typeName, ceiling, q, open, onToggle, onPick, onEdit, onAdd }: { concepts: GrammarConcept[]; items: Item[]; uses: (id: string) => EnglishRow[];
+  typeName: (id: string | null) => string; ceiling: number | null; q: string | null; open: Set<string>; onToggle: (id: string) => void; onPick: (id: string) => void;
+  onEdit: (id: string) => void; onAdd?: (conceptId: string) => void }) {
   if (!concepts.length) return <p className="muted">No concepts for this topic yet.</p>;
   return (
     <div className="eng-concepts">
-      <p className="muted small involvement-note">Involvement: <strong>central</strong> 1.0 · <strong>secondary</strong> 0.5 · <strong>minor</strong> 0.2. Open a concept for its rule, misconceptions and every question that uses it.</p>
+      <p className="muted small involvement-note">Involvement: <strong>central</strong> 1.0 · <strong>secondary</strong> 0.5 · <strong>minor</strong> 0.2. Open a concept for its questions; ▸ more for every field; the name opens its page.</p>
       {concepts.map((c) => {
-        const qs = questions.filter((x) => x.concepts.some((k) => k.concept_id === c.concept_id));
+        const qs = uses(c.concept_id);
+        const its = items.filter((i) => i.concept_id === c.concept_id);
+        const live = its.filter((i) => i.status !== 'retired');
+        const inv = (x: EnglishRow) => Number(x.concepts.find((k) => k.concept_id === c.concept_id)?.involvement ?? 0);
         return (
-          <div key={c.concept_id} className="group closed">
-            <div className="group-head">
-              <div className="group-title"><a href={`#/concepts/${encodeURIComponent(c.concept_id)}`}>{c.name}</a> <Id>{c.concept_id}</Id>
-                {c.regional_flag && <span className="tag setting" title={c.regional_note ?? ''}>Regional · {ruleText(c.regional_item_rule)}</span>}
-                {c.is_exception && <span className="tag">Exception</span>}</div>
-              <div className="muted small">{c.rule}</div>
-              <div className="group-summary small"><strong>{qs.length} Q{qs.length === 1 ? '' : 's'}</strong> · first taught Class {c.class}{c.classes?.length ? ` · classes ${c.classes.join(', ')}` : ''}{c.frequency ? ` · ${c.frequency}` : ''}</div>
-            </div>
-          </div>
+          <CRow key={c.concept_id} id={`econcept:${c.concept_id}`} open={open.has(c.concept_id)} onToggle={() => onToggle(c.concept_id)} selected={qs.some((x) => x.question_id === q)}
+            title={<><a href={`#/concepts/${encodeURIComponent(c.concept_id)}`} onClick={(e) => e.stopPropagation()} title="Open the concept page">{c.name}</a> <Id>{c.concept_id}</Id>
+              {c.status === 'proposed' && <span className="pdot"><ProposedDot /><span className="muted small">Proposed</span></span>}
+              {c.regional_flag && <span className="tag setting" title={c.regional_note ?? ''}>Regional · {ruleText(c.regional_item_rule)}</span>}
+              {c.is_exception && <span className="tag">Exception</span>}</>}
+            facts={<>first taught Class {c.class}{c.frequency ? ` · ${c.frequency}` : ''} · {live.length} misconception{live.length === 1 ? '' : 's'}</>}
+            sub={c.rule ? <><span className="muted">Rule</span> {c.rule}</> : <span className="warn-text">No rule</span>}
+            count={`${qs.length} Q${qs.length === 1 ? '' : 's'}`}
+            actions={<><button className="link small" onClick={() => onEdit(c.concept_id)}>Edit concept</button>
+              {onAdd && <button className="link small strong" onClick={() => onAdd(c.concept_id)}>+ Add question</button>}</>}
+            more={<dl className="kv one">
+              <div><dt>Examples</dt><dd className="prewrap">{c.examples ?? '—'}</dd></div>
+              <div><dt>First taught</dt><dd>Class {c.class}</dd></div>
+              <div><dt>Classes</dt><dd>{c.classes?.length ? c.classes.join(', ') : '—'}</dd></div>
+              <div><dt>Frequency</dt><dd>{c.frequency ?? '—'}</dd></div>
+              <div><dt>Exception</dt><dd>{yn(c.is_exception)}</dd></div>
+              <div><dt>Regional</dt><dd>{c.regional_flag ? <>{ruleText(c.regional_item_rule)}{c.regional_note ? <> · {c.regional_note}</> : null}{c.regional_other_forms?.length ? <> · other forms: <strong>{c.regional_other_forms.join(', ')}</strong></> : null}</> : 'No flag'}</dd></div>
+              <div><dt>Misconceptions</dt><dd>{its.length ? <ol className="plain-ol">{its.map((i) => <li key={i.misconception_id} value={i.item_no} className={i.status === 'retired' ? 'muted' : ''}>{i.description} <Id>{i.misconception_id}</Id>{i.status !== 'active' ? ` (${i.status})` : ''}</li>)}</ol> : '—'}</dd></div>
+              <div><dt>Secondary topics</dt><dd>{c.secondary_topic_ids?.length ? c.secondary_topic_ids.join(', ') : '—'}</dd></div>
+              <div><dt>Source</dt><dd>{c.source_note ?? '—'}</dd></div>
+              <div><dt>Notes</dt><dd className="prewrap">{c.notes ?? '—'}</dd></div>
+              {c.check_notes && <div><dt>Check notes</dt><dd className="prewrap">{c.check_notes}</dd></div>}
+              <div><dt>Aliases</dt><dd>{c.aliases?.length ? c.aliases.join(', ') : '—'}</dd></div>
+              <div><dt>Page</dt><dd><a href={`#/concepts/${encodeURIComponent(c.concept_id)}`}>Open the concept page ↗</a></dd></div>
+            </dl>}>
+            {qs.length === 0 ? <div className="muted small pad">No questions use this concept yet.</div>
+              : qs.map((x) => <EnglishQRow key={x.question_id} x={x} typeName={typeName(x.item_type_id)} ceiling={ceiling} selected={x.question_id === q} onPick={() => onPick(x.question_id)}
+                extra={`${inv(x) === 1 ? 'central' : inv(x) === 0.5 ? 'secondary' : 'minor'} ${inv(x).toFixed(1)}`} />)}
+          </CRow>
         );
       })}
     </div>
@@ -368,7 +451,8 @@ export function EnglishBody({ d, x, err, isCurrent, onVersion, actions, h }: { d
 // ================================================================ add / edit
 interface WrongState { tag: string; misconception_id: string; target_concept_id: string; why: string }
 const blankWrong: WrongState = { tag: '', misconception_id: '', target_concept_id: '', why: '' };
-export function EnglishForm({ topic, questionId, onDone }: { topic?: { topic_id: string; name: string; class: number; chapter_id: string }; questionId?: string; onDone: (savedId: string | null) => void }) {
+export function EnglishForm({ topic, questionId, onDone, prefillConcept }: { topic?: { topic_id: string; name: string; class: number; chapter_id: string }; questionId?: string; onDone: (savedId: string | null) => void;
+  /** clean reading view: "+ Add question" on a concept row starts with that concept central (1.0) */ prefillConcept?: string }) {
   const [d, setD] = useState<QuestionDetailData | null | undefined>(questionId ? undefined : null);
   const [types, setTypes] = useState<ItemType[]>([]);
   const [settings, setSettings] = useState<{ setting_id: string; name: string; subject: string; status: string }[]>([]);
@@ -392,7 +476,7 @@ export function EnglishForm({ topic, questionId, onDone }: { topic?: { topic_id:
   const [correction, setCorrection] = useState('');
   const [qLevel, setQLevel] = useState<number | null>(null);
   const [itemType, setItemType] = useState('');
-  const [concepts, setConcepts] = useState<{ concept_id: string; involvement: number }[]>([]);
+  const [concepts, setConcepts] = useState<{ concept_id: string; involvement: number }[]>(prefillConcept ? [{ concept_id: prefillConcept, involvement: 1 }] : []);
   const [misc, setMisc] = useState('');
   const [drv, setDrv] = useState<{ reading: number | null; steps: number | null; inhibition: number | null; visual: number | null; irrelevant_info: boolean | null; is_pure_fact: boolean | null; hidden_idea: boolean | null }>(
     { reading: null, steps: 1, inhibition: null, visual: 0, irrelevant_info: false, is_pure_fact: false, hidden_idea: false });
@@ -590,11 +674,96 @@ export function EnglishForm({ topic, questionId, onDone }: { topic?: { topic_id:
   );
 }
 
+// ================================================================ Q43: add / edit an English concept
+/** Add (ID from the key registry, kind grammar_concept) or edit a concept and its misconception items. Explicit Save;
+ *  items are added / edited / retired, never deleted, numbers never reused; Retire only when no open or approved question
+ *  tests it as central (the SQL checks); Approved on save; audited before → after (migration 0058). */
+export function ConceptForm({ topic, conceptId, onDone }: { topic: { topic_id: string; name: string; class: number }; conceptId: string | null; onDone: (savedId: string | null) => void }) {
+  const [d, setD] = useState<ConceptDraft | null>(conceptId ? null : BLANK_CONCEPT(topic.class));
+  const [status, setStatus] = useState<string>('active');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [nUses, setNUses] = useState<number | null>(null);
+  useEffect(() => {
+    if (!conceptId) return;
+    conceptPage(conceptId).then((p) => {
+      if (!p) { setErr(`Concept ${conceptId} doesn't exist.`); return; }
+      setD(draftOf(p.concept, p.items)); setStatus(p.concept.status);
+      setNUses(p.questions.filter((q) => !q.retired_at && q.involvement === 1 && ['draft', 'in_review', 'approved'].includes(q.status)).length);
+    }).catch((e) => setErr(e.message));
+  }, [conceptId]);
+  if (!d) return <div className="add-form card"><p className="muted">{err ?? `Loading ${conceptId}…`}</p></div>;
+  const set = (patch: Partial<ConceptDraft>) => setD({ ...d, ...patch });
+  const problems = conceptProblems(d);
+  const run = async (f: () => Promise<{ concept_id: string }>) => {
+    setBusy(true); setErr(null);
+    try { const r = await f(); onDone(r.concept_id); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  const save = () => run(() => saveGrammarConcept(conceptPayload(d, conceptId ? { action: 'edit', concept_id: conceptId } : { action: 'create', topic_id: topic.topic_id }, reason)));
+  const item = (i: number, patch: Partial<ConceptDraft['items'][number]>) => set({ items: d.items.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+  return (
+    <div className="add-form card concept-form">
+      <div className="add-head"><h3>{conceptId ? <>Edit concept {conceptId}{status === 'retired' && <span className="tag gone">Retired</span>}</> : <>Add an English concept to {topic.topic_id} · {topic.name}</>}</h3>
+        <span className="muted small">{conceptId ? 'Explicit Save; every change is logged before → after' : `The ID is given on Save from the key registry: the next free ${topic.topic_id}-Cnn (never reused)`} · Approved on save</span></div>
+      <div className="row-fields">
+        <label className="field grow"><span>Name <b>*</b></span><input value={d.name} onChange={(e) => set({ name: e.target.value })} /></label>
+        <label className="field"><span>First taught <b>*</b></span><select value={d.cls} onChange={(e) => { const c = Number(e.target.value); set({ cls: c, classes: d.classes.includes(c) ? d.classes : [...d.classes, c].sort() }); }}>
+          {[1, 2, 3, 4, 5, 6].map((c) => <option key={c} value={c}>Class {c}</option>)}</select></label>
+        <fieldset className="field"><span>Classes</span><span className="class-checks">{[1, 2, 3, 4, 5, 6].map((c) => <label key={c} className="check small">
+          <input type="checkbox" checked={d.classes.includes(c)} disabled={c === d.cls} onChange={(e) => set({ classes: e.target.checked ? [...d.classes, c].sort() : d.classes.filter((x) => x !== c) })} /> {c}</label>)}</span></fieldset>
+      </div>
+      <label className="field"><span>Rule <b>*</b> <span className="muted">(one or two sentences, as the child is taught it)</span></span><textarea rows={2} value={d.rule} onChange={(e) => set({ rule: e.target.value })} /></label>
+      <label className="field"><span>Examples</span><textarea rows={2} value={d.examples} onChange={(e) => set({ examples: e.target.value })} /></label>
+      <div className="row-fields">
+        <label className="field"><span>Frequency</span><select value={d.frequency} onChange={(e) => set({ frequency: e.target.value as ConceptDraft['frequency'] })}><option value="">—</option><option>Common</option><option>Less common</option></select></label>
+        <label className="field"><span>Exception</span><select value={d.exception} onChange={(e) => set({ exception: e.target.value as ConceptDraft['exception'] })}><option value="">—</option><option value="N">N</option><option value="Y">Y</option></select></label>
+        <label className="field"><span>Regional (UK / India vs US)</span><select value={d.regionalRule} onChange={(e) => set({ regionalRule: e.target.value as ConceptDraft['regionalRule'] })}>
+          <option value="">No flag</option>{REGIONAL_RULES.map((r) => <option key={r} value={r}>{REGIONAL_RULE_LABEL[r]}</option>)}</select></label>
+      </div>
+      {d.regionalRule && <div className="row-fields">
+        <label className="field grow"><span>Regional note</span><input value={d.regionalNote} onChange={(e) => set({ regionalNote: e.target.value })} /></label>
+        <label className="field grow"><span>Other forms <span className="muted">(US forms, comma-separated; for the review warning)</span></span><input value={d.otherForms} onChange={(e) => set({ otherForms: e.target.value })} /></label>
+      </div>}
+      <fieldset className="field"><span>Misconception items <span className="muted">(numbered; edit or retire, never deleted; numbers are never reused; at least one active)</span></span>
+        <ol className="plain-ol item-edit">{d.items.map((i, k) => <li key={i.item_no ?? `new-${k}`} className={i.status === 'retired' ? 'retired' : ''}>
+          <span className="mono muted">{i.item_no !== undefined ? `#${i.item_no}` : 'new'}</span>
+          <input value={i.text} disabled={i.status === 'retired'} placeholder="What the child wrongly thinks or does" onChange={(e) => item(k, { text: e.target.value })} aria-label={`Misconception item ${i.item_no ?? 'new'}`} />
+          {i.item_no === undefined ? <button className="link small" onClick={() => set({ items: d.items.filter((_, j) => j !== k) })}>Remove</button>
+            : <button className="link small" onClick={() => item(k, { status: i.status === 'retired' ? 'active' : 'retired' })}>{i.status === 'retired' ? 'Restore' : 'Retire'}</button>}
+        </li>)}</ol>
+        <button className="link small left" onClick={() => set({ items: [...d.items, { text: '', status: 'active' }] })}>+ Add misconception item</button>
+      </fieldset>
+      <div className="row-fields">
+        <label className="field grow"><span>Secondary topics <span className="muted">(topic IDs, comma-separated)</span></span><input value={d.secondary} onChange={(e) => set({ secondary: e.target.value })} /></label>
+        <label className="field grow"><span>Aliases <span className="muted">(old IDs, searchable)</span></span><input value={d.aliases} onChange={(e) => set({ aliases: e.target.value })} /></label>
+      </div>
+      <label className="field"><span>Source <span className="muted">(labels and citations only: never book text)</span></span><input value={d.sourceNote} onChange={(e) => set({ sourceNote: e.target.value })} /></label>
+      <label className="field"><span>Notes</span><textarea rows={2} value={d.notes} onChange={(e) => set({ notes: e.target.value })} /></label>
+      {(conceptId || d.checkNotes) && <label className="field"><span>Check notes</span><textarea rows={2} value={d.checkNotes} onChange={(e) => set({ checkNotes: e.target.value })} /></label>}
+      <label className="field"><span>Reason for the change <span className="muted">(optional; logged)</span></span><input value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+      {problems.length > 0 && <ul className="error small add-errors">{problems.map((x) => <li key={x}>Missing: {x}</li>)}</ul>}
+      {err && <p className="error small">{err}</p>}
+      <div className="form-actions">
+        <button disabled={busy || problems.length > 0} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+        <button className="link" onClick={() => onDone(null)}>Cancel</button>
+        {conceptId && <span className="spacer" />}
+        {conceptId && status !== 'retired' && <button className="link small danger" disabled={busy || (nUses ?? 0) > 0}
+          title={(nUses ?? 0) > 0 ? `It is the central (1.0) concept of ${nUses} open or approved question(s): move or retire those first` : 'Retire hides the concept; nothing is deleted and its ID stays'}
+          onClick={() => run(() => saveGrammarConcept({ action: 'retire', concept_id: conceptId, reason: reason.trim() || null }))}>Retire concept{(nUses ?? 0) > 0 ? ` (central in ${nUses})` : ''}</button>}
+        {conceptId && status === 'retired' && <button className="secondary" disabled={busy} onClick={() => run(() => saveGrammarConcept({ action: 'restore', concept_id: conceptId, reason: reason.trim() || null }))}>Restore concept</button>}
+      </div>
+    </div>
+  );
+}
+
 // ================================================================ #/concepts/<id>
 export function ConceptScreen({ id }: { id: string }) {
   const [p, setP] = useState<Awaited<ReturnType<typeof conceptPage>> | undefined>(undefined);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { setP(undefined); conceptPage(id).then(setP).catch((e) => setErr(e.message)); }, [id]);
+  const [editing, setEditing] = useState(false);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { setP(undefined); conceptPage(id).then(setP).catch((e) => setErr(e.message)); }, [id, tick]);
   if (err) return <main><p className="error">Couldn't load {id}: {err}</p></main>;
   if (p === undefined) return <main><p className="muted">Loading {id}…</p></main>;
   if (p === null) return <main><p>Concept {id} doesn't exist. <a href="#/">Home</a></p></main>;
@@ -606,7 +775,10 @@ export function ConceptScreen({ id }: { id: string }) {
       <div className="topic-head">
         <h1>{c.name} <Id>{c.concept_id}</Id>{c.regional_flag && <span className="tag setting">Regional · {ruleText(c.regional_item_rule)}</span>}{c.status !== 'active' && <span className="tag">{c.status}</span>}</h1>
         <div className="small">{p.topic ? <>Topic {topicLink(p.topic)} <Id>{p.topic.topic_id}</Id></> : null}{c.aliases?.length ? <span className="muted"> · old IDs {c.aliases.join(', ')}</span> : null}</div>
+        {/* Q43: Edit on the concept page (a detail page, like the question pane: shown in Read and Edit mode) */}
+        {c.subject === 'grammar' && !editing && <div className="actions"><button className="secondary" onClick={() => setEditing(true)}>{c.status === 'retired' ? 'Edit or restore…' : 'Edit concept'}</button></div>}
       </div>
+      {editing && p.topic && <ConceptForm topic={p.topic} conceptId={c.concept_id} onDone={(saved) => { setEditing(false); if (saved) setTick((t) => t + 1); }} />}
       <dl className="kv one">
         <div><dt>Rule</dt><dd className="prewrap">{c.rule ?? '—'}</dd></div>
         <div><dt>Examples</dt><dd className="prewrap">{c.examples ?? '—'}</dd></div>
@@ -627,7 +799,7 @@ export function ConceptScreen({ id }: { id: string }) {
           <span className="qid mono">{q.question_id}</span><span className="qtext">{q.text}</span>
           <span className="muted small inv">{q.involvement === 1 ? 'central' : q.involvement === 0.5 ? 'secondary' : 'minor'} {q.involvement.toFixed(1)}</span>
           <span className="tag">{q.item_type_id ?? 'IT —'}</span>
-          <span className="lvl">{q.question_level ? `L${q.question_level}` : 'L —'}</span>
+          <span className="lvl">{qLevelText(q.question_level) ?? 'Q-level —'}</span>
           <span className={`qstatus small st-${q.status}`}>{statusLabel(q)}</span>
         </a>))}</div>}
     </main>
