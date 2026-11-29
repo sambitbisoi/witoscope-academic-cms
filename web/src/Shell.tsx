@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { locateQuestion, search, topicHome, type SearchHit } from './api';
 import { browseHash, subjectOfChapter, type Route } from './logic';
 import { supabase } from './supabase';
+import { useViewPrefs } from './viewPrefs';
 
 export function useHash() {
   const [hash, setHash] = useState(location.hash);
@@ -35,12 +36,25 @@ export function Shell({ email, route, children }: { email?: string; route: Route
           <a href="#/imports" className={section === 'imports' ? 'active' : ''}>Imports</a>
         </nav>
         <div className="header-right">
+          <ExpandSwitch />
           <Search />
           <span className="who"><span className="email">{email}</span> <button className="link" onClick={() => supabase.auth.signOut()}>Sign out</button></span>
         </div>
       </header>
       {children}
     </div>
+  );
+}
+
+/** Clean reading view §1: "Expand details by default" (Off = every row compact; On = every row opens with its details). */
+export function ExpandSwitch() {
+  const { expand, setExpand } = useViewPrefs();
+  return (
+    <label className="switch small" title="Off: every row is compact. On: every row and section opens with its details. Remembered for you.">
+      <span>Expand details by default</span>
+      <button type="button" role="switch" aria-checked={expand} className={`switch-btn ${expand ? 'on' : ''}`} onClick={() => setExpand(!expand)}>
+        <span className="switch-knob" aria-hidden /><span className="switch-text">{expand ? 'On' : 'Off'}</span></button>
+    </label>
   );
 }
 
