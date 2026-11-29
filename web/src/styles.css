@@ -1013,3 +1013,9 @@ input.time-box { font: inherit; font-weight: 600; }
 .concept-qs { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; max-width: 1100px; }
 .concept-qs .qrow { text-decoration: none; }
 .plain-ol { margin: 0; padding-left: 18px; }
+.concept-page dl.kv dd, .concept-note dl.kv dd { text-align: left; }
+.eng-form .opt-row { flex-wrap: wrap; }
+.eng-form .opt-row select { max-width: 340px; }
+.eng-form .opt-row input[placeholder^="why"] { flex: 1 1 160px; }
+.concept-page dl.kv div, .concept-note dl.kv div { justify-content: flex-start; }
+.concept-page dl.kv dt, .concept-note dl.kv dt { flex: 0 0 130px; }

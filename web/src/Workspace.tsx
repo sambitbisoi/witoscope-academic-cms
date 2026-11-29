@@ -243,8 +243,9 @@ function Pick({ subject, sel, ch, n }: { subject: Subject; sel: number[]; ch?: C
   );
 }
 
-/** Science has no Simple / Medium / Complex mix (it has tiers L1–L3, shown in the topic view): just the count, no level gap. */
-const isScience = (t: { chapter_id: string }) => t.chapter_id.startsWith('SC');
+/** Science has no Simple / Medium / Complex mix (it has tiers L1–L3, shown in the topic view): just the count, no level gap.
+ *  English E4: neither has English (Math difficulty is hidden; its levels and coverage are in the topic view). */
+const isScience = (t: { chapter_id: string }) => t.chapter_id.startsWith('SC') || t.chapter_id.startsWith('GC');
 const topicGap = (t: TopicWithStats) => (isScience(t) ? null : gapLabel(t.stats));
 const topicCounts = (t: TopicWithStats) => (isScience(t) ? (t.stats?.n_questions ? qsLabel(t.stats.n_questions) : 'no questions') : countsLabel(t.stats));
 const topicChapter = (topics: TopicWithStats[] | undefined, id: string | null) => (id ? topics?.find((t) => t.topic_id === id)?.chapter_id ?? null : null);
