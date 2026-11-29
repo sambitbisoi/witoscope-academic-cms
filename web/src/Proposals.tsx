@@ -81,7 +81,7 @@ export function ItemDecide({ rowId, itemNo, status, onDone }: { rowId: string; i
 }
 
 /** The topic's proposed (and rejected) topic–class links, decided in place. Nothing when there are none. */
-export function TopicClassDecide({ topicId, onDone }: { topicId: string; onDone?: () => void }) {
+export function TopicClassDecide({ topicId, onDone, decide = true }: { topicId: string; onDone?: () => void; /** clean reading view: Confirm / Reject / Undo only in Edit mode */ decide?: boolean }) {
   const [list, setList] = useState<TopicClassProposal[] | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => { topicClassProposals([topicId]).then(setList).catch(() => setList([])); }, [topicId, tick]);
@@ -94,7 +94,7 @@ export function TopicClassDecide({ topicId, onDone }: { topicId: string; onDone?
       {shown.map((p) => <span key={p.class} className="tc-prop">
         <PState state={p.status === 'proposed' ? 'proposed' : 'rejected'} label={topicClassLine(p.class, p.status)}
           title={[p.evidence, p.source ? `Suggested by ${p.source}` : null].filter(Boolean).join(' · ') || undefined} />
-        {p.status === 'proposed' ? <>
+        {!decide ? null : p.status === 'proposed' ? <>
           <button type="button" className="approve small-btn" disabled={busy} onClick={go(() => decideTopicClass(topicId, p.class, 'active'))}>Confirm</button>
           <button type="button" className="secondary small-btn" disabled={busy} onClick={go(() => decideTopicClass(topicId, p.class, 'retired'))}>Reject</button>
         </> : <button type="button" className="link small" disabled={busy} onClick={go(() => decideTopicClass(topicId, p.class, 'proposed'))}>Undo</button>}

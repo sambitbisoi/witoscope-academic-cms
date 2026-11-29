@@ -20,6 +20,9 @@ import { classesLine, isDimmed, listedOrder, rightPane, rowClassLine, rowQuestio
 import { PFILTERS, primaryOf, questionState, rowState, walkOrder, walkQuestions, walkStep, type PFilter, type WalkTopic } from './scienceLogic';
 import { mainRowLook, proposedPrimariesOn, writersPick } from './scienceLogic';
 import { decidePrimary, currentVersion } from './reviewApi';
+import { CRow, FiltersBar, ProposedDot } from './Middle';
+import { chipsOf } from './viewLogic';
+import { useViewPrefs } from './viewPrefs';
 
 export const CONTENT_TYPES = ['Fact', 'Concept', 'How it works', 'Experiment', 'Scenario-Case', 'Diagram', 'Vocabulary'] as const;
 const STATUS: Record<ScienceRow['status'], { icon: string; label: string; cls: string }> = {
@@ -62,6 +65,7 @@ export function ScienceView({ scope, cls, higher = false, topicNames, row, q, on
 }) {
   const [data, setData] = useState<ScienceData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { edit } = useViewPrefs();
   const key = 'topicId' in scope ? scope.topicId : scope.chapterId;
   const chapterMode = 'chapterId' in scope;
   const [closed, setClosed] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(`cms.sci.topics.${key}`) ?? '[]') as string[]); } catch { return new Set(); } });
@@ -111,7 +115,7 @@ export function ScienceView({ scope, cls, higher = false, topicNames, row, q, on
   const inScope = (id: string) => data.rows.some((x) => x.row_id === id);
   const list = (rs: ScienceRow[]) => (
     <ol className="sci-list">
-      {rs.map((r, i) => <RowItem key={r.row_id} n={i + 1} r={r} cls={cls} state={rowState(r, pending)} proposedHere={proposedPrimariesOn(r.row_id, data.questions).filter((x) => !(lookOf.get(x.question_id) ?? []).length)}
+      {rs.map((r, i) => <RowItem key={r.row_id} n={i + 1} r={r} cls={cls} state={rowState(r, pending)} rowQs={rowQuestions(qs, r.row_id)} ceiling={ceiling} q={q} onQuestion={onQuestion} pendingItems={pending.has(r.row_id)} proposedHere={proposedPrimariesOn(r.row_id, data.questions).filter((x) => !(lookOf.get(x.question_id) ?? []).length)}
         flaggedHere={proposedPrimariesOn(r.row_id, data.questions).filter((x) => (lookOf.get(x.question_id) ?? []).length).length} onConfirmed={() => setTick((t) => t + 1)} open={r.row_id === row} onPick={() => onRow(r.row_id === row ? null : r.row_id)} inScope={inScope} onRow={onRow}
         onAdd={() => { setRowForm(null); setAddFor(r); onBack(); }} onEdit={() => { setAddFor(null); setRowForm({ row: r }); onBack(); }} />)}
     </ol>
@@ -121,8 +125,23 @@ export function ScienceView({ scope, cls, higher = false, topicNames, row, q, on
 
   return (
     <div className="sci">
-      {/* PR 4b (Sambit, 24 Nov 2026): one compact row: filters, then the proposal filter, then the topic summary behind (i) */}
-      <div className="sci-bar small">
+      {/* Clean reading view §3: one "Filters (n)" button (type, tier, markers, proposals, main row needs a look) with removable
+          chips; the topic summary stays behind (i). PR 4b's compact row is kept inside the panel. */}
+      <FiltersBar chips={chipsOf([
+        { key: 'type', label: sf.type === 'none' ? 'Type: not set' : `Type ${sf.type}`, active: !!sf.type, clear: () => setSf({ ...sf, type: '' }) },
+        { key: 'tier', label: sf.tier === 'none' ? 'Tier: none' : `Tier: ${sf.tier}`, active: !!sf.tier, clear: () => setSf({ ...sf, tier: '' }) },
+        { key: 'markers', label: `Markers: ${sf.markers}`, active: !!sf.markers, clear: () => setSf({ ...sf, markers: '' }) },
+        { key: 'pf', label: `Show: ${PFILTERS.find(([v]) => v === pf)?.[1] ?? pf}`, active: pf !== 'all', clear: () => setPf('all') },
+        { key: 'look', label: 'Main row needs a look', active: lookOnly, clear: () => setLookOnly(false) },
+      ])} onClear={() => { setSf(SCI_FILTER_NONE); setPf('all'); setLookOnly(false); }}
+        right={<>{(sf.type || sf.tier || sf.markers || pf !== 'all' || lookOnly) && <span className="muted small">{qs.length} of {qsAll.length} questions</span>}
+          <InfoPop label={`Summary of this ${chapterMode ? 'chapter' : 'topic'}`}
+            attention={rows.some((r) => !r.retired_at && r.status === 'none') || qsAll.some((x) => !x.retired_at && x.bank === 'production' && !x.science_question_type) || pending.size > 0}
+            attentionText={[rows.some((r) => !r.retired_at && r.status === 'none') ? 'content rows with no question yet' : null,
+              qsAll.some((x) => !x.retired_at && x.bank === 'production' && !x.science_question_type) ? 'questions without a type' : null,
+              pending.size > 0 ? 'misconception items to review' : null].filter(Boolean).join(' · ')}>
+            <Coverage rows={rows.filter((r) => !r.retired_at)} questions={qsAll} cls={cls} />
+          </InfoPop></>}>
         <select aria-label="Science question type" className={sf.type ? 'active' : ''} value={sf.type} onChange={(e) => setSf({ ...sf, type: e.target.value })}>
           <option value="">Type: any</option><option value="none">Type: not set</option>
           {(Object.entries(SCIENCE_QUESTION_TYPES) as [string, string][]).map(([k, l]) => <option key={k} value={k}>Type {k} · {l}</option>)}</select>
@@ -130,27 +149,19 @@ export function ScienceView({ scope, cls, higher = false, topicNames, row, q, on
           <option value="">Tier: any</option><option value="none">Tier: none (no type)</option>{['School', 'Achiever', 'Super Achiever'].map((t) => <option key={t} value={t}>{t}</option>)}</select>
         <select aria-label="Markers" className={sf.markers ? 'active' : ''} value={sf.markers} onChange={(e) => setSf({ ...sf, markers: e.target.value })}>
           <option value="">Markers: any</option>{['0', '1', '2', '3+'].map((m) => <option key={m} value={m}>{m} marker{m === '1' ? '' : 's'}</option>)}</select>
-        {(sf.type || sf.tier || sf.markers) && <span><span className="muted">{qs.length} of {qsAll.length}</span> <button className="link small" onClick={() => setSf(SCI_FILTER_NONE)}>Clear</button></span>}
         <span className="pfilter" role="group" aria-label="Show proposals" title="Rows, links and questions: Proposed = waiting for a decision (Needs review, a proposed primary, an item to review) · Rejected = rejected or retired">
           {PFILTERS.map(([v, l]) => <button key={v} className={`pill small ${pf === v ? 'on' : ''}`} aria-pressed={pf === v} onClick={() => setPf(v)}>{l}</button>)}</span>
         <button className={`pill small ${lookOnly ? 'on' : ''}`} aria-pressed={lookOnly} onClick={() => setLookOnly(!lookOnly)}
           title="Questions whose main row is in another topic, above the question's Level, or has a checker warning about the row choice">
           Main row needs a look · {qsAll.filter((x) => (lookOf.get(x.question_id) ?? []).length).length}</button>
-        <InfoPop label={`Summary of this ${chapterMode ? 'chapter' : 'topic'}`}
-          attention={rows.some((r) => !r.retired_at && r.status === 'none') || qsAll.some((x) => !x.retired_at && x.bank === 'production' && !x.science_question_type) || pending.size > 0}
-          attentionText={[rows.some((r) => !r.retired_at && r.status === 'none') ? 'content rows with no question yet' : null,
-            qsAll.some((x) => !x.retired_at && x.bank === 'production' && !x.science_question_type) ? 'questions without a type' : null,
-            pending.size > 0 ? 'misconception items to review' : null].filter(Boolean).join(' · ')}>
-          <Coverage rows={rows.filter((r) => !r.retired_at)} questions={qsAll} cls={cls} />
-        </InfoPop>
-      </div>
-      {'topicId' in scope && <TopicClassDecide topicId={scope.topicId} />}
-      <ImageRunBar scope={scope} onChanged={() => setTick((t) => t + 1)} />
+      </FiltersBar>
+      {'topicId' in scope && <TopicClassDecide topicId={scope.topicId} decide={edit} />}
+      {edit && <ImageRunBar scope={scope} onChanged={() => setTick((t) => t + 1)} />}
       <div className={`sci-cols split ${split !== null ? 'sized' : ''}`} style={split !== null ? { '--sci-left': `${split}px` } as CSSProperties : undefined}>
         <section className="sci-content" aria-label="Content rows" ref={contentRef}>
           <div className="eyebrow sci-content-head"><span>Content · master order{hidden > 0 ? <span className="muted"> · {hidden} row{hidden === 1 ? '' : 's'} of a higher class not shown (tick "Show higher-level questions")</span> : null}</span>
             {nRetired > 0 && <button className="link small" onClick={() => setShowRetired(!showRetired)}>{showRetired ? 'Hide' : 'Show'} retired ({nRetired})</button>}
-            {!chapterMode && <button className="secondary small" onClick={() => { setAddFor(null); onRow(null); setRowForm({}); onBack(); }}>+ Add content row</button>}</div>
+            {!chapterMode && edit && <button className="secondary small" onClick={() => { setAddFor(null); onRow(null); setRowForm({}); onBack(); }}>+ Add content row</button>}</div>
           {!chapterMode ? (rows.length ? list(rows) : <p className="muted small">No content rows for this topic yet.</p>)
             : groups.map((g) => {
               const t = topicNames.get(g.topic_id);
@@ -230,38 +241,56 @@ function QSection({ title, hint, items, rowId, q, ceiling, onQuestion, onDone, e
   );
 }
 
-function RowItem({ n, r, cls, open, onPick, inScope, onRow, onAdd, onEdit, state, proposedHere, flaggedHere, onConfirmed }: { n: number; r: ScienceRow; cls: string; open: boolean; onPick: () => void; inScope: (id: string) => boolean; onRow: (id: string) => void; onAdd: () => void; onEdit: () => void;
+function RowItem({ n, r, cls, open, onPick, inScope, onRow, onAdd, onEdit, state, proposedHere, flaggedHere, onConfirmed, rowQs, ceiling, q, onQuestion, pendingItems }: { n: number; r: ScienceRow; cls: string; open: boolean; onPick: () => void; inScope: (id: string) => boolean; onRow: (id: string) => void; onAdd: () => void; onEdit: () => void;
   /** Q38 PR 4 (e) */ state: 'proposed' | 'approved' | 'rejected';
-  /** 25 Nov: open questions whose main row here is still proposed (no reason to look) / those that need a look */ proposedHere: ScienceQuestion[]; flaggedHere: number; onConfirmed: () => void }) {
+  /** 25 Nov: open questions whose main row here is still proposed (no reason to look) / those that need a look */ proposedHere: ScienceQuestion[]; flaggedHere: number; onConfirmed: () => void;
+  /** clean reading view: the row's questions (shown in place when it is open) */ rowQs: { direct: ScienceQuestion[]; supporting: ScienceQuestion[] }; ceiling: number | null; q: string | null; onQuestion: (id: string) => void;
+  /** a misconception item of this row waits for review */ pendingItems: boolean }) {
   const s = STATUS[r.status];
+  const { edit } = useViewPrefs();
+  const nQ = rowQs.direct.length + rowQs.supporting.length;
+  const nProposed = proposedHere.length + flaggedHere;
+  const amber = state === 'proposed' || nProposed > 0 || pendingItems;
   return (
     <li className={`sci-row ${open ? 'sel open' : ''} ${isDimmed(r) ? 'dim' : ''} ${r.in_master ? '' : 'gone'} pstate-row ${state}`} ref={open ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}>
-      <button className="sci-row-head" onClick={onPick} aria-expanded={open}>
-        <span className="sci-row-no" aria-label={`Row ${n}`}>{n}</span>
-        <span className="sci-row-body">
-          <span className="sci-row-tags small">
-            <span className={`tag type type-${typeSlug(r.type)}`} title="Type">{r.type}</span>
-            {r.chapter_role && <span className={`tag role-${r.chapter_role.toLowerCase()}`} title="Chapter role">{r.chapter_role}</span>}
-          </span>
-          <span className="sci-row-text">{r.content}</span>
-          <span className="sci-row-meta small">
+      <CRow id={`content:${r.row_id}`} open={open} onToggle={onPick} className="sci-crow"
+        title={<><span className="sci-row-no" aria-label={`Row ${n}`}>{n}</span>
+          <span className={`tag type type-${typeSlug(r.type)}`} title="Type">{r.type}</span>
+          <RowClassTag rowClass={r.row_class} cls={cls} /> <Id>{r.row_id}</Id>
+          {r.retired_at && <span className="tag gone" title={r.retired_reason ?? undefined}>Retired</span>}
+          {amber && <span className="pdot"><ProposedDot title={[state === 'proposed' ? 'This row waits for a decision' : null, nProposed ? `${nProposed} question${nProposed === 1 ? '' : 's'}: main row proposed` : null, pendingItems ? 'a misconception item to review' : null].filter(Boolean).join(' · ')} />
+            {nProposed > 0 && <span className="muted small">{nProposed} proposed</span>}</span>}</>}
+        facts={<>{r.topic_taught_in ? <>Also in {r.topic_taught_in}</> : null}{r.topic_taught_in && (r.source || r.found_in) ? ' · ' : ''}{r.source || r.found_in ? <>Source {r.source === 'Claude-added' ? 'Claude-added' : [r.source, r.found_in].filter(Boolean).join(' · ')}</> : null}</>}
+        sub={r.content}
+        count={<span title={`${rowQs.direct.length} direct · ${rowQs.supporting.length} supporting (with the filters)`}>{nQ} Q{nQ === 1 ? '' : 's'}</span>}
+        actions={<>
+          {r.question_use !== 'No questions' && !r.retired_at && <><button className="link small strong" onClick={onAdd} title={`From this row: Level ${r.row_class} (row class), linked direct · primary`}>+ Add question</button>
+            {open && <span className="muted small"> from this row: Level {r.row_class} (row class), linked direct · primary</span>}</>}
+          <button className="link small sci-edit-row" onClick={onEdit}>{r.retired_at ? 'Restore row…' : 'Edit row'}</button>
+          {(proposedHere.length > 0 || flaggedHere > 0) && <RowPrimaries rowId={r.row_id} qs={proposedHere} flagged={flaggedHere} onDone={onConfirmed} />}
+        </>}
+        more={<>
+          <div className="sci-row-meta small">
             <span className={`cov ${s.cls}`} title={`Row status: ${s.label}`}>{s.icon} {s.label}</span>
             <span className="muted" title="Links from questions to this row; one question can be linked to several rows">&nbsp;· {r.n_direct} direct link{r.n_direct === 1 ? '' : 's'} · {r.n_supporting} supporting link{r.n_supporting === 1 ? '' : 's'}</span>
-            <RowClassTag rowClass={r.row_class} cls={cls} />
+            {r.chapter_role && <span className={`tag role-${r.chapter_role.toLowerCase()}`} title="Chapter role">{r.chapter_role}</span>}
             <RowTags r={r} />
-            {r.retired_at && <span className="tag gone" title={r.retired_reason ?? undefined}>Retired</span>}
             {r.source === 'CMS' && <span className="tag" title="Added in the CMS (the master); no originality check: own writing">CMS</span>}
-            <Id>{r.row_id}</Id>
-          </span>
-        </span>
-      </button>
-      {(proposedHere.length > 0 || flaggedHere > 0) && <RowPrimaries rowId={r.row_id} qs={proposedHere} flagged={flaggedHere} onDone={onConfirmed} />}
-      {/* T2 (17 Nov 2026): the row's actions sit at the top of its details */}
-      {open && <div className="sci-add-row sci-add-top">
-        {r.question_use !== 'No questions' && !r.retired_at && <><button className="secondary" onClick={onAdd}>+ Add question</button>
-          <span className="muted small"> from this row: Level {r.row_class} (row class), linked direct · primary</span></>}
-        <button className="link small sci-edit-row" onClick={onEdit}>{r.retired_at ? 'Restore row…' : 'Edit row'}</button></div>}
-      {open && <RowDetail r={r} inScope={inScope} onRow={onRow} />}
+          </div>
+          <RowDetail r={r} inScope={inScope} onRow={onRow} decide={edit} />
+        </>}>
+        {nQ === 0 ? <p className="muted small sci-empty">{r.question_use !== 'OK' ? `No questions: this row is "${r.question_use}".` : 'No question tests this row yet.'}</p>
+          : [...rowQs.direct.map((x) => ({ x, sup: false })), ...rowQs.supporting.map((x) => ({ x, sup: true }))].map(({ x, sup }) => (
+            <button key={x.question_id} type="button" className={`qrow sci-mini ${x.question_id === q ? 'sel' : ''}`} title={x.text} onClick={() => onQuestion(x.question_id)}>
+              <span className="qid mono">{x.question_id}</span>
+              <span className="qtext">{x.text}</span>
+              {sup && <span className="tag" title="Uses this row as background">supporting</span>}
+              {x.science_question_type ? <span className="tag tier" title={`Science question type ${x.science_question_type} · ${SCIENCE_QUESTION_TYPES[x.science_question_type as 1]}`}>Type {x.science_question_type}{x.tier ? ` · ${x.tier}` : ''}</span>
+                : x.level_tier ? <span className="muted small" title="Old tier (legacy)">{x.level_tier}</span> : null}
+              <LevelTag q={x} ceiling={ceiling} />
+              <span className={`qstatus small st-${x.retired_at ? 'retired' : x.status}`}>{statusLabel(x)}</span>
+            </button>))}
+      </CRow>
     </li>
   );
 }
@@ -280,7 +309,7 @@ function RowTags({ r }: { r: ScienceRow }) {
 }
 
 /** The open row's fields (the 0033 detail card), shown in place under the row. Empty fields are hidden. */
-function RowDetail({ r, inScope, onRow }: { r: ScienceRow; inScope: (id: string) => boolean; onRow: (id: string) => void }) {
+function RowDetail({ r, inScope, onRow, decide = true }: { r: ScienceRow; inScope: (id: string) => boolean; onRow: (id: string) => void; /** Edit mode: Approve / Reject items */ decide?: boolean }) {
   const [d, setD] = useState<Awaited<ReturnType<typeof rowDetail>> | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [itemsTick, setItemsTick] = useState(0);
@@ -297,7 +326,7 @@ function RowDetail({ r, inScope, onRow }: { r: ScienceRow; inScope: (id: string)
           <li key={i.item_no} className={i.status === 'retired' ? 'pstate-item rejected' : i.status === 'needs_review' ? 'pstate-item proposed' : ''}><span className="mono muted">#{i.item_no}</span> {i.text}
             {i.status === 'needs_review' && <span className="tag proposed" title={i.proposed_by ? `Proposed from ${i.proposed_by}` : undefined}>Needs review</span>}
             {i.status === 'retired' && <span className="pstate-tag">Rejected</span>}
-            <ItemDecide rowId={r.row_id} itemNo={i.item_no} status={i.status} onDone={() => setItemsTick((t) => t + 1)} />
+            {decide ? <ItemDecide rowId={r.row_id} itemNo={i.item_no} status={i.status} onDone={() => setItemsTick((t) => t + 1)} /> : i.status === 'needs_review' ? <ProposedDot /> : null}
             {i.unclear && <span className="tag mismatch" title={i.split_note ?? ''}>Split unclear</span>}
             <span className="mono muted small"> {r.row_id} #{i.item_no}</span></li>))}</ol>
           : r.misconceptions}
