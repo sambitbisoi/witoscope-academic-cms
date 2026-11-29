@@ -88,7 +88,7 @@ describe('English packs: import (local, rolled back)', () => {
         eq('E-04', { misconception: { concept_id: 'GT0049-C92', item_no: 9 } }),
         eq('E-05', { format: 'Typed-word', options: [], answer: null, correct: 'mew', accepted: ['mew', 'miaow', 'meow'], wrong_option_tags: [], wrong_answers: [{ value: 'meaw', tag: 'misread' }] }),
         eq('E-06', { format: 'Reorder-words', options: [], answer: null, correct: 'Meena flies a kite.', word_tiles: ['kite', 'flies', 'Meena', 'a'], wrong_option_tags: [], item_type: 'IT8' }),
-        eq('E-07', { setting: { setting_id: 'SET001' }, setting_familiarity: 'Everyday' }),
+        eq('E-07', { setting: { setting_id: 'SET001' }, setting_familiarity: 'Everyday', hints: null as never, word_tiles: null as never }),   // JSON null lists = empty
       ]);
       const r = await run(tx, p);
       expect(Object.fromEntries(r.items.map((i) => [i.local_id, i.status]))).toEqual({ 'E-01': 'imported', 'E-02': 'held', 'E-03': 'held', 'E-04': 'held', 'E-05': 'imported', 'E-06': 'imported', 'E-07': 'imported' });

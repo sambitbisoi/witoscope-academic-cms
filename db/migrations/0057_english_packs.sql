@@ -69,6 +69,11 @@ declare
 begin
   if it ->> 'subject' is distinct from run.subject then raise exception 'Item % is %, but run % is %.', lid, it ->> 'subject', run.run_code, run.subject; end if;
   if run.subject <> 'grammar' then raise exception 'Run % is not an English run.', run.run_code; end if;
+  -- a list sent as JSON null is the same as an empty list
+  it := it - coalesce((select array_agg(e.k) from jsonb_each(it) as e(k, v) where jsonb_typeof(e.v) = 'null'
+                        and e.k in ('options', 'accepted', 'word_tiles', 'concepts', 'wrong_option_tags', 'wrong_answers', 'hints')), '{}');
+  opts := coalesce(it -> 'options', '[]');
+  cs := coalesce(it -> 'concepts', '[]');
   if cls is null or cls not between 1 and 6 then raise exception 'Item % needs a class 1–6.', lid; end if;
   if lvl not between 1 and 6 then raise exception 'Item %: level must be 1–6.', lid; end if;
 
