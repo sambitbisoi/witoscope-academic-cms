@@ -2,6 +2,7 @@
 // counts come from the security_invoker views in migration 0010.
 import { classSel, rollUp, safeSearch, SUBJECTS, topicCeiling, type ListQuestion, type ReviewStatus, type RollUp, type Subject, type TopicStats, type VersionRow } from './logic';
 import { supabase } from './supabase';
+import { aliasCandidates } from './englishLogic';
 import type { SeqOrders } from '../../shared/sequence.ts';
 
 const must = <T>(r: { data: T | null; error: { message: string } | null }): T => {
@@ -294,11 +295,13 @@ export async function search(raw: string): Promise<SearchHit[]> {
   const like = `*${s}*`;
   // Q38 PR 4: a generation run code (GR0013) opens Review filtered to that run
   const runQ = /^gr\d{0,4}$/i.test(s) ? supabase.from('cms_generation_runs').select('run_code, source_run, subject, status').ilike('run_code', `${s}%`).not('run_code', 'is', null).order('run_code').limit(8) : null;
-  const [topics, sets, patterns, concepts, questions, runsFound] = await Promise.all([
+  const [topics, sets, patterns, concepts, aliased, questions, runsFound] = await Promise.all([
     supabase.from('cms_topics').select('topic_id, name, chapter_id, class').or(`topic_id.ilike.${like},name.ilike.${like}`).order('topic_kind', { ascending: false }).order('topic_id').limit(8),
     supabase.from('cms_typical_sets').select('typical_set_id, name, topic_id, chapter_id, class').or(`typical_set_id.ilike.${like},name.ilike.${like}`).limit(6),
     supabase.from('cms_patterns').select('pattern_id, name, topic_id').or(`pattern_id.ilike.${like},name.ilike.${like}`).limit(6),
     supabase.from('cms_concepts').select('concept_id, name, topic_id, class').or(`concept_id.ilike.${like},name.ilike.${like}`).limit(6),
+    // English E4: old sheet IDs (NEW-01-C02, NEW-01) find the Grammar concept they became (aliases, 0054)
+    aliasCandidates(s).length ? supabase.from('cms_concepts').select('concept_id, name, topic_id, class, aliases').overlaps('aliases', aliasCandidates(s)).limit(6) : Promise.resolve({ data: [], error: null }),
     supabase.from('cms_question_list').select('question_id, file_key, text, topic_id, chapter_id, class').or(`question_id.ilike.${like},file_key.ilike.${like}`).limit(8),
     runQ ?? Promise.resolve({ data: [], error: null }),
   ]);
@@ -309,7 +312,8 @@ export async function search(raw: string): Promise<SearchHit[]> {
   for (const t of must<{ topic_id: string; name: string; chapter_id: string; class: number }[]>(topics)) hits.push({ kind: 'topic', id: t.topic_id, label: t.name, topicId: t.topic_id, chapterId: t.chapter_id, cls: t.class });
   for (const t of must<{ typical_set_id: string; name: string; topic_id: string | null; chapter_id: string | null; class: number }[]>(sets)) hits.push({ kind: 'set', id: t.typical_set_id, label: t.name, topicId: t.topic_id, chapterId: t.chapter_id, cls: t.class });
   for (const t of must<{ pattern_id: string; name: string; topic_id: string }[]>(patterns)) hits.push({ kind: 'pattern', id: t.pattern_id, label: t.name, topicId: t.topic_id, chapterId: null, cls: null });
-  for (const t of must<{ concept_id: string; name: string; topic_id: string | null; class: number }[]>(concepts)) hits.push({ kind: 'concept', id: t.concept_id, label: t.name, topicId: t.topic_id, chapterId: null, cls: t.class });
+  for (const t of must<{ concept_id: string; name: string; topic_id: string | null; class: number; aliases: string[] }[]>(aliased)) hits.push({ kind: 'concept', id: t.concept_id, label: `${t.name} (was ${t.aliases.join(', ')})`, topicId: t.topic_id, chapterId: null, cls: t.class });
+  for (const t of must<{ concept_id: string; name: string; topic_id: string | null; class: number }[]>(concepts)) if (!hits.some((h) => h.kind === 'concept' && h.id === t.concept_id)) hits.push({ kind: 'concept', id: t.concept_id, label: t.name, topicId: t.topic_id, chapterId: null, cls: t.class });
   for (const t of must<{ question_id: string; file_key: string | null; text: string; topic_id: string; chapter_id: string; class: number }[]>(questions)) {
     hits.push({ kind: 'question', id: t.question_id, label: `${t.file_key ? `${t.file_key} · ` : ''}${t.text}`, topicId: t.topic_id, chapterId: t.chapter_id, cls: t.class, questionId: t.question_id });
   }

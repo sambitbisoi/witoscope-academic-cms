@@ -17,6 +17,7 @@ import { SourcesTab } from './Sources';
 import { chapterSourceCount } from './sourcesApi';
 import { rememberBrowse } from './Shell';
 import { ScienceView } from './Science';
+import { EnglishForm, EnglishTopicView } from './English';
 import { ClassTag, LevelTag } from './Tags';
 import { MultiSelect } from './MultiSelect';
 import { clamp, Handle } from './Handle';
@@ -207,12 +208,18 @@ export function Workspace(r: R) {
         )}
         <Handle side="tree" disabled={!panes.pinned} onDrag={(dx) => setPanes({ ...panes, tree: clamp(panes.tree + dx, 200, 560) })} onReset={() => setPanes({ ...panes, tree: PANES.tree })} />
         <section className="ws-main" aria-label="Questions">
-          {r.edit && r.q ? <EditForm key={r.q} questionId={r.q} onDone={(saved) => { go({ edit: false, v: null }); if (saved) setReload((x) => x + 1); }} />
+          {r.edit && r.q ? (r.subject === 'grammar'
+              ? <EnglishForm key={r.q} questionId={r.q} onDone={(saved) => { go({ edit: false, v: null }); if (saved) setReload((x) => x + 1); }} />
+              : <EditForm key={r.q} questionId={r.q} onDone={(saved) => { go({ edit: false, v: null }); if (saved) setReload((x) => x + 1); }} />)
             : r.chview && r.ch && !r.topic && r.subject === 'science' ? (!data ? <p className="muted">Loading…</p> : <ChapterView key={r.ch} walkScope={{ topics: walkTopics(shownTopics, seq, r.ch!, sel), higher: showHigher }} r={r} go={go} higher={showHigher} ceiling={sel.length ? Math.max(...sel) : null} data={data} seq={seq} reload={reload} onOrder={setOrder} detail={qDetail} />)
             : !r.topic ? <Pick subject={r.subject} sel={sel} ch={chSel.length === 1 ? chapters.find((c) => c.chapter_id === chSel[0]) : undefined}
                 n={data ? shownTopics.filter((t) => (!chSel.length || chSel.includes(t.chapter_id)) && (!strandSel.length || strandSel.includes(chapterOf.get(t.chapter_id)?.strand_id ?? ''))).length : undefined} />
             : !data ? <p className="muted">Loading…</p>
             : !topic ? <p>Topic {r.topic} isn't in {subjectLabel(r.subject)}{r.cls !== 'all' ? ` ${classesText(sel)}` : ''}. <a href={browseHash({ ...r, cls: 'all' })}>Look in all classes</a></p>
+            // English E4: the English topic view (same tree, pinning and detail splitter as Math)
+            : r.subject === 'grammar' ? <EnglishTopicView key={topic.topic_id} topic={topic} no={seq?.topic.get(topic.topic_id) ?? null} chapterNo={seq?.chapter.get(topic.chapter_id) ?? null}
+                chapter={data.chapters.find((c) => c.chapter_id === topic.chapter_id)} review={data.reviews.get(topic.topic_id)} tab={r.tab} q={r.q} reload={reload}
+                ceiling={topicCeiling(topic.classes, sel)} higher={showHigher} go={go} onOrder={setOrder} onChanged={() => setReload((x) => x + 1)} />
             : <TopicView key={topic.topic_id} walkScope={{ topics: walkTopics(shownTopics, seq, topic.chapter_id, sel), higher: showHigher }} reload={reload} higher={showHigher} ceiling={topicCeiling(topic.classes, sel)} decided={decided} onOpenItem={openItem} selItem={r.item} topic={topic} no={seq?.topic.get(topic.topic_id) ?? null} chapterNo={seq?.chapter.get(topic.chapter_id) ?? null} review={data.reviews.get(topic.topic_id)} chapter={data.chapters.find((c) => c.chapter_id === topic.chapter_id)} r={r} go={go} onOrder={setOrder} onChanged={() => setReload((x) => x + 1)} detail={qDetail} />}
         </section>
         {!sciLayout && <>

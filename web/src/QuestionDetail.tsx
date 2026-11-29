@@ -20,6 +20,7 @@ import type { ImageBrief } from '../../shared/image-brief.ts';
 import { approveQuestions, shortReason } from './reviewApi';
 import { ItemDecide, PrimaryDecide, SettingDecide } from './Proposals';
 import { ScienceReview } from './ScienceReview';
+import { EnglishBody, englishBlockersOf, useEnglishInfo } from './English';
 import { TimeBoxes } from './TimeBoxes';
 
 /** Images PR (DL-040): the image panel of the version shown (current versions only). */
@@ -50,6 +51,8 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
   const [sx, setSx] = useState<ScienceDetail | null>(null);
   const [sxErr, setSxErr] = useState<string | null>(null);
   useEffect(() => { setSx(null); setSxErr(null); if (sciVid) scienceDetail(sciVid).then(setSx).catch((e) => setSxErr(e.message)); }, [sciVid, tick]);
+  // English E4 (0056): derived values, warnings, concept notes and items, so Approve knows the English blockers too
+  const { x: ex, err: exErr } = useEnglishInfo(d ?? null, tick);
 
   if (error) return <p className="error">Couldn't load {id}: {error}</p>;
   if (d === undefined) return <p className="muted">Loading {id}…</p>;
@@ -80,7 +83,10 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
       {q.subject === 'science' ? <ScienceBody d={d} x={sx} err={sxErr} isCurrent={isCurrent} onVersion={onVersion} onSaved={() => { setTick((t) => t + 1); onChanged?.(); }}
         actions={isCurrent ? <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={() => { setTick((t) => t + 1); onChanged?.(); }} command={command} onAdvance={onAdvance}
           extra={q.bank === 'production' ? (sx ? scienceBlockersOf(d, sx) : ['checking its content rows…']) : []}
-          fixes={sx ? <PendingFixes d={d} x={sx} onDone={() => { setTick((t) => t + 1); onChanged?.(); }} /> : null} /> : null} /> : <>
+          fixes={sx ? <PendingFixes d={d} x={sx} onDone={() => { setTick((t) => t + 1); onChanged?.(); }} /> : null} /> : null} />
+        : q.subject === 'grammar' ? <EnglishBody d={d} x={ex} err={exErr} isCurrent={isCurrent} onVersion={onVersion} h={{ Section, KV }}
+            actions={isCurrent ? <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={() => { setTick((t) => t + 1); onChanged?.(); }} command={command} onAdvance={onAdvance}
+              extra={q.bank === 'production' ? (ex ? englishBlockersOf(d, ex) : ['checking its English fields…']) : []} /> : null} /> : <>
       {!isCurrent && <div className="notice small">You're looking at an older version. <button className="link" onClick={() => onVersion(null)}>Show current (v{q.current_version})</button></div>}
       {isCurrent && <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={() => { setTick((t) => t + 1); onChanged?.(); }} command={command} onAdvance={onAdvance} />}
       {isCurrent && imagePanelOf(d, () => { setTick((t) => t + 1); onChanged?.(); })}
@@ -407,7 +413,7 @@ function Actions({ d, onEdit, onChanged, command, onAdvance, extra, fixes }: { d
       {open && fixes}
       {v.status === 'approved' && <span className="muted small">Approved. Edit makes a new version (a typo fix keeps this one).</span>}
       {v.status === 'rejected' && <span className="muted small">Rejected. Edit to make a new version.</span>}
-      {q.bank === 'production' && q.subject !== 'science' && <a className="small" href={`#/generate?q=${encodeURIComponent(q.question_id)}`}>Generate similar</a>}
+      {q.bank === 'production' && q.subject === 'math' && <a className="small" href={`#/generate?q=${encodeURIComponent(q.question_id)}`}>Generate similar</a>}
       {ask === 'flag' && <Reason label="Needs review: note (optional; shown in the Review tab)" optional value={reason} set={setReason} busy={busy} go={() => run(() => setStatus(q.question_id, v.version_no, 'submit', reason.trim() || null))} cancel={() => { viaKey.current = false; setAsk(null); }} />}
       {ask === 'reject' && <Reason label="Why reject it? (required; kept with the version and shown in the Review tab)" value={reason} set={setReason} busy={busy} go={() => run(() => setStatus(q.question_id, v.version_no, 'reject', reason))} cancel={() => { viaKey.current = false; setAsk(null); }} />}
       {ask === 'override' && (

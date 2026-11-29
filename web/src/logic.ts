@@ -5,7 +5,8 @@ export type Subject = 'math' | 'science' | 'grammar';
 export const SUBJECTS: { id: Subject; label: string; prefix: string }[] = [
   { id: 'math', label: 'Math', prefix: 'M' },
   { id: 'science', label: 'Science', prefix: 'S' },
-  { id: 'grammar', label: 'English Grammar', prefix: 'G' },
+  // Q1 (Sambit, 28 Nov 2026): stored as grammar, shown as English
+  { id: 'grammar', label: 'English', prefix: 'G' },
 ];
 export const subjectLabel = (s: string) => SUBJECTS.find((x) => x.id === s)?.label ?? s;
 export const subjectOfChapter = (chapterId: string): Subject =>
@@ -22,6 +23,8 @@ export type Route =
   | { name: 'run'; id: number }
   | { name: 'model-check'; id: number | null }
   | { name: 'question'; id: string }
+  /** English E4: one Grammar concept (#/concepts/GT0049-C02) */
+  | { name: 'concept'; id: string }
   | { name: 'imports' }
   | { name: 'import'; id: number }
   /** Q21 (17 Nov 2026): the Held-out area; id = the open item */
@@ -43,6 +46,7 @@ export function parseRoute(hash: string): Route {
   if (p.length === 0) return { name: 'home', grade: qs.get('grade') };
   if (p[0] === 'imports') return p[1] && /^\d+$/.test(p[1]) ? { name: 'import', id: Number(p[1]) } : { name: 'imports' };
   if (p[0] === 'q' && p[1]) return { name: 'question', id: p[1] };
+  if (p[0] === 'concepts' && p[1]) return { name: 'concept', id: p[1] };
   if (p[0] === 'review') return { name: 'review', show: qs.get('show'), run: qs.get('run') };
   if (p[0] === 'decisions') return { name: 'decisions' };
   if (p[0] === 'courses') {
