@@ -18,7 +18,7 @@ export const rememberBrowse = (hash: string) => { try { localStorage.setItem(LAS
 const lastBrowse = () => { try { return localStorage.getItem(LAST_BROWSE) ?? '#/browse/math/6'; } catch { return '#/browse/math/6'; } };
 
 export function Shell({ email, route, children }: { email?: string; route: Route; children: ReactNode }) {
-  const section = route.name === 'browse' || route.name === 'question' ? 'browse' : route.name === 'imports' || route.name === 'import' ? 'imports' : route.name === 'review' ? 'review' : route.name === 'proposed' ? 'proposed' : route.name === 'map' ? 'map' : route.name === 'held' ? 'held' : route.name === 'decisions' ? 'decisions' : route.name.startsWith('course') ? 'courses' : 'home';
+  const section = route.name === 'browse' || route.name === 'question' || route.name === 'concept' ? 'browse' : route.name === 'imports' || route.name === 'import' ? 'imports' : route.name === 'review' ? 'review' : route.name === 'proposed' ? 'proposed' : route.name === 'map' ? 'map' : route.name === 'held' ? 'held' : route.name === 'decisions' ? 'decisions' : route.name.startsWith('course') ? 'courses' : 'home';
   return (
     <div className="page">
       <header>
@@ -50,6 +50,8 @@ const KIND_LABEL: Record<SearchHit['kind'], string> = { run: 'Generation runs', 
 export async function openHit(h: SearchHit) {
   if (h.kind === 'question') { location.hash = `#/q/${encodeURIComponent(h.id)}`; return; }
   if (h.kind === 'run') { location.hash = `#/review?run=${encodeURIComponent(h.id)}`; return; }
+  // English E4: a Grammar concept opens its own page
+  if (h.kind === 'concept' && /^GT\d{4}-C\d{2}$/.test(h.id)) { location.hash = `#/concepts/${encodeURIComponent(h.id)}`; return; }
   const t = h.topicId ? await topicHome(h.topicId) : null;
   if (!t) { if (h.chapterId) location.hash = browseHash({ subject: subjectOfChapter(h.chapterId), cls: h.cls ? String(h.cls) : 'all' }); return; }
   location.hash = browseHash({ subject: subjectOfChapter(t.chapter_id), cls: String(t.class), ch: t.chapter_id, topic: t.topic_id, tab: h.kind === 'concept' ? 'concepts' : 'types' });

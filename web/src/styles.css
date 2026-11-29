@@ -985,3 +985,37 @@ input.time-box { font: inherit; font-weight: 600; }
 .main-row { color: var(--muted); }
 .main-row.look { color: var(--warn); }
 .row-primaries { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 12px 8px 44px; }
+
+/* ---------------------------------------------------------------- English E4 (same look as Math and Science) */
+.lvl.eng-l1 { background: var(--ok-bg); color: var(--ok); }
+.lvl.eng-l2 { background: var(--warn-bg); color: var(--warn); }
+.lvl.eng-l3 { background: var(--err-bg); color: var(--error); }
+.lvl.eng-l4, .lvl.eng-l5 { background: var(--proposed-bg); color: var(--proposed); }
+.tiles { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.tile { border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; background: var(--card); font-size: 0.9rem; }
+.tile.wrong-word { border-color: var(--err-line); background: var(--err-bg); color: var(--error); font-weight: 600; }
+.concept-note { padding: 3px 0; }
+.concept-note.warn > .link { color: var(--warn); }
+.concept-note dl { margin: 4px 0 6px 16px; }
+.eng-warn.regional_wrong_option { font-weight: 600; }
+.sci-warnings ul { margin: 4px 0 0; padding-left: 18px; }
+.eng-form .grow { flex: 1; min-width: 0; }
+.eng-form .save-box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--subtle); display: flex; flex-direction: column; gap: 6px; }
+.link.left { text-align: left; display: block; }
+.cov-table { border-collapse: collapse; width: 100%; font-size: 0.86rem; margin-top: 6px; }
+.cov-table th, .cov-table td { border: 1px solid var(--line); padding: 5px 8px; vertical-align: top; text-align: left; }
+.cov-table thead th { background: var(--subtle); }
+.cov-table th[scope=row] { font-weight: 500; max-width: 340px; }
+.cov-table td.gap { background: var(--warn-bg); color: var(--warn); text-align: center; }
+.cov-table td.na { background: var(--subtle); }
+.concept-page .kv.one { max-width: 980px; }
+.concept-page .small-h { font-size: 1rem; margin: 18px 0 6px; }
+.concept-qs { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; max-width: 1100px; }
+.concept-qs .qrow { text-decoration: none; }
+.plain-ol { margin: 0; padding-left: 18px; }
+.concept-page dl.kv dd, .concept-note dl.kv dd { text-align: left; }
+.eng-form .opt-row { flex-wrap: wrap; }
+.eng-form .opt-row select { max-width: 340px; }
+.eng-form .opt-row input[placeholder^="why"] { flex: 1 1 160px; }
+.concept-page dl.kv div, .concept-note dl.kv div { justify-content: flex-start; }
+.concept-page dl.kv dt, .concept-note dl.kv dt { flex: 0 0 130px; }
