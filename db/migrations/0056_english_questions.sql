@@ -571,6 +571,10 @@ declare
   pic boolean := coalesce((p ->> 'picture_needed')::boolean, false);
 begin
   if not cms.cms_is_admin(uid) then raise exception 'Only the CMS admin can save questions.' using errcode = '42501'; end if;
+  -- a list sent as JSON null (e.g. no word tiles on an MCQ) is the same as an empty list
+  p := p - coalesce((select array_agg(e.k) from jsonb_each(p) as e(k, v)
+                      where jsonb_typeof(e.v) = 'null' and e.k in ('options', 'accepted', 'word_tiles', 'concepts', 'wrong', 'hints')), '{}');
+  opts := coalesce(p -> 'options', '[]');
   if mode not in ('create', 'edit', 'typo_fix') then raise exception 'Unknown save mode "%".', coalesce(mode, 'null'); end if;
 
   if mode <> 'create' then

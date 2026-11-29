@@ -142,6 +142,9 @@ describe('English question save, level, tier and fields (0056)', () => {
       await fails(tx, (sp) => sp`select cms.cms_save_english_question(${sp.json(mcq({ ...st, correction: '' }) as never)})`, /needs the correction/);
       await fails(tx, (sp) => sp`select cms.cms_save_english_question(${sp.json(mcq({ word_tiles: ['a', 'b'] }) as never)})`, /only for Reorder-words and Spot-the-error/);
       await fails(tx, (sp) => sp`select cms.cms_save_english_question(${sp.json(mcq({ word_set_id: 'set 1' }) as never)})`, /word_set_id/);
+      // the screen sends lists it has no use for as JSON null (no word tiles on an MCQ): same as empty
+      const nul = await save(tx, mcq({ word_tiles: null, accepted: null, hints: null }));
+      expect((await ver(tx, nul.question_id)).word_tiles).toBeNull();
       const ws = await save(tx, mcq({ word_set_id: 'WS-C1-ANIMALS' }));
       expect((await ver(tx, ws.question_id)).word_set_id).toBe('WS-C1-ANIMALS');
     });
