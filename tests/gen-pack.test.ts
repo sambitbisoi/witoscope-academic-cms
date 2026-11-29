@@ -48,7 +48,7 @@ describe('pack checks', () => {
     expect(packProblems(pack([q('A-1', { originality: 'not_checked' })], 'B'))[0]).toMatch(/route B checks originality on the Mac before writing; not checked: A-1/);
     expect(packProblems(pack([q('A-1', { originality: 'not_checked' })], 'A'))).toEqual([]);
   });
-  it('only Science packs for now', () => expect(packProblems({ ...pack([]), run: { source_run: 'T', subject: 'math', route: 'B' } })[0]).toMatch(/only Science packs/));
+  it('only Science and English packs for now (0057: English)', () => expect(packProblems({ ...pack([]), run: { source_run: 'T', subject: 'math', route: 'B' } })[0]).toMatch(/only Science and English packs/));
   it('checks figures: present, unchanged, PNG, at least 1800 px wide', () => {
     const dir = mkdtempSync(join(tmpdir(), 'genfig-'));
     const png = (w: number) => { const b = Buffer.alloc(33); b.writeUInt32BE(0x89504e47, 0); b.write('IHDR', 12, 'ascii'); b.writeUInt32BE(w, 16); b.writeUInt32BE(100, 20); return b; };

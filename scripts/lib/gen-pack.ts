@@ -35,14 +35,33 @@ export interface PackQuestion {
   passed: boolean; warnings?: { kind: string; reason: string }[]; warning_reason?: string | null; checks?: Record<string, unknown>;
   originality: 'not_checked' | PackOriginalityResult; review?: { decision?: Decision; comment?: string | null } | null;
 }
+/** English E5 (0057, plan docs/plan-2026-11-28-english-grammar.md §6): an English (Grammar) question of a grammar run. */
+export type WrongTagEn = 'misconception' | 'concept_error' | 'shortcut' | 'partial' | 'lost_step' | 'used_irrelevant' | 'misread' | 'unit_slip' | 'implausible' | 'l1_interference';
+export interface EnglishPackQuestion {
+  local_id: string; subject: 'grammar'; topic_id: string; class: number; level?: number | null;
+  format: 'MCQ-4' | 'MCQ-3' | 'True/False' | 'Typed-text' | 'Typed-word' | 'Typed-sentence' | 'Reorder-words' | 'Spot-the-error';
+  text: string; options?: string[]; answer?: 'A' | 'B' | 'C' | 'D' | null; correct?: string | null; accepted?: string[]; word_tiles?: string[]; correction?: string | null;
+  concepts: { concept_id: string; involvement: number }[]; item_type?: string | null; question_level?: number | null;
+  misconception?: { concept_id: string; item_no: number } | null;
+  wrong_option_tags?: { option: 'A' | 'B' | 'C' | 'D'; tag: WrongTagEn; concept_id?: string | null; item_no?: number | null; target_concept_id?: string | null; why?: string | null }[];
+  wrong_answers?: { value: string; tag: WrongTagEn; concept_id?: string | null; item_no?: number | null; target_concept_id?: string | null; why?: string | null }[];
+  drivers?: { reading?: number | null; steps?: number | null; inhibition?: number | null; visual?: number | null; irrelevant_info?: boolean | null };
+  is_pure_fact?: boolean | null; hidden_idea?: boolean | null; setting?: { setting_id: string } | { new: string } | null; setting_note?: string | null; setting_familiarity?: string | null;
+  word_set_id?: string | null; regional_item_rule?: 'accept_both' | 'never_test' | 'teach_uk_never_us_wrong' | null; hints?: string[]; solution_1: string; duration_s?: number | null;
+  figure_needed?: boolean; figure_description?: string | null; author_notes?: string | null;
+  /** never in an English pack (no figures yet); here so the shared code can read it */ figure?: undefined; figure_brief?: undefined;
+  passed: boolean; warnings?: { kind: string; reason: string }[]; warning_reason?: string | null; checks?: Record<string, unknown>;
+  originality: 'not_checked' | PackOriginalityResult; review?: { decision?: Decision; comment?: string | null } | null;
+}
+export type AnyPackQuestion = PackQuestion | EnglishPackQuestion;
 export interface Pack {
   file_schema: 'generation-pack/1';
-  run: { source_run: string; subject: 'science' | 'math'; route: 'A' | 'B'; engine?: string; engine_version?: string; prompt_hashes?: Record<string, string>;
+  run: { source_run: string; subject: 'science' | 'math' | 'grammar'; route: 'A' | 'B'; engine?: string; engine_version?: string; prompt_hashes?: Record<string, string>;
          models?: Record<string, string>; cms_commit?: string | null; snapshot_id?: string | null; rule_version?: string | null; topics?: string[];
          cost_usd?: number | null; cost_detail?: Record<string, unknown>; tokens_in?: number | null; tokens_out?: number | null; created_at?: string | null };
   originality?: { tool: string; checked_at: string; threshold: number; near_copy_threshold: number; read?: string[]; missing?: string[]; report_file?: string | null; report_sha256?: string | null } | null;
   catalogue_new?: { settings?: { local_id: string; name: string; description?: string | null }[] };
-  questions: PackQuestion[];
+  questions: AnyPackQuestion[];
 }
 
 // ---------------------------------------------------------------- validation
@@ -66,11 +85,14 @@ export function packProblems(pack: unknown, packDir?: string): string[] {
   const seen = new Set<string>();
   const settings = new Set((p.catalogue_new?.settings ?? []).map((s) => s.local_id));
   if (settings.size !== (p.catalogue_new?.settings ?? []).length) out.push('catalogue_new.settings: a local_id is used twice');
-  if (p.run.subject !== 'science') out.push(`run.subject is ${p.run.subject}: only Science packs can be imported yet (Math is PR 5 of Q38)`);
-  for (const q of p.questions) {
-    const at = q.local_id;
+  if (p.run.subject !== 'science' && p.run.subject !== 'grammar') out.push(`run.subject is ${p.run.subject}: only Science and English packs can be imported yet (Math is PR 5 of Q38)`);
+  for (const q0 of p.questions) {
+    const at = q0.local_id;
     if (seen.has(at)) out.push(`${at}: local_id is used twice in the run`); seen.add(at);
-    if (q.subject !== p.run.subject) out.push(`${at}: subject ${q.subject}, but the run is ${p.run.subject}`);
+    if (q0.subject !== p.run.subject) out.push(`${at}: subject ${q0.subject}, but the run is ${p.run.subject}`);
+    // English E5: its own checks (the database checks them again, item by item)
+    if (q0.subject === 'grammar') { out.push(...englishProblems(q0, settings)); continue; }
+    const q = q0;
     const need = q.format === 'MCQ-4' ? 4 : q.format === 'MCQ-3' ? 3 : 2;
     if (q.options.length !== need) out.push(`${at}: ${q.format} needs ${need} options, it has ${q.options.length}`);
     if ('ABCD'.indexOf(q.answer) >= q.options.length) out.push(`${at}: answer ${q.answer} is not one of its options`);
@@ -110,6 +132,45 @@ export function packProblems(pack: unknown, packDir?: string): string[] {
   return out;
 }
 
+/** English E5: cross-field problems of one English question (the schema already checked the shape). */
+export function englishProblems(q: EnglishPackQuestion, newSettings: Set<string> = new Set()): string[] {
+  const out: string[] = [], at = q.local_id;
+  const optionFormat = q.format === 'MCQ-4' || q.format === 'MCQ-3' || q.format === 'True/False';
+  const opts = q.options ?? [];
+  if (optionFormat) {
+    const need = q.format === 'MCQ-4' ? 4 : q.format === 'MCQ-3' ? 3 : 2;
+    if (opts.length !== need) out.push(`${at}: ${q.format} needs ${need} options, it has ${opts.length}`);
+    if (!q.answer || 'ABCD'.indexOf(q.answer) >= opts.length) out.push(`${at}: answer ${q.answer ?? '(none)'} is not one of its options`);
+    if (q.correct) out.push(`${at}: an option format takes "answer" (A–D), not "correct"`);
+    if (q.wrong_answers?.length) out.push(`${at}: an option format tags its options (wrong_option_tags), not wrong_answers`);
+  } else {
+    if (opts.length) out.push(`${at}: a ${q.format} question has no options`);
+    if (!q.correct?.trim()) out.push(`${at}: a ${q.format} question needs "correct" (the answer)`);
+    if (q.wrong_option_tags?.length) out.push(`${at}: a ${q.format} question has no options to tag (use wrong_answers)`);
+  }
+  if (q.format === 'Reorder-words' && (q.word_tiles ?? []).length < 2) out.push(`${at}: Reorder-words needs 2 or more word_tiles`);
+  if (q.format === 'Spot-the-error') {
+    if ((q.word_tiles ?? []).length < 2) out.push(`${at}: Spot-the-error needs the sentence's words in word_tiles`);
+    else if (!q.word_tiles!.includes(q.correct ?? '')) out.push(`${at}: Spot-the-error: the wrong word "${q.correct}" is not one of word_tiles`);
+    if (!q.correction?.trim()) out.push(`${at}: Spot-the-error needs the correction`);
+  }
+  if (q.format !== 'Reorder-words' && q.format !== 'Spot-the-error' && (q.word_tiles ?? []).length) out.push(`${at}: word_tiles are only for Reorder-words and Spot-the-error`);
+  const tested = new Set(q.concepts.map((c) => c.concept_id));
+  if (tested.size !== q.concepts.length) out.push(`${at}: a concept is tested twice`);
+  if (!q.concepts.some((c) => Number(c.involvement) === 1)) out.push(`${at}: needs at least one concept at involvement 1.0 (central)`);
+  if (q.misconception && !tested.has(q.misconception.concept_id)) out.push(`${at}: misconception ${q.misconception.concept_id}-M${q.misconception.item_no} is not an item of a tested concept`);
+  for (const t of [...(q.wrong_option_tags ?? []), ...(q.wrong_answers ?? [])]) {
+    const where = 'option' in t ? `option ${t.option}` : `wrong answer "${t.value}"`;
+    if ('option' in t && t.option === q.answer) out.push(`${at}: the correct option ${t.option} can't be tagged`);
+    if ('option' in t && 'ABCD'.indexOf(t.option) >= opts.length) out.push(`${at}: ${where} is not an option`);
+    if (t.tag === 'misconception' && (!t.concept_id || !t.item_no)) out.push(`${at}: ${where} misconception needs concept_id and item_no`);
+    else if (t.tag === 'misconception' && !tested.has(t.concept_id!)) out.push(`${at}: ${where} misconception ${t.concept_id}-M${t.item_no} is not an item of a tested concept`);
+    if (t.tag === 'concept_error' && t.target_concept_id && !tested.has(t.target_concept_id)) out.push(`${at}: ${where} concept error names ${t.target_concept_id}, not a tested concept`);
+  }
+  if (q.setting && 'new' in q.setting && !newSettings.has(q.setting.new)) out.push(`${at}: new setting "${q.setting.new}" is not in catalogue_new.settings`);
+  return out;
+}
+
 // ---------------------------------------------------------------- helpers
 export const MIN_FIGURE_WIDTH = 1800;   // Math figure rule (18 Nov): PNG ≥ 1800 px wide; same for Science (plan §2.5)
 export const sha256 = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
@@ -121,7 +182,7 @@ const canon = (v: unknown): unknown => Array.isArray(v) ? v.map(canon)
   : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => [k, canon((v as Record<string, unknown>)[k])])) : v;
 /** The question's content fingerprint: everything that is the question itself (not the review decision, the checks,
  *  the warnings or the originality score). The same item re-sent with the same hash is "unchanged". */
-export function contentHash(q: PackQuestion): string {
+export function contentHash(q: AnyPackQuestion): string {
   // figure_brief is left out: a brief added to a pack later (images:briefs) never makes an imported question "changed"
   const { review: _r, warnings: _w, warning_reason: _wr, checks: _c, passed: _p, originality: _o, figure, figure_brief: _fb, ...rest } = q;
   return sha256(JSON.stringify(canon({ ...rest, figure: figure ? { sha256: figure.sha256 } : null })));
@@ -157,11 +218,11 @@ const str = (c: Cell | undefined) => (c === null || c === undefined || String(c)
 // ---------------------------------------------------------------- what to import
 export type Mode = 'pilot' | 'steady';
 export type DropStatus = 'dropped_near_copy' | 'dropped_review' | 'dropped_checks';
-export interface Planned { q: PackQuestion; hash: string; drop: { status: DropStatus; reason: string } | null }
+export interface Planned { q: AnyPackQuestion; hash: string; drop: { status: DropStatus; reason: string } | null }
 export function planItems(pack: Pack, mode: Mode, review: ReviewDecisions | null): Planned[] {
   return [...pack.questions].sort((a, b) => a.local_id.localeCompare(b.local_id)).map((q0) => {
     const r = review?.decisions.get(q0.local_id);
-    const q: PackQuestion = r ? { ...q0, review: { decision: r.decision, comment: r.comment } } : q0;
+    const q: AnyPackQuestion = r ? { ...q0, review: { decision: r.decision, comment: r.comment } } : q0;
     const d = q.review?.decision ?? null;
     const o = q.originality;
     const drop = (status: DropStatus, reason: string): Planned => ({ q, hash: contentHash(q), drop: { status, reason } });
@@ -174,7 +235,7 @@ export function planItems(pack: Pack, mode: Mode, review: ReviewDecisions | null
 }
 
 /** The item as the database function takes it: run-level originality details merged in, the figure as its R2 key. */
-export function dbItem(pack: Pack, q: PackQuestion, runCode: string): Record<string, unknown> {
+export function dbItem(pack: Pack, q: AnyPackQuestion, runCode: string): Record<string, unknown> {
   const { figure, originality, ...rest } = q;
   const o = pack.originality;
   return {
