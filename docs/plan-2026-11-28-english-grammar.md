@@ -202,6 +202,16 @@ Migration 0055 (with E4/E5), shape only:
   - also: a "Never test" concept used as the central concept.
 - **Concept notes reach the writer and the checker** (E3 form, E6 prompts and checks): rule, examples, exception, regional rule and note, and the concept's Notes (column Q), e.g. NEW-06-C02's "never test with a single right answer".
 
+### 4a. E3 as built (29 Nov 2026, migration 0056)
+- Migration **0056** (0055 is `cms_create_strand`). E4 has no migration; E5's pack writer is **0057**.
+- English saves go through a new **`cms_save_english_question`** (create by hand · edit an open draft in place · new version of an approved or rejected one · typo fix, same version). `cms_apply_save` and `cms_add_questions` are not changed, so Math and Science saves stay as they were.
+- Extra version fields that the formats need: **`word_tiles text[]`** (Reorder-words tiles; Spot-the-error sentence words) and **`correction`** (Spot-the-error: `correct` = the word to tap, `correction` = the right word). Misconception targeted = **`misconception_id`** (an item of a tested concept).
+- A `concept_error` tag with no target names the **central concept** [inferred].
+- Settings: an English question may use any setting that is not retired, of any subject; its subject is not changed.
+- English markers [inferred, as Science minus rows]: 2+ concepts tested · Steps ≥ 3 · Inhibition 3 · Hidden idea · Rare setting.
+- Blockers: `cms_english_blockers(version)` is the one list (trigger + `cms_approval_blockers`): level, item type (active), a 1.0 concept, Solution 1, no free-text misconception, items of tested concepts only, concept errors on tested concepts, Reorder-words / Spot-the-error words.
+- Warnings: view `cms_english_warnings` (codes `regional_wrong_option`, `low_level_hidden_idea`, `level5_plain`, `never_test_central`); the same rules in `shared/english.ts` (DB test: TS = SQL).
+
 ## 5. E4 · Screens (DESIGN; screenshots before committing)
 - **Browse / filter English:** strand → topic (core / from a lower / higher class as today), filters by item type, level, concept, regional flag, Needs review.
 - **Concept view** (`#/concepts/GT0049-C02`): rule, examples, first taught, classes, frequency, exception, regional note + rule, numbered misconceptions, secondary topics, source labels; questions using it. Search finds old `NEW-xx` aliases.
