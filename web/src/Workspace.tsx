@@ -23,6 +23,8 @@ import { MultiSelect } from './MultiSelect';
 import { clamp, Handle } from './Handle';
 import type { WalkTopic } from './scienceLogic';
 import { useViewPrefs } from './viewPrefs';
+import { CRow, FiltersBar, ProposedDot, TopicHead } from './Middle';
+import { chipsOf, countLine, detailsLine, reviewText } from './viewLogic';
 
 type R = { subject: Subject; cls: string; strand: string | null; ch: string | null; topic: string | null; q: string | null; v: number | null; tab: 'types' | 'concepts' | 'sources' | 'content'; edit: boolean; row: string | null; chview: boolean;
   /** Q8: a catalogue item open in the right-hand pane (kind:id); a question and an item never show together */ item: string | null };
@@ -375,7 +377,7 @@ function TopicView({ topic, no, chapterNo, review, chapter, r, go, reload, highe
   const [form, setForm] = useState<{ kind: Kind; id: string | null; fixed?: Record<string, unknown> } | null>(null);
   // 13 Nov 2026: add a question by hand or bulk-upload an Excel file (this topic only; no AI)
   const [adding, setAdding] = useState<'form' | 'upload' | null>(null);
-  const edit = (kind: Kind, id: string | null, fixed?: Record<string, unknown>) => (e?: { stopPropagation: () => void }) => { e?.stopPropagation(); setForm({ kind, id, fixed }); };
+  const edit_ = (kind: Kind, id: string | null, fixed?: Record<string, unknown>) => (e?: { stopPropagation: () => void }) => { e?.stopPropagation(); setForm({ kind, id, fixed }); };
   const [data, setData] = useState<Awaited<ReturnType<typeof topicData>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
@@ -448,42 +450,61 @@ function TopicView({ topic, no, chapterNo, review, chapter, r, go, reload, highe
   }, [r.q, lists]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = (id: string) => { const n = new Set(open); if (n.has(id)) n.delete(id); else n.add(id); setOpen(n); };
 
+  const { edit } = useViewPrefs();
+  const gap = science ? null : gapLabel(s);
+  const statusText = (st: Record<string, string>, v: string) => st[v] ?? v;
+  const chips = chipsOf([
+    { key: 'difficulty', label: `Difficulty: ${filters.difficulty}`, active: filters.difficulty !== 'all', clear: () => setFilters({ ...filters, difficulty: 'all' }) },
+    { key: 'status', label: `Status: ${statusText(STATUS_FILTER, filters.status)}`, active: filters.status !== 'all', clear: () => setFilters({ ...filters, status: 'all' }) },
+    { key: 'bank', label: `Bank: ${filters.bank === 'gold' ? 'Gold' : 'Production'}`, active: filters.bank !== 'all', clear: () => setFilters({ ...filters, bank: 'all' }) },
+    { key: 'flag', label: `Flags: ${FLAG_FILTERS.find(([v]) => v === filters.flag)?.[1] ?? filters.flag}`, active: (filters.flag ?? 'all') !== 'all', clear: () => setFilters({ ...filters, flag: 'all' as never }) },
+    ...conceptCls.map((c) => ({ key: `cc${c}`, label: `Concept class ${c}`, active: true, clear: () => setConceptCls(conceptCls.filter((x) => x !== c)) })),
+    ...levelSel.map((l) => ({ key: `lv${l}`, label: `Level ${l}`, active: true, clear: () => setLevelSel(levelSel.filter((x) => x !== l)) })),
+    { key: 'setting', label: `Setting: ${setting === 'none' ? 'no setting yet' : data?.settings.get(setting)?.name ?? setting}`, active: setting !== 'all', clear: () => setSetting('all') },
+  ]);
+  const clearAll = () => { setFilters(NO_FILTERS); setConceptCls([]); setLevelSel([]); setSetting('all'); };
+  const proposed = (kind: CatKind, id: string, cls: number | null, via?: string) => (edit ? <ProposedChip kind={kind} id={id} cls={cls} via={via} onOpen={onOpenItem} />
+    : <span className="pdot"><ProposedDot onOpen={() => onOpenItem(kind, id)} /><span className="muted small">Proposed</span></span>);
+
   return (
     <>
-      <div className="topic-head">
-        <h1>{topic.topic_kind === 'achievers' ? topic.name : <>{numbered(no, topic.name)} <Id>{topic.topic_id}</Id></>}<ClassesPill classes={topic.classes} /></h1>
-        <div className="small">
-          <span className="chapter-name">Chapter {chapter ? <>{numbered(chapterNo, chapter.name)} <Id>{chapter.chapter_id}</Id></> : topic.chapter_id}</span>
-          <span className="muted"> · Class {topic.class}
-            {topic.topic_kind === 'achievers' ? ' · Achievers (chapter level)' : topic.taught_in_school ? ' · taught in school' : ' · not in NCERT / DAV'}
-            {sources && ` · ${sources}`}</span>
-        </div>
-        <div className="muted small">
-          {science ? <span title="Each question once, as the tree counts it (a content row counts links: one question can be linked to several rows)"><strong>{s?.n_questions ?? 0} question{(s?.n_questions ?? 0) === 1 ? '' : 's'}</strong> in this topic</span> : <>{data ? `${data.sets.length} question type${data.sets.length === 1 ? '' : 's'} · ` : ''}{countsLabel(s)}
-          {data && <> · <strong>{nGroups} clone group{nGroups === 1 ? '' : 's'}</strong></>}</>}
-          {nRevision > 0 && ` · ${nRevision} revision (lower level)`}
-          {hiddenHigher > 0 && <span title='Tick "Show higher-level questions" in the bar above to see them'> · {hiddenHigher} above Class {ceiling} not shown (Show higher-level questions)</span>}
-          {higher && aboveClass > 0 && <span className="higher-n"> · {aboveClass} above Class {ceiling} (higher level)</span>}
-          {topic.status !== 'active' && <strong> · {topic.status}</strong>}
-        </div>
-        <div className="small prereqs">Prerequisites: {!data ? '…' : data.prereqs.length === 0 ? <span className="muted">—</span>
-          : data.prereqs.map((p, i) => <span key={p.prereq_topic_id}>{i > 0 && ' · '}<a href={browseHash({ subject: r.subject, cls: p.class ? String(p.class) : 'all', ch: p.chapter_id, topic: p.prereq_topic_id })}>{p.prereq_topic_id}{p.name ? ` ${p.name}` : ''}</a></span>)}</div>
-        {topic.sub_skills && <div className="muted small subskills">Sub-skills: {topic.sub_skills.replace(/\s*;\s*\n?/g, '; ')}</div>}
-        <ReviewControl topicId={topic.topic_id} review={review} onSaved={onChanged} />
-      </div>
-
-      <div className="curriculum-actions small">
-        <button className="link" onClick={edit('topic', topic.topic_id)}>Edit topic</button>
-        {!science && <>
-        <button className="link" onClick={edit('typical_set', null, { topic_id: topic.topic_id })}>+ Question type</button>
-        <button className="link" onClick={edit('pattern', null, { topic_id: topic.topic_id })}>+ Pattern</button>
-        <button className="link" onClick={edit('concept', null, { topic_id: topic.topic_id })}>+ Concept</button></>}
-        {topic.status === 'active' && <>
-          <span className="sep" aria-hidden>|</span>
-          <button className="link strong" onClick={() => setAdding(adding === 'form' ? null : 'form')}>+ Add question</button>
-          <button className="link strong" onClick={() => setAdding(adding === 'upload' ? null : 'upload')}>Bulk upload (Excel)</button>
+      <TopicHead
+        title={<>{topic.topic_kind === 'achievers' ? topic.name : <>{numbered(no, topic.name)} <Id>{topic.topic_id}</Id></>}<ClassesPill classes={topic.classes} /></>}
+        line={science ? undefined : <>{countsLabel(s)}{gap && <span className="gap"> · ⚠ {gap}</span>}</>}
+        details={detailsLine([`Chapter ${topic.chapter_id}`, `Class ${topic.class}`, sources, data && (data.prereqs.length ? `prerequisites ${data.prereqs.length}` : 'no prerequisites'),
+          topic.sub_skills && 'sub-skills', !science && data && `${nGroups} clone group${nGroups === 1 ? '' : 's'}`, reviewText(review)])}
+        detailsBody={<>
+          <div className="small">
+            <span className="chapter-name">Chapter {chapter ? <>{numbered(chapterNo, chapter.name)} <Id>{chapter.chapter_id}</Id></> : topic.chapter_id}</span>
+            <span className="muted"> · Class {topic.class}
+              {topic.topic_kind === 'achievers' ? ' · Achievers (chapter level)' : topic.taught_in_school ? ' · taught in school' : ' · not in NCERT / DAV'}
+              {sources && ` · ${sources}`}</span>
+          </div>
+          <div className="muted small">
+            {science ? <span title="Each question once, as the tree counts it (a content row counts links: one question can be linked to several rows)"><strong>{s?.n_questions ?? 0} question{(s?.n_questions ?? 0) === 1 ? '' : 's'}</strong> in this topic</span> : <>{data ? `${data.sets.length} question type${data.sets.length === 1 ? '' : 's'} · ` : ''}{countsLabel(s)}
+            {data && <> · <strong>{nGroups} clone group{nGroups === 1 ? '' : 's'}</strong></>}</>}
+            {nRevision > 0 && ` · ${nRevision} revision (lower level)`}
+            {hiddenHigher > 0 && <span title='Tick "Show higher-level questions" in the bar above to see them'> · {hiddenHigher} above Class {ceiling} not shown (Show higher-level questions)</span>}
+            {higher && aboveClass > 0 && <span className="higher-n"> · {aboveClass} above Class {ceiling} (higher level)</span>}
+            {topic.status !== 'active' && <strong> · {topic.status}</strong>}
+          </div>
+          <div className="small prereqs">Prerequisites: {!data ? '…' : data.prereqs.length === 0 ? <span className="muted">—</span>
+            : data.prereqs.map((p, i) => <span key={p.prereq_topic_id}>{i > 0 && ' · '}<a href={browseHash({ subject: r.subject, cls: p.class ? String(p.class) : 'all', ch: p.chapter_id, topic: p.prereq_topic_id })}>{p.prereq_topic_id}{p.name ? ` ${p.name}` : ''}</a></span>)}</div>
+          {topic.sub_skills && <div className="muted small subskills">Sub-skills: {topic.sub_skills.replace(/\s*;\s*\n?/g, '; ')}</div>}
+          <ReviewControl topicId={topic.topic_id} review={review} onSaved={onChanged} />
         </>}
-      </div>
+        toolbar={<>
+          <button className="link" onClick={edit_('topic', topic.topic_id)}>Edit topic</button>
+          {!science && <>
+          <button className="link" onClick={edit_('typical_set', null, { topic_id: topic.topic_id })}>+ Question type</button>
+          <button className="link" onClick={edit_('pattern', null, { topic_id: topic.topic_id })}>+ Pattern</button>
+          <button className="link" onClick={edit_('concept', null, { topic_id: topic.topic_id })}>+ Concept</button></>}
+          {topic.status === 'active' && <>
+            <span className="sep" aria-hidden>|</span>
+            <button className="link strong" onClick={() => setAdding(adding === 'form' ? null : 'form')}>+ Add question</button>
+            <button className="link strong" onClick={() => setAdding(adding === 'upload' ? null : 'upload')}>Bulk upload (Excel)</button>
+          </>}
+        </>} />
       {adding === 'form' && <AddQuestionForm topic={topic} onDone={(id) => { setAdding(null); if (id) { onChanged(); go({ q: id, v: null }); } }} />}
       {adding === 'upload' && <BulkUpload topic={topic} onDone={(changed) => { setAdding(null); if (changed) onChanged(); }} />}
       {form && <CurriculumForm key={`${form.kind}-${form.id}`} kind={form.kind} id={form.id} fixed={form.fixed}
@@ -503,7 +524,7 @@ function TopicView({ topic, no, chapterNo, review, chapter, r, go, reload, highe
           walk={{ chapterId: topic.chapter_id, ...walkScope, onGo: (t, id) => go({ topic: t, q: id, row: null, v: null, edit: false }) }} />}
       </> : <>
       <div role="tablist" className="tabs">
-        <button role="tab" aria-selected={r.tab === 'types'} className={r.tab === 'types' ? 'on' : ''} onClick={() => go({ tab: 'types' })}>By question type</button>
+        <button role="tab" aria-selected={r.tab === 'types'} className={r.tab === 'types' ? 'on' : ''} onClick={() => go({ tab: 'types' })}>By question type{data ? ` · ${data.sets.filter((x) => x.topic_id === topic.topic_id).length}` : ''}</button>
         <button role="tab" aria-selected={r.tab === 'concepts'} className={r.tab === 'concepts' ? 'on' : ''} onClick={() => go({ tab: 'concepts' })}>
           By concept{data ? ` · ${data.concepts.length}` : ''}
         </button>
@@ -513,23 +534,21 @@ function TopicView({ topic, no, chapterNo, review, chapter, r, go, reload, highe
       </div>
       {r.tab === 'sources' ? <SourcesTab chapterId={topic.chapter_id} chapterName={chapter?.name ?? ''} cls={topic.class} topicId={topic.topic_id} /> : <>
 
-      <div className="filters">
-        <span className="muted small">Filter</span>
+      <FiltersBar chips={chips} onClear={clearAll}
+        right={<>{data && <span className="muted small">{qs.length} of {inClass.length} shown</span>}
+          {data && lists.length > 0 && <>
+            <button className="link small" onClick={() => setOpen(new Set(lists.map((l) => l.id)))}>Expand all</button>
+            <button className="link small" onClick={() => setOpen(new Set())}>Collapse all</button>
+          </>}</>}>
         <Select label="Difficulty" value={filters.difficulty} onChange={(v) => setFilters({ ...filters, difficulty: v })} options={[['all', 'Difficulty: all'], ['Simple', 'Simple'], ['Medium', 'Medium'], ['Complex', 'Complex']]} />
-        <Select label="Status" value={filters.status} onChange={(v) => setFilters({ ...filters, status: v })} options={[['all', 'Status: all'], ['draft', 'Draft'], ['in_review', 'Needs review'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['retired', 'Retired']]} />
+        <Select label="Status" value={filters.status} onChange={(v) => setFilters({ ...filters, status: v })} options={[['all', 'Status: all'], ...Object.entries(STATUS_FILTER)]} />
         <Select label="Bank" value={filters.bank} onChange={(v) => setFilters({ ...filters, bank: v })} options={[['all', 'Bank: all'], ['production', 'Production'], ['gold', 'Gold']]} />
         <Select label="Flags" value={filters.flag ?? 'all'} onChange={(v) => setFilters({ ...filters, flag: v as never })} options={FLAG_FILTERS} />
         <MultiSelect label="Concept class" options={conceptClassOptions} selected={conceptCls} onChange={setConceptCls} />
         <MultiSelect label="Question Level" options={levelOptions} selected={levelSel} onChange={setLevelSel} />
         {settingsUsed.length > 0 && <Select label="Setting" value={setting} onChange={setSetting}
           options={[['all', 'Setting: all'], ...settingsUsed.map((x) => [x.setting_id, x.name] as [string, string]), ['none', 'No setting yet']]} />}
-        {data && <span className="muted small">{qs.length} of {inClass.length} shown</span>}
-        <span className="spacer" />
-        {data && lists.length > 0 && <>
-          <button className="link small" onClick={() => setOpen(new Set(lists.map((l) => l.id)))}>Expand all</button>
-          <button className="link small" onClick={() => setOpen(new Set())}>Collapse all</button>
-        </>}
-      </div>
+      </FiltersBar>
 
       {error && <p className="error">Couldn't load this topic: {error}</p>}
       {!data && !error && <p className="muted">Loading…</p>}
@@ -543,26 +562,36 @@ function TopicView({ topic, no, chapterNo, review, chapter, r, go, reload, highe
           const same = sameWording(all.map((q) => q.text));
           const textOf = new Map(all.map((q, i) => [q.question_id, shown[i]!]));
           const sameOf = new Map(all.map((q, i) => [q.question_id, same[i]!]));
+          const sum = summarize(all);
+          const pats = g.patterns.filter((p) => p.patternId).map((p) => data.patterns.find((x) => x.pattern_id === p.patternId)).filter((x): x is NonNullable<typeof x> => !!x);
+          const setCls = g.setId ? catalogueClass(g.setId, set?.class) : null;
           return (
-            <Group key={id} open={open.has(id)} onToggle={() => toggle(id)} summary={summarize(all)}
-              title={g.setId ? <>{g.setId} · {set?.name ?? ''}<ClassTag cls={catalogueClass(g.setId, set?.class)} what="question type" />
-                {set?.status === 'proposed' ? <ProposedChip kind="typical_set" id={g.setId} cls={catalogueClass(g.setId, set.class)} onOpen={onOpenItem} /> : statusBadge('typical_set', g.setId)}</> : 'No typical set'}
-              extra={g.setId && <><a className="small fill-link" href={`#/generate?set=${encodeURIComponent(g.setId)}&topic=${encodeURIComponent(topic.topic_id)}`} onClick={(e) => e.stopPropagation()}>Fill gaps</a>
-                <button className="link small" onClick={edit('typical_set', g.setId)}>Edit</button></>}
-              sub={set && <>{set.parent_visible ? 'parent-visible' : 'hidden from parents'} · {set.status}
-                {set.instruction_pattern && ` · "${set.instruction_pattern}"`}{main.length ? ` · concepts ${main.join(', ')}` : ''}
-                {set.topic_id && set.topic_id !== topic.topic_id ? ` · set belongs to ${set.topic_id}` : ''}</>}>
+            <CRow key={id} id={`set:${id}:${topic.topic_id}`} open={open.has(id)} onToggle={() => toggle(id)}
+              title={g.setId ? <>{set?.name ?? g.setId} <Id>{g.setId}</Id>{set?.status === 'proposed' ? proposed('typical_set', g.setId, setCls) : statusBadge('typical_set', g.setId)}</> : 'No typical set'}
+              facts={set && <><ClassTag cls={setCls} what="question type" /> · {set.parent_visible ? 'parent-visible' : 'hidden from parents'} · {pats.length} pattern{pats.length === 1 ? '' : 's'}</>}
+              count={<span title={sum.count ? `${mixLabel(sum)}${statusCountsLabel(sum.byStatus) ? ` · ${statusCountsLabel(sum.byStatus)}` : ''}` : 'No questions yet'}>{countLine(sum.count, { Simple: sum.simple, Medium: sum.medium, Complex: sum.complex })}</span>}
+              actions={g.setId && <><a className="small fill-link" href={`#/generate?set=${encodeURIComponent(g.setId)}&topic=${encodeURIComponent(topic.topic_id)}`}>Fill gaps</a>
+                <button className="link small" onClick={edit_('typical_set', g.setId)}>Edit</button></>}
+              more={<dl className="kv one">
+                {set && <div><dt>Question type</dt><dd>{set.parent_visible ? 'parent-visible' : 'hidden from parents'} · {set.status}{set.topic_id && set.topic_id !== topic.topic_id ? ` · set belongs to ${set.topic_id}` : ''}</dd></div>}
+                {set?.instruction_pattern && <div><dt>Instruction</dt><dd>"{set.instruction_pattern}"</dd></div>}
+                <div><dt>Concepts</dt><dd>{main.length ? main.join(', ') : '—'}</dd></div>
+                <div><dt>Patterns</dt><dd>{pats.length ? pats.map((p) => <div key={p.pattern_id}>{p.name} <Id>{p.pattern_id}</Id> · {p.status}{p.target_misconceptions?.length ? ` · targets ${p.target_misconceptions.join(', ')}` : ''}</div>) : '—'}</dd></div>
+                <div><dt>Settings</dt><dd>{[...new Set(all.map((q) => q.setting_id).filter(Boolean))].map((sid) => data.settings.get(sid!)?.name ?? sid).join(' · ') || '—'}</dd></div>
+                <div><dt>Questions</dt><dd>{sum.count ? <>{mixLabel(sum)}{statusCountsLabel(sum.byStatus) && ` · ${statusCountsLabel(sum.byStatus)}`}</> : 'none yet'}</dd></div>
+                <div><dt>Gaps</dt><dd>{gapLabel({ n_questions: sum.count, n_simple: sum.simple, n_medium: sum.medium, n_complex: sum.complex } as never) ?? (sum.count ? 'none' : 'no questions yet')}</dd></div>
+              </dl>}>
               {g.count === 0 && <div className="muted small pad">No questions yet{filtered ? ' (with these filters)' : ''}.</div>}
               {g.patterns.map((p) => {
                 const pat = data.patterns.find((x) => x.pattern_id === p.patternId);
                 return (
                   <div key={p.patternId ?? 'none'}>
                     {(p.patternId || g.patterns.length > 1) && (
-                      <div className={`pattern-head small ${selItem === `pattern:${p.patternId}` ? 'sel' : ''}`}>{p.patternId ? <>{p.patternId} · {pat?.name ?? ''}
-                        {pat?.status === 'proposed' ? <ProposedChip kind="pattern" id={p.patternId} cls={g.setId ? catalogueClass(g.setId, set?.class) : null} via="via its question type" onOpen={onOpenItem} /> : statusBadge('pattern', p.patternId)}
+                      <div className={`pattern-head small ${selItem === `pattern:${p.patternId}` ? 'sel' : ''}`}>{p.patternId ? <>{pat?.name ?? ''} <Id>{p.patternId}</Id>
+                        {pat?.status === 'proposed' ? proposed('pattern', p.patternId, g.setId ? catalogueClass(g.setId, set?.class) : null, 'via its question type') : statusBadge('pattern', p.patternId)}
                         {pat?.target_misconceptions?.length ? <span className="muted"> · targets {pat.target_misconceptions.join(', ')}</span> : null}
-                        <button className="link small" onClick={edit('pattern', p.patternId)}>Edit</button>
-                        {pat?.status === 'proposed' && <InlineDecide kind="pattern" id={p.patternId} where="in Browse (pattern header)" onDone={(st) => patchStatus('pattern', p.patternId!, st)} />}</> : <span className="muted">No pattern</span>}</div>
+                        {edit && <button className="link small" onClick={edit_('pattern', p.patternId)}>Edit</button>}
+                        {edit && pat?.status === 'proposed' && <InlineDecide kind="pattern" id={p.patternId} where="in Browse (pattern header)" onDone={(st) => patchStatus('pattern', p.patternId!, st)} />}</> : <span className="muted">No pattern</span>}</div>
                     )}
                     {p.questions.map((q, i) => {
                       const c = clones.get(q.question_id);
@@ -577,7 +606,7 @@ function TopicView({ topic, no, chapterNo, review, chapter, r, go, reload, highe
                   </div>
                 );
               })}
-            </Group>
+            </CRow>
           );
         })
       )}
@@ -587,18 +616,26 @@ function TopicView({ topic, no, chapterNo, review, chapter, r, go, reload, highe
           {conceptGroups.map(({ concept: c, qs: list }) => {
             const shown = distinctTexts(list.map((x) => x.q.text));
             const same = sameWording(list.map((x) => x.q.text));
+            const sum = summarize(list.map((x) => x.q));
+            const cls = catalogueClass(c.concept_id, c.class);
             return (
-              <Group key={c.concept_id} open={open.has(c.concept_id)} onToggle={() => toggle(c.concept_id)} summary={summarize(list.map((x) => x.q))}
-                title={<>{c.concept_id} · {c.name}<ClassTag cls={catalogueClass(c.concept_id, c.class)} what="concept" />
-                  {c.status === 'proposed' ? <ProposedChip kind="concept" id={c.concept_id} cls={catalogueClass(c.concept_id, c.class)} onOpen={onOpenItem} /> : statusBadge('concept', c.concept_id)}<button className="link small" onClick={edit('concept', c.concept_id)}>Edit</button></>}
-                sub={<>{c.type ? `${c.type} · ` : ''}{c.status}{c.description ? ` · ${c.description}` : ''}</>}>
+              <CRow key={c.concept_id} id={`concept:${c.concept_id}`} open={open.has(c.concept_id)} onToggle={() => toggle(c.concept_id)}
+                title={<>{c.name} <Id>{c.concept_id}</Id>{c.status === 'proposed' ? proposed('concept', c.concept_id, cls) : statusBadge('concept', c.concept_id)}</>}
+                facts={<><ClassTag cls={cls} what="concept" />{c.type ? ` · ${c.type}` : ''}</>}
+                count={countLine(sum.count, { Simple: sum.simple, Medium: sum.medium, Complex: sum.complex })}
+                actions={<button className="link small" onClick={edit_('concept', c.concept_id)}>Edit</button>}
+                more={<dl className="kv one">
+                  <div><dt>Type · status</dt><dd>{c.type ?? '—'} · {c.status}</dd></div>
+                  <div><dt>Description</dt><dd>{c.description ?? '—'}</dd></div>
+                  <div><dt>Questions</dt><dd>{sum.count ? <>{mixLabel(sum)}{statusCountsLabel(sum.byStatus) && ` · ${statusCountsLabel(sum.byStatus)}`}</> : 'none yet'}</dd></div>
+                </dl>}>
                 {list.length === 0 ? <div className="muted small pad">No questions use this concept{qs.length < data.questions.length ? ' (with these filters)' : ''}.</div>
                   : list.map(({ q, inv }, i) => {
                     const lab = involvementOf(inv);
                     return <QRow key={q.question_id} q={q} shown={shown[i]} same={same[i]} ceiling={ceiling} selected={q.question_id === r.q} onPick={() => go({ q: q.question_id, v: null, edit: false })}
                       extra={<span className="inv" title={lab.title}>{lab.label} {Number(inv).toFixed(1)}</span>} />;
                   })}
-              </Group>
+              </CRow>
             );
           })}
         </>
@@ -608,6 +645,8 @@ function TopicView({ topic, no, chapterNo, review, chapter, r, go, reload, highe
     </>
   );
 }
+
+const STATUS_FILTER: Record<string, string> = { draft: 'Draft', in_review: 'Needs review', approved: 'Approved', rejected: 'Rejected', retired: 'Retired' };
 
 /** Science chapter view (13 Nov 2026): the same three columns over every topic of the chapter, grouped by topic. */
 /** Q38 PR 4 (b), PR 4b: the walk's topics = the chapter's topics the TREE shows (core, plus extra ones when "Include extra
@@ -648,26 +687,6 @@ function conceptLists(data: Awaited<ReturnType<typeof topicData>>, visible: Set<
       .sort((a, b) => b.inv - a.inv || a.q.question_id.localeCompare(b.q.question_id));
     return { concept, qs };
   });
-}
-
-/** U7: a collapsible block; the collapsed header keeps the summary. */
-function Group({ open, onToggle, title, sub, extra, summary, children }: {
-  open: boolean; onToggle: () => void; title: ReactNode; sub?: ReactNode; extra?: ReactNode; summary: ReturnType<typeof summarize>; children: ReactNode;
-}) {
-  return (
-    <div className={`group ${open ? 'open' : 'closed'}`}>
-      <div className="group-head" role="button" tabIndex={0} aria-expanded={open} onClick={onToggle}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}>
-        <div className="group-title"><span className="caret" aria-hidden>{open ? '▾' : '▸'}</span>{title}{extra}</div>
-        {sub && <div className="muted small">{sub}</div>}
-        <div className="group-summary small">
-          <strong>{summary.count} Q{summary.count === 1 ? '' : 's'}</strong>
-          {summary.count > 0 && <> · <span className="muted">{mixLabel(summary)}</span>{statusCountsLabel(summary.byStatus) && <span className="muted"> · {statusCountsLabel(summary.byStatus)}</span>}</>}
-        </div>
-      </div>
-      {open && children}
-    </div>
-  );
 }
 
 /** U15: "Classes 4 · 5 · 6" for a topic taught in several classes (teal: one colour per meaning). */

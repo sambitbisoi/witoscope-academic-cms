@@ -2,7 +2,7 @@
 // guard that the question pane still shows every section it showed before (nothing removed, only folded).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { foldOpen, parseMode, togglePin } from '../web/src/viewLogic.ts';
+import { chipsOf, countLine, detailsLine, foldOpen, parseMode, reviewText, togglePin } from '../web/src/viewLogic.ts';
 
 describe('Read / Edit', () => {
   it('defaults to Read; only "edit" is Edit', () => {
@@ -66,5 +66,42 @@ describe('question pane: nothing removed, only folded (§4)', () => {
     for (const t of ['Attributes (English)', 'Concepts tested', 'Misconception targeted', 'Review warnings', 'Generation run', 'Clone group', 'Regional item rule', 'Expected duration']) {
       expect(en, t).toContain(t);
     }
+  });
+});
+
+describe('middle pane (§3)', () => {
+  it('filters: only active ones become chips, in order, each with its own clear', () => {
+    let cleared = '';
+    const c = chipsOf([{ key: 'a', label: 'Status: Draft', active: true, clear: () => { cleared = 'a'; } }, { key: 'b', label: 'Bank: Gold', active: false, clear: () => {} }, false, null,
+      { key: 'c', label: 'Level 3', active: true, clear: () => { cleared = 'c'; } }]);
+    expect(c.map((x) => x.label)).toEqual(['Status: Draft', 'Level 3']);
+    c[1]!.clear();
+    expect(cleared).toBe('c');
+  });
+  it('row count: "3 Qs · Simple 3"; levels without questions are left out; 0 stays visible', () => {
+    expect(countLine(3, { Simple: 3, Medium: 0, Complex: 0 })).toBe('3 Qs · Simple 3');
+    expect(countLine(1, { Simple: 0, Medium: 1, Complex: 0 })).toBe('1 Q · Medium 1');
+    expect(countLine(0, { Simple: 0, Medium: 0, Complex: 0 })).toBe('0 Qs');
+    expect(countLine(2)).toBe('2 Qs');
+  });
+  it('Topic details line: review status (missing = Not started) and only the parts with a value', () => {
+    expect(reviewText(undefined)).toBe('review: Not started');
+    expect(reviewText({ status: 'in_progress', note: 'C3 half done' })).toBe('review: In progress · C3 half done');
+    expect(reviewText({ status: 'done', note: null })).toBe('review: Done');
+    expect(detailsLine(['Chapter MC18', null, 'Class 3', false, '', undefined, 'review: Done'])).toBe('Chapter MC18 · Class 3 · review: Done');
+  });
+});
+
+describe('middle pane: every action is still reachable, in Edit mode (nothing removed)', () => {
+  const ws = readFileSync(new URL('../web/src/Workspace.tsx', import.meta.url), 'utf8');
+  const sci = readFileSync(new URL('../web/src/Science.tsx', import.meta.url), 'utf8');
+  it('Math: topic toolbar, row actions, proposals', () => {
+    for (const t of ['Edit topic', '+ Question type', '+ Pattern', '+ Concept', '+ Add question', 'Bulk upload (Excel)', 'Fill gaps', 'InlineDecide', 'ProposedChip', 'ReviewControl',
+      'Expand all', 'Collapse all', 'Prerequisites:', 'Sub-skills:', 'clone group', 'Difficulty: all', 'Status: all', 'Bank: all', 'FLAG_FILTERS', 'Concept class', 'Question Level', 'Setting: all']) expect(ws, t).toContain(t);
+    expect(ws).toMatch(/toolbar=\{<>/); // the toolbar only renders in Edit mode (TopicHead)
+  });
+  it('Science: row actions, proposals, filters, summary', () => {
+    for (const t of ['+ Add question', 'Edit row', 'Restore row…', 'RowPrimaries', 'Confirm all', 'ItemDecide', '+ Add content row', 'ImageRunBar', 'TopicClassDecide', 'InfoPop',
+      'Type: any', 'Tier: any', 'Markers: any', 'PFILTERS', 'Main row needs a look', 'Show\'} retired', 'RowDetail', 'RowTags', 'Why it matters', 'Common misconceptions', 'Also taught in', 'Citation', 'Notes']) expect(sci, t).toContain(t.replace("\\'", "'"));
   });
 });
