@@ -98,7 +98,7 @@ describe('English packs: import (local, rolled back)', () => {
       const [v] = await tx`select v.*, q.subject, q.level, q.file_key, q.setting_id from cms.cms_question_versions v join cms.cms_questions q using (question_id) where question_id = ${qid}`;
       expect({ subject: v!.subject, status: v!.status, created_from: v!.created_from, originality_pending: v!.originality_pending, attributes_pending: v!.attributes_pending,
         question_level: v!.question_level, item_type_id: v!.item_type_id, tier: v!.tier, rule: v!.regional_item_rule, correct: v!.correct, level: v!.level })
-        .toEqual({ subject: 'grammar', status: 'in_review', created_from: 'generation', originality_pending: true, attributes_pending: false,
+        .toEqual({ subject: 'grammar', status: 'in_review', created_from: 'generation', originality_pending: false, attributes_pending: false,   // 0063: n/a
           question_level: 1, item_type_id: 'IT1', tier: 'School', rule: 'teach_uk_never_us_wrong', correct: 'colour', level: 1 });
       expect(qid).toMatch(/^GQ\d{6}$/);
       expect(v!.file_key).toMatch(/^GC13-5\d{3}$/);
@@ -214,6 +214,33 @@ describe('Q47 (0061): twin groups, extras and the clone key', () => {
       }
       await tx.unsafe('reset role');
       if (math) await expect(tx.savepoint((s) => s`update cms.cms_questions set twin_group_id = 'TG-X' where question_id = ${math.question_id}`)).rejects.toThrow(/cms_questions_twins_english/);
+    });
+  });
+});
+
+describe('English Grammar originality: not applicable (0063)', () => {
+  it('an English pack records "not applicable (no source)" for its questions, audited; a re-run marks none; approval is allowed', async () => {
+    await inRollback(async (tx) => {
+      const r = await run(tx, pack([eq('N-01'), eq('N-02', { text: 'Pick one (N-02).' })]));
+      expect(r.originality_na).toBe(2);
+      const ids = r.items.map((i) => i.question_id!);
+      const chk = await tx`select c.result, c.tool, c.similarity from cms.cms_originality_checks c join cms.cms_question_versions v using (version_id) where v.question_id = any(${ids})`;
+      expect(chk.map((x) => [x.result, x.tool, x.similarity])).toEqual([['not_applicable', 'not applicable: English Grammar (no source text)', null], ['not_applicable', 'not applicable: English Grammar (no source text)', null]]);
+      const a = await tx`select action, by_label, field_diff from cms.cms_reviews where action = 'originality_check' and target_id = ${`${ids[0]} v1`}`;
+      expect(a.map((x) => [x.by_label, x.field_diff.result, x.field_diff.originality_pending.after])).toEqual([[`gen:${r.run_code}`, 'not_applicable', false]]);
+      expect((await tx`select cms.cms_originality_not_applicable(${tx.json({ run_code: r.run_code } as never)}) as r`)[0]!.r).toEqual({ marked: 0, runs: [] });
+      await tx`select cms.cms_set_status(${ids[0]!}, 1, 'approve', null, false)`;
+      expect((await tx`select status from cms.cms_question_versions where question_id = ${ids[0]!} and version_no = 1`)[0]!.status).toBe('approved');
+    });
+  });
+  it('a hand-added English question keeps its pending check; a non-English run is refused', async () => {
+    await inRollback(async (tx) => {
+      const [g] = await tx`select run_code from cms.cms_generation_runs where subject <> 'grammar' limit 1`;
+      if (g) await expect(tx.savepoint((s) => s`select cms.cms_originality_not_applicable(${s.json({ run_code: g.run_code } as never)})`)).rejects.toThrow(/not an English/);
+      const q = (await tx`select cms.cms_save_english_question(${tx.json({ mode: 'create', topic_id: 'GT0049', level: 1, text: 'By hand?', format: 'Typed-word', correct: 'yes', accepted: ['yes'],
+        question_level: 1, item_type_id: 'IT2', concepts: [{ concept_id: 'GT0049-C92', involvement: 1 }], solution_1: 'Yes.' } as never)}) as r`)[0]!.r;
+      await tx`select cms.cms_originality_not_applicable('{}'::jsonb)`;
+      expect((await tx`select originality_pending from cms.cms_question_versions where question_id = ${q.question_id}`)[0]!.originality_pending).toBe(true);
     });
   });
 });

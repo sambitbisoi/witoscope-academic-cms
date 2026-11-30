@@ -295,6 +295,8 @@ export interface ImportResult {
   changed: string[]; dry_run: boolean;
   /** Q47 (English): twin groups and extras set after the batches; clone keys in the pack that differ from the CMS's */
   twins?: { set: number; unchanged: number; skipped: number; clone_key_differs: string[] };
+  /** English Grammar (0063): questions recorded as originality "not applicable (no source)" */
+  originality_na?: number;
 }
 class DryRollback extends Error { constructor(public result: ImportResult) { super('dry run: rolled back'); } }
 
@@ -367,6 +369,13 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
         res.twins = { ...res.twins, set: s3!.r.set, unchanged: s3!.r.unchanged, skipped: s3!.r.skipped.length };
       }
       log(`  twins: ${res.twins.set} set · ${res.twins.unchanged} unchanged · ${res.twins.skipped} skipped${t.cloneKeyDiffers.length ? ` · clone key in the pack differs from the CMS's for ${t.cloneKeyDiffers.length} (the CMS computes it)` : ''}`);
+    }
+    // English Grammar (0063, Sambit 30 Nov 2026): no source text, so originality is "not applicable (no source)", audited
+    if (pack.run.subject === 'grammar') {
+      const [na] = await unit('originality n/a', (sql) => sql<{ r: { marked: number } }[]>`
+        select cms.cms_originality_not_applicable(${sql.json({ run_code: run.run_code, by_label: `gen:${run.run_code}` } as never)}) as r`);
+      res.originality_na = na!.r.marked;
+      log(`  originality: ${na!.r.marked} recorded as not applicable (English Grammar, no source text)`);
     }
     if (o.approve) res.approve = await approveImported(unit, res, planned, o.batchSize, log);
     const [c] = await unit('close run', (sql) => sql<{ r: { status: string; items: Record<string, number> } }[]>`

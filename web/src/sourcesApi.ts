@@ -117,7 +117,7 @@ export async function sourceItems(refIds: string[]) {
 }
 
 /** The latest local originality check of a version (citations and scores only). */
-export interface OriginalityCheck { checked_at: string; result: 'clear' | 'flagged' | 'near_copy' | 'no_sources'; similarity: number | null; same_numbers: boolean; closest_ref: string | null; missing: string[]; field?: string | null }
+export interface OriginalityCheck { checked_at: string; result: 'clear' | 'flagged' | 'near_copy' | 'no_sources' | 'not_applicable'; similarity: number | null; same_numbers: boolean; closest_ref: string | null; missing: string[]; field?: string | null }
 /** Latest check per version, for several versions (e.g. a Generate run's drafts). */
 export async function latestOriginalityMany(versionIds: number[]): Promise<Map<number, OriginalityCheck>> {
   if (!versionIds.length) return new Map();
