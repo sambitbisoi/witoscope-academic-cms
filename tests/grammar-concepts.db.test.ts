@@ -18,7 +18,7 @@ const c = (id: string, extra: Record<string, unknown> = {}) => ({ concept_id: id
 const imp = async (tx: postgres.TransactionSql, concepts: unknown[]) => (await tx`select cms.cms_import_grammar_concepts(${tx.json({ by_label: 'test', concepts } as never)}) as r`)[0]!.r.concepts as { concept_id: string; result: string }[];
 
 describe('cms_import_grammar_concepts (0054)', () => {
-  it('adds a concept Approved with its numbered items Approved; same hash = unchanged; a change is audited before → after; a dropped item is retired, never deleted', async () => {
+  it('adds a concept Approved with its numbered items Approved; same = unchanged; Q45: an existing concept is never written, its differences are reported', async () => {
     await inRollback(async (tx) => {
       expect(await imp(tx, [c('GT0049-C91', { aliases: ['NEW-99-C01'], regional_flag: true, regional_item_rule: 'teach_uk_never_us_wrong', regional_note: 'US: color', regional_other_forms: ['color'] })]))
         .toEqual([{ concept_id: 'GT0049-C91', result: 'added' }]);
@@ -29,13 +29,27 @@ describe('cms_import_grammar_concepts (0054)', () => {
       expect((await tx`select concept_id from cms.cms_concepts where aliases @> array['NEW-99-C01']`)[0]!.concept_id).toBe('GT0049-C91');   // searchable by the old ID
       expect(await imp(tx, [c('GT0049-C91', { aliases: ['NEW-99-C01'], regional_flag: true, regional_item_rule: 'teach_uk_never_us_wrong', regional_note: 'US: color', regional_other_forms: ['color'] })]))
         .toEqual([{ concept_id: 'GT0049-C91', result: 'unchanged' }]);
-      expect(await imp(tx, [c('GT0049-C91', { rule: 'A better rule.', misconceptions: ['First belief'], content_hash: 'h2' })])).toEqual([{ concept_id: 'GT0049-C91', result: 'changed' }]);
-      expect(await tx`select item_no, status from cms.cms_misconceptions where concept_id = 'GT0049-C91' order by item_no`).toEqual([{ item_no: 1, status: 'active' }, { item_no: 2, status: 'retired' }]);
+      // Q45 (0062): the CMS is master. A changed sheet row is reported, never written
+      expect(await imp(tx, [c('GT0049-C91', { rule: 'A better rule.', misconceptions: ['First belief'], content_hash: 'h2' })]))
+        .toEqual([{ concept_id: 'GT0049-C91', result: 'differs', fields: ['aliases', 'misconception_items', 'regional_flag', 'regional_item_rule', 'regional_note', 'regional_other_forms', 'rule'], sheet_changed: true }]);
+      expect((await tx`select rule from cms.cms_concepts where concept_id = 'GT0049-C91'`)[0]!.rule).toBe('Our rule.');
+      expect(await tx`select item_no, status from cms.cms_misconceptions where concept_id = 'GT0049-C91' order by item_no`).toEqual([{ item_no: 1, status: 'active' }, { item_no: 2, status: 'active' }]);
+      // an edit made in the CMS stays, and the same sheet row reports it as edited in the CMS (sheet_changed false)
+      const same = c('GT0049-C91', { aliases: ['NEW-99-C01'], regional_flag: true, regional_item_rule: 'teach_uk_never_us_wrong', regional_note: 'US: color', regional_other_forms: ['color'] });
+      await tx`update cms.cms_concepts set name = 'Edited in the CMS' where concept_id = 'GT0049-C91'`;
+      await tx`update cms.cms_misconceptions set status = 'retired' where misconception_id = 'GT0049-C91-M2'`;
+      expect(await imp(tx, [same])).toEqual([{ concept_id: 'GT0049-C91', result: 'differs', fields: ['misconception_items', 'name'], sheet_changed: false }]);
+      expect((await tx`select name from cms.cms_concepts where concept_id = 'GT0049-C91'`)[0]!.name).toBe('Edited in the CMS');
+      expect((await tx`select status from cms.cms_misconceptions where misconception_id = 'GT0049-C91-M2'`)[0]!.status).toBe('retired');
+      // a retired concept is never restored by the sheet
+      await tx`update cms.cms_concepts set status = 'retired', name = ${'Test GT0049-C91'} where concept_id = 'GT0049-C91'`;
+      await tx`update cms.cms_misconceptions set status = 'active' where misconception_id = 'GT0049-C91-M2'`;
+      expect(await imp(tx, [same])).toEqual([{ concept_id: 'GT0049-C91', result: 'differs', fields: ['status'], sheet_changed: false }]);
+      expect((await tx`select status from cms.cms_concepts where concept_id = 'GT0049-C91'`)[0]!.status).toBe('retired');
+      // only the add is audited (the sheet writes nothing else)
       const audit = await tx`select action, by_label, field_diff from cms.cms_reviews where target_table = 'cms_concepts' and target_id = 'GT0049-C91' order by review_id`;
-      expect(audit.map((a) => [a.action, a.by_label])).toEqual([['grammar_concept', 'test'], ['grammar_concept', 'test']]);
+      expect(audit.map((a) => [a.action, a.by_label])).toEqual([['grammar_concept', 'test']]);
       expect(audit[0]!.field_diff.before).toBeNull();
-      expect(audit[1]!.field_diff.before.rule).toBe('Our rule.');
-      expect(audit[1]!.field_diff.after.rule).toBe('A better rule.');
     });
   });
   it('refuses: a bad ID, an ID not under its topic, an unknown topic or secondary topic, no rule, no misconception, a flag without a rule, more than 25', async () => {
