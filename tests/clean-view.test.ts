@@ -63,7 +63,7 @@ describe('question pane: nothing removed, only folded (§4)', () => {
       'Review warnings', 'ScienceReview', 'Level / class and placement', 'Old tier (legacy)', 'safety_note', 'Generate similar', 'Needs review…', 'Reject…', 'Restore…']) {
       expect(qd, t).toContain(t);
     }
-    for (const t of ['Attributes (English)', 'Concepts tested', 'Misconception targeted', 'Review warnings', 'Generation run', 'Clone group', 'Regional item rule', 'Expected duration']) {
+    for (const t of ['Attributes (English)', 'Concepts tested', 'Misconception targeted', 'Review warnings', 'Generation run', 'Clone key', 'Twin group', 'Regional item rule', 'Expected duration']) {   // Q47: Clone group → Clone key
       expect(en, t).toContain(t);
     }
   });

@@ -176,3 +176,44 @@ describe('the Science writer is unchanged (0057)', () => {
     }
   });
 });
+
+describe('Q47 (0061): twin groups, extras and the clone key', () => {
+  it('a pack sets twin groups after the import (an extra takes its kept sibling\'s group); adding them later keeps the questions unchanged; audited', async () => {
+    await inRollback(async (tx) => {
+      const base = [eq('T-01', { text: 'Pick the right one (T-01).' }), eq('T-01b', { text: 'Pick the right one (T-01b).' }), eq('T-02', { text: 'Pick (T-02).' })];
+      const p = pack(base);
+      const r1 = await run(tx, p);
+      expect(r1.twins).toBeUndefined();                                       // no twin fields: no twin step
+      const p2: Pack = { ...p, questions: [{ ...base[0]!, twin_group: 'TG-TEST-01', clone_key: 'GT0049-C92|L1|IT1' }, { ...base[1]!, extra_of: 'T-01' }, base[2]!] };
+      expect(packProblems(p2)).toEqual([]);
+      const r2 = await run(tx, p2);
+      expect(r2.items.map((i) => i.status)).toEqual(['unchanged', 'unchanged', 'unchanged']);   // twin fields are not content
+      expect(r2.twins).toEqual({ set: 2, unchanged: 0, skipped: 0, clone_key_differs: [] });
+      const id = (lid: string) => r1.items.find((i) => i.local_id === lid)!.question_id!;
+      const rows = await tx`select question_id, twin_group_id, is_extra from cms.cms_question_list where question_id = any(${[id('T-01'), id('T-01b'), id('T-02')]}) order by question_id`;
+      expect(rows.map((x) => [x.twin_group_id, x.is_extra])).toEqual([['TG-TEST-01', false], ['TG-TEST-01', true], [null, false]]);
+      expect((await tx`select clone_key from cms.cms_question_list where question_id = ${id('T-01')}`)[0]!.clone_key).toBe('GT0049-C92|L1|IT1');
+      const a = await tx`select action, by_label, field_diff from cms.cms_reviews where action = 'twin_group' and target_id = ${id('T-01b')}`;
+      expect(a.map((x) => [x.action, x.by_label, x.field_diff.is_extra.after, x.field_diff.twin_group_id.after])).toEqual([['twin_group', `gen:${r1.run_code}`, true, 'TG-TEST-01']]);
+      expect((await run(tx, p2)).twins).toMatchObject({ set: 0, unchanged: 2 });   // a re-run changes nothing
+    });
+  });
+  it('extra_of must name a question of the pack or a question ID; cms_set_twins refuses an extra without a group and leaves other subjects alone', async () => {
+    expect(packProblems(pack([eq('T-01', { extra_of: 'T-09' })]))).toEqual(['T-01: extra_of "T-09" is not a local_id in this pack or a question ID']);
+    expect(packProblems(pack([eq('T-01', { extra_of: 'T-01' })]))).toEqual(['T-01: extra_of names the question itself']);
+    expect(packProblems(pack([eq('T-01', { extra_of: 'GQ000153', twin_group: 'TG-X' })]))).toEqual([]);
+    expect(packProblems(pack([eq('T-01', { twin_group: 'twins-1' })]))[0]).toMatch(/twin_group/);
+    await inRollback(async (tx) => {
+      const r = await run(tx, pack([eq('U-01')]));
+      const qid = r.items[0]!.question_id!;
+      await expect(tx.savepoint((s) => s`select cms.cms_set_twins(${s.json({ items: [{ question_id: qid, twin_group_id: null, is_extra: true }] } as never)})`)).rejects.toThrow(/needs its twin group/);
+      const [math] = await tx`select question_id from cms.cms_questions where subject = 'math' limit 1`;
+      if (math) {
+        const x = (await tx`select cms.cms_set_twins(${tx.json({ items: [{ question_id: math.question_id, twin_group_id: 'TG-X', is_extra: false }] } as never)}) as r`)[0]!.r;
+        expect(x.skipped).toEqual([{ question_id: math.question_id, why: 'not an English question' }]);
+      }
+      await tx.unsafe('reset role');
+      if (math) await expect(tx.savepoint((s) => s`update cms.cms_questions set twin_group_id = 'TG-X' where question_id = ${math.question_id}`)).rejects.toThrow(/cms_questions_twins_english/);
+    });
+  });
+});
