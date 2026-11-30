@@ -66,7 +66,8 @@ export function englishDerive(x: EnglishDeriveInput, bands: StepsBand[] = SCIENC
   const central = centralConcepts(x.concepts);
   return {
     tier: tierOf(x.question_level), markers: markerList.length, markerList, load, loadDriver, stepsBand: band, trapLevel, centralConcepts: central,
-    cloneGroup: central === null || !x.item_type_id ? null : `${central} · ${x.item_type_id} · ${x.setting_id ?? 'bare'}`,
+    // 0061 (Q47): primary (central) concept + question level + item type, as the CMS stores it: "GT0085-C02|L4|IT1"
+    cloneGroup: central === null || !x.item_type_id || !x.question_level ? null : `${central}|L${x.question_level}|${x.item_type_id}`,
   };
 }
 

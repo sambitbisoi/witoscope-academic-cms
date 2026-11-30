@@ -55,9 +55,10 @@ export async function findConcepts(text: string): Promise<GrammarConcept[]> {
 
 // ---------------------------------------------------------------- the topic's English questions
 export type EnglishRow = QuestionRow & { question_level: number | null; item_type_id: string | null; markers: number | null;
-  run_code: string | null; regional_item_rule: string | null; misconception_id: string | null; warnings: string[]; concepts: { concept_id: string; involvement: number }[]; flagged: boolean };
+  run_code: string | null; regional_item_rule: string | null; misconception_id: string | null; warnings: string[]; concepts: { concept_id: string; involvement: number }[]; flagged: boolean;
+  /** Q47 (0061) */ twin_group_id: string | null; is_extra: boolean };
 export async function englishTopicData(topicId: string) {
-  const questions = await all<QuestionRow & { question_level: number | null; item_type_id: string | null; markers: number | null }>((a, b) =>
+  const questions = await all<QuestionRow & { question_level: number | null; item_type_id: string | null; markers: number | null; twin_group_id: string | null; is_extra: boolean }>((a, b) =>
     supabase.from('cms_question_list').select('*').eq('topic_id', topicId).order('question_id').range(a, b));
   const vids = questions.map((q) => q.version_id);
   const [vers, warns, vcs, concepts, types] = await Promise.all([
@@ -91,9 +92,11 @@ export interface EnglishVersionInfo {
   level: { level_1_5: number | null; level_label: string | null; tier: string | null } | null;
   warnings: { code: string; message: string; detail: string | null }[];
   concepts: Map<string, GrammarConcept>; items: Item[]; itemType: ItemType | null; runCode: string | null;
+  /** Q47: the question's twin group, every member (this one included) */
+  twins: { question_id: string; text: string; status: string; question_level: number | null; is_extra: boolean; retired_at: string | null }[];
 }
-export async function englishVersionInfo(versionId: number, conceptIds: string[], itemTypeId: string | null, runId: number | null): Promise<EnglishVersionInfo> {
-  const [derived, level, warnings, concepts, items, it, run] = await Promise.all([
+export async function englishVersionInfo(versionId: number, conceptIds: string[], itemTypeId: string | null, runId: number | null, twinGroup: string | null = null): Promise<EnglishVersionInfo> {
+  const [derived, level, warnings, concepts, items, it, run, tw] = await Promise.all([
     supabase.from('cms_english_derived').select('load, load_driver, trap_level, markers, marker_list, steps_band, clone_key, central_concepts').eq('version_id', versionId).maybeSingle(),
     supabase.from('cms_question_level').select('level_1_5, level_label, tier').eq('version_id', versionId).maybeSingle(),
     supabase.from('cms_english_warnings').select('code, message, detail').eq('version_id', versionId),
@@ -101,8 +104,11 @@ export async function englishVersionInfo(versionId: number, conceptIds: string[]
     itemsOf(conceptIds),
     itemTypeId ? supabase.from('cms_item_types').select('item_type_id, name, example, note, status, sort').eq('item_type_id', itemTypeId).maybeSingle() : Promise.resolve({ data: null, error: null }),
     runId ? supabase.from('cms_generation_runs').select('run_code').eq('run_id', runId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    twinGroup ? supabase.from('cms_question_list').select('question_id, text, status, question_level, is_extra, retired_at').eq('twin_group_id', twinGroup).order('is_extra').order('question_id').limit(50)
+      : Promise.resolve({ data: [], error: null }),
   ]);
-  return { derived: must(derived), level: must(level), warnings: must(warnings), concepts, items, itemType: must<ItemType | null>(it), runCode: (must<{ run_code: string | null } | null>(run))?.run_code ?? null };
+  return { derived: must(derived), level: must(level), warnings: must(warnings), concepts, items, itemType: must<ItemType | null>(it), runCode: (must<{ run_code: string | null } | null>(run))?.run_code ?? null,
+    twins: must<EnglishVersionInfo['twins']>(tw) ?? [] };
 }
 
 // ---------------------------------------------------------------- the concept page

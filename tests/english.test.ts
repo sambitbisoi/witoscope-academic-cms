@@ -16,9 +16,11 @@ describe('levels and tier', () => {
 });
 
 describe('derived', () => {
-  const base = { reading: 1, steps: 1, inhibition: 1, has_hidden_idea: false, setting_familiarity: 'Bare', setting_id: null, item_type_id: 'IT1', concepts: [{ concept_id: 'GT0049-C02', involvement: 1 }], wrongTags: [] };
+  const base = { question_level: 4, reading: 1, steps: 1, inhibition: 1, has_hidden_idea: false, setting_familiarity: 'Bare', setting_id: null, item_type_id: 'IT1', concepts: [{ concept_id: 'GT0049-C02', involvement: 1 }], wrongTags: [] };
   it('load = max(Reading, Steps band), a tie to reading; trap level; markers; clone group = central + item type + setting', () => {
-    expect(englishDerive(base)).toMatchObject({ load: 1, loadDriver: 'reading', trapLevel: 0, markers: 0, cloneGroup: 'GT0049-C02 · IT1 · bare' });
+    expect(englishDerive(base)).toMatchObject({ load: 1, loadDriver: 'reading', trapLevel: 0, markers: 0, cloneGroup: 'GT0049-C02|L4|IT1' });
+    expect(englishDerive({ ...base, setting_id: 'SET023' }).cloneGroup).toBe('GT0049-C02|L4|IT1');
+    expect(englishDerive({ ...base, question_level: null }).cloneGroup).toBeNull();
     expect(englishDerive({ ...base, steps: 4, reading: 2 })).toMatchObject({ stepsBand: 3, load: 3, loadDriver: 'multi_step' });
     expect(englishDerive({ ...base, wrongTags: ['shortcut'] }).trapLevel).toBe(1);
     expect(englishDerive({ ...base, wrongTags: ['shortcut', 'misconception'] }).trapLevel).toBe(2);

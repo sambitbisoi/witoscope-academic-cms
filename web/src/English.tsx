@@ -21,12 +21,12 @@ import {
   conceptPage, conceptsByIds, englishTopicData, englishVersionInfo, findConcepts, itemsOf, itemTypes, saveEnglish, saveGrammarConcept, settingsList, topicConcepts,
   type EnglishRow, type EnglishSave, type EnglishVersionInfo, type GrammarConcept, type Item, type ItemType,
 } from './englishApi';
-import { BLANK_CONCEPT, conceptPayload, conceptProblems, countsText, coverage, draftOf, englishFilter, NO_ENGLISH_FILTER, parseList, parseTiles, qLevelText, resizeOptions, splitWords, type ConceptDraft, type EnglishFilter } from './englishLogic';
+import { BLANK_CONCEPT, byTwinGroup, twinSizes, conceptPayload, conceptProblems, countsText, coverage, draftOf, englishFilter, NO_ENGLISH_FILTER, parseList, parseTiles, qLevelText, resizeOptions, splitWords, type ConceptDraft, type EnglishFilter } from './englishLogic';
 import { CRow, FiltersBar, ProposedDot, TopicHead } from './Middle';
 import { chipsOf, detailsLine, reviewText } from './viewLogic';
 import { useViewPrefs } from './viewPrefs';
 import { Id } from './Id';
-import { browseHash, classesLabel, statusLabel, subjectOfChapter } from './logic';
+import { browseHash, classesLabel, STATUS_LABEL, statusLabel, subjectOfChapter } from './logic';
 import { numbered } from '../../shared/sequence.ts';
 import { MultiSelect } from './MultiSelect';
 import { OriginFlags } from './AddQuestions';
@@ -100,8 +100,11 @@ export function EnglishTopicView({ topic, no, chapterNo, chapter, review, tab, q
     { key: 'status', label: `Status: ${ENG_STATUS[f.status] ?? f.status}`, active: f.status !== 'all', clear: () => setF({ ...f, status: 'all' }) },
     { key: 'run', label: f.run === 'none' ? 'Not generated' : `Run ${f.run}`, active: f.run !== 'all', clear: () => setF({ ...f, run: 'all' }) },
     { key: 'warnings', label: f.warnings === 'with' ? 'With warnings' : 'No warnings', active: f.warnings !== 'all', clear: () => setF({ ...f, warnings: 'all' }) },
+    { key: 'twins', label: f.twins === 'grouped' ? 'In a twin group' : f.twins === 'extras' ? 'Extras' : f.twins === 'single' ? 'Not in a twin group' : `Twin group ${f.twins}`,
+      active: f.twins !== 'all', clear: () => setF({ ...f, twins: 'all' }) },
   ]);
   const nWarn = count((x) => x.warnings.length > 0);
+  const twinN = twinSizes(inClass);
   const toggle = (id: string) => { const n = new Set(open); if (n.has(id)) n.delete(id); else n.add(id); setOpen(n); };
   return (
     <>
@@ -150,9 +153,14 @@ export function EnglishTopicView({ topic, no, chapterNo, chapter, review, tab, q
           <Sel label="Status" value={f.status} onChange={(v) => setF({ ...f, status: v as EnglishFilter['status'] })} options={[['all', 'Status: all'], ...Object.entries(ENG_STATUS)]} />
           {runs.length > 0 && <Sel label="Run" value={f.run} onChange={(v) => setF({ ...f, run: v })} options={[['all', 'Run: all'], ...runs.map((r) => [r, r] as [string, string]), ['none', 'Not generated']]} />}
           <Sel label="Warnings" value={f.warnings} onChange={(v) => setF({ ...f, warnings: v as EnglishFilter['warnings'] })} options={[['all', 'Warnings: all'], ['with', 'With warnings'], ['without', 'No warnings']]} />
+          {twinN.size > 0 && <Sel label="Twins" value={f.twins} onChange={(v) => setF({ ...f, twins: v })} options={[['all', 'Twins: all'],
+            ['grouped', `In a twin group · ${count((x) => !!x.twin_group_id)}`], ['extras', `Extras · ${count((x) => x.is_extra)}`], ['single', `Not in a twin group · ${count((x) => !x.twin_group_id)}`],
+            ...[...twinN.entries()].sort((a, b) => a[0].localeCompare(b[0], 'en', { numeric: true })).map(([g, n]) => [g, `${g} · ${n}`] as [string, string])]} />}
         </FiltersBar>
         {shown.length === 0 ? <p className="muted">{inClass.length ? 'No questions with these filters.' : 'No English questions for this topic yet.'}</p>
-          : shown.map((x) => <EnglishQRow key={x.question_id} x={x} typeName={typeName(x.item_type_id)} ceiling={ceiling} selected={x.question_id === q} onPick={() => go({ q: x.question_id, v: null, edit: false })} />)}
+          : (f.twins !== 'all' ? byTwinGroup(shown) : shown).map((x) => <EnglishQRow key={x.question_id} x={x} typeName={typeName(x.item_type_id)} ceiling={ceiling} selected={x.question_id === q}
+            onPick={() => go({ q: x.question_id, v: null, edit: false })} twins={x.twin_group_id ? twinN.get(x.twin_group_id) : undefined}
+            onTwins={x.twin_group_id ? () => setF({ ...NO_ENGLISH_FILTER, twins: x.twin_group_id! }) : undefined} />)}
       </>}
       {data && t === 'concepts' && <>
         {edit && <div className="list-actions small">
@@ -170,7 +178,22 @@ export function EnglishTopicView({ topic, no, chapterNo, chapter, review, tab, q
   );
 }
 
-function EnglishQRow({ x, typeName, ceiling, selected, onPick, extra }: { x: EnglishRow; typeName: string; ceiling: number | null; selected: boolean; onPick: () => void; extra?: ReactNode }) {
+/** Q47: a twin group and its members (this question marked), with stem, question level, status and Extra. */
+function TwinList({ tg, twins, self }: { tg: string; twins: EnglishVersionInfo['twins']; self: string }) {
+  const others = twins.filter((t) => t.question_id !== self);
+  return (
+    <div className="twin-list small">
+      <span className="mono nowrap">{tg}</span> <span className="muted">· {twins.length} question{twins.length === 1 ? '' : 's'}{others.length ? '' : ' (no other member yet)'}</span>
+      {others.length > 0 && <ul className="plain small">{others.map((t) => (
+        <li key={t.question_id}><a href={`#/q/${encodeURIComponent(t.question_id)}`} className="mono">{t.question_id}</a>{t.is_extra && <span className="tag extra">Extra</span>}
+          <span className="twin-stem"> {t.text.length > 70 ? `${t.text.slice(0, 70)}…` : t.text}</span>
+          <span className="muted"> · {qLevelText(t.question_level) ?? 'Q-level —'} · {t.retired_at ? 'Retired' : STATUS_LABEL[t.status] ?? t.status}</span></li>))}</ul>}
+    </div>
+  );
+}
+
+function EnglishQRow({ x, typeName, ceiling, selected, onPick, extra, twins, onTwins }: { x: EnglishRow; typeName: string; ceiling: number | null; selected: boolean; onPick: () => void; extra?: ReactNode;
+  /** Q47: members of its twin group (in this topic); click shows just that group */ twins?: number; onTwins?: () => void }) {
   return (
     <button className={`qrow ${selected ? 'sel' : ''}`} onClick={onPick} title={x.text} ref={selected ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}>
       <span className="qid mono">{x.question_id}</span>
@@ -178,6 +201,9 @@ function EnglishQRow({ x, typeName, ceiling, selected, onPick, extra }: { x: Eng
       {x.warnings.length > 0 && <span className="tag mismatch" title={x.warnings.join(', ')}>⚠ {x.warnings.length}</span>}
       {x.flagged && <span className="tag setting" title="A tested concept has the regional flag (UK/India vs US)">Regional</span>}
       {x.run_code && <span className="muted small nowrap" title="Generation run">{x.run_code}</span>}
+      {x.is_extra && <span className="tag extra" title="Extra: a surplus passing question, a twin of the one kept for its slot">Extra</span>}
+      {x.twin_group_id && <span className="tag twin" role="button" tabIndex={0} title={`Twin group ${x.twin_group_id}${onTwins ? ' · click to show just this group' : ''}`}
+        onClick={(e) => { if (onTwins) { e.stopPropagation(); onTwins(); } }} onKeyDown={(e) => { if (onTwins && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); onTwins(); } }}>Twins ×{twins ?? 1}</span>}
       {extra && <span className="muted small nowrap">{extra}</span>}
       <span className="tag" title={`Item type ${x.item_type_id ?? 'not set'}: ${typeName}`}>{x.item_type_id ?? 'IT —'}</span>
       <LevelTag q={x} ceiling={ceiling} />
@@ -317,7 +343,8 @@ export function useEnglishInfo(d: QuestionDetailData | null, tick: number) {
     setX(null); setErr(null);
     if (!d || !vid) return;
     const v = d.version as unknown as { item_type_id: string | null; run_id: number | null };
-    englishVersionInfo(vid, d.concepts.map((c) => c.concept_id), v.item_type_id, v.run_id).then(setX).catch((e) => setErr(e.message));
+    const tg = (d.question as unknown as { twin_group_id?: string | null }).twin_group_id ?? null;
+    englishVersionInfo(vid, d.concepts.map((c) => c.concept_id), v.item_type_id, v.run_id, tg).then(setX).catch((e) => setErr(e.message));
   }, [vid, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   return { x, err };
 }
@@ -336,6 +363,7 @@ export function EnglishBody({ d, x, err, isCurrent, onVersion, actions, h }: { d
   const q = d.question, v = d.version as QuestionDetailData['version'] & { question_level: number | null; item_type_id: string | null; word_set_id: string | null; regional_item_rule: string | null;
     misconception_id: string | null; word_tiles: string[] | null; correction: string | null; reading: number | null; steps: number | null; inhibition: number | null; visual: number | null;
     has_irrelevant_info: boolean | null; is_pure_fact: boolean | null; has_hidden_idea: boolean | null; setting_familiarity: string | null };
+  const tg = (q as unknown as { twin_group_id?: string | null }).twin_group_id ?? null;
   const opts = d.options.filter((o) => o.part_label === '');
   const item = (id: string | null | undefined) => (id ? x?.items.find((i) => i.misconception_id === id) : undefined);
   const tagText = (w: QuestionDetailData['wrong'][number]) => <>{WRONG_TAG_LABEL[w.tag] ?? w.tag}
@@ -407,7 +435,8 @@ export function EnglishBody({ d, x, err, isCurrent, onVersion, actions, h }: { d
             { k: 'Load', v: x?.derived?.load != null ? `${x.derived.load} (${x.derived.load_driver === 'reading' ? 'reading' : 'steps'})` : '—' },
             { k: 'Trap level', v: x?.derived?.trap_level ?? '—' },
             { k: 'Markers', v: x?.derived ? `${x.derived.markers}${x.derived.marker_list.length ? ` · ${x.derived.marker_list.join(', ')}` : ''}` : '—' },
-            { k: 'Clone group', v: x?.derived?.clone_key ? <>{x.derived.central_concepts} · {v.item_type_id} · {d.setting?.setting_id ?? 'bare'}{d.clones.length > 1 ? <> · {d.clones.length} in the group: {d.clones.filter((c) => c.question_id !== q.question_id).slice(0, 6).map((c, i) => <span key={c.question_id}>{i > 0 && ', '}<a href={`#/q/${c.question_id}`}>{c.question_id}</a></span>)}</> : ' · no clones'}</> : <span className="muted">— (central concept and item type needed)</span> },
+            // Q47 (0061): clone key = primary concept | question level | item type
+            { k: 'Clone key', v: x?.derived?.clone_key ? <><span className="mono nowrap">{x.derived.clone_key}</span>{d.clones.length > 1 ? <> · {d.clones.length} with this key: {d.clones.filter((c) => c.question_id !== q.question_id).slice(0, 6).map((c, i) => <span key={c.question_id}>{i > 0 && ', '}<a href={`#/q/${c.question_id}`}>{c.question_id}</a></span>)}</> : ' · no clones'}</> : <span className="muted">— (central concept, question level and item type needed)</span> },
           ]} />
         </div>
         <Section title="Placement">
@@ -419,6 +448,8 @@ export function EnglishBody({ d, x, err, isCurrent, onVersion, actions, h }: { d
             ...(x?.runCode ? [{ k: 'Generation run', v: <a href={`#/review?run=${encodeURIComponent(x.runCode)}`}>{x.runCode}</a> }] : []),
           ]} />
         </Section>
+        {/* Q47: twin group (near-copies on the same primary concept) and its members */}
+        <Section title="Twin group">{tg ? <TwinList tg={tg} twins={x?.twins ?? []} self={q.question_id} /> : <span className="muted small">Not in a twin group</span>}</Section>
       </Fold>
       <Fold id="concepts" title="Concepts tested" summary={d.concepts.length ? `${central.join(', ') || '—'} · central 1.0${d.concepts.length > central.length ? ` · +${d.concepts.length - central.length} more` : ''}` : <span className="warn-text">none</span>}>
         <div className="muted small">Involvement: central 1.0 · secondary 0.5 · minor 0.2</div>
