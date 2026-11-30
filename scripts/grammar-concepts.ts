@@ -1,4 +1,6 @@
 // English (Grammar) E2: import the Grammar concept catalogue (566 concepts + their misconception items, all Approved).
+// Q45 (0062): the CMS is master for English concepts: the sheet only ADDS new concepts; one already in the CMS is never
+// overwritten, and every difference is reported (fields; changed in the sheet or edited in the CMS).
 // Plan docs/plan-2026-11-28-english-grammar.md §3.
 //
 //   npm run grammar:concepts -- --sheet ~/WitoScope/ContentResearch/English/WitoScope_English_Grammar_2026-11-28.xlsx
@@ -41,8 +43,11 @@ let lease: Lease | null = null;
 try {
   await assertCmsOwner(sql);
   const tally: Record<string, number> = {};
-  const batch = async (s: Sql, chunk: ConceptPayload[]) => (await s`select cms.cms_import_grammar_concepts(${s.json({ by_label: BY_LABEL, concepts: chunk } as never)}) as r`)[0]!.r as { concepts: { concept_id: string; result: string }[] };
-  const add = (r: { concepts: { result: string }[] }) => { for (const c of r.concepts) tally[c.result] = (tally[c.result] ?? 0) + 1; };
+  // Q45 (0062): the CMS is master; a concept already in the CMS is never written; what differs is reported
+  type Res = { concept_id: string; result: string; fields?: string[]; sheet_changed?: boolean };
+  const differs: Res[] = [];
+  const batch = async (s: Sql, chunk: ConceptPayload[]) => (await s`select cms.cms_import_grammar_concepts(${s.json({ by_label: BY_LABEL, concepts: chunk } as never)}) as r`)[0]!.r as { concepts: Res[] };
+  const add = (r: { concepts: Res[] }) => { for (const c of r.concepts) { tally[c.result] = (tally[c.result] ?? 0) + 1; if (c.result === 'differs') differs.push(c); } };
   const counts = async (s: Sql) => (await s<{ c: number; m: number; a: number; f: number }[]>`select (select count(*)::int from cms.cms_concepts where subject = 'grammar') c,
     (select count(*)::int from cms.cms_misconceptions where misconception_id like 'GT%' and status = 'active') m,
     (select count(*)::int from cms.cms_concepts where subject = 'grammar' and status = 'active') a, (select count(*)::int from cms.cms_concepts where regional_flag) f`)[0]!;
@@ -67,9 +72,16 @@ try {
   }
   console.log(`${dryRun ? 'dry run (rolled back): ' : ''}${Object.entries(tally).map(([k, v]) => `${v} ${k}`).join(' · ')}`);
   console.log(`Grammar concepts ${before.c} → ${after!.c} (active ${after!.a}) · active misconception items ${before.m} → ${after!.m} · regional flags ${before.f} → ${after!.f}`);
+  if (differs.length) {
+    const byField = differs.flatMap((d) => d.fields ?? []).reduce((m: Record<string, number>, f) => (m[f] = (m[f] ?? 0) + 1, m), {});
+    console.log(`  ${differs.length} differ from the CMS and were left as the CMS has them (the CMS is master): ${differs.filter((d) => d.sheet_changed).length} changed in the sheet since its last import, `
+      + `${differs.filter((d) => !d.sheet_changed).length} edited in the CMS · fields: ${Object.entries(byField).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    for (const d of differs.slice(0, 20)) console.log(`    ${d.concept_id}: ${(d.fields ?? []).join(', ')}${d.sheet_changed ? ' (sheet changed)' : ' (edited in the CMS)'}`);
+    if (differs.length > 20) console.log(`    … ${differs.length - 20} more in the report`);
+  }
   const dir = join(import.meta.dirname, '..', '.local-import'); mkdirSync(dir, { recursive: true });
   const out = join(dir, `grammar-concepts-${target}${dryRun ? '-dry-run' : ''}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')}.json`);
-  writeFileSync(out, JSON.stringify({ target, dry_run: dryRun, sheet_sha256: sheet.sha256, tally, before, after: after!, two_item_splits: b.twoItem,
+  writeFileSync(out, JSON.stringify({ target, dry_run: dryRun, sheet_sha256: sheet.sha256, tally, before, after: after!, differs, two_item_splits: b.twoItem,
     remapped: b.remapped, regional_from_notes: b.regionalFromNotes, us_forms_not_parsed: b.unparsed,
     regional: b.payloads.filter((p) => p.regional_flag).map((p) => ({ concept_id: p.concept_id, rule: p.regional_item_rule, other_forms: p.regional_other_forms })),
     samples_stored: stored, samples_payload: b.payloads.filter((p) => sampleIds.includes(p.concept_id)) }, null, 1) + '\n');
