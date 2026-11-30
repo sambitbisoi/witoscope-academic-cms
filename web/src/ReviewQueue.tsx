@@ -2,33 +2,46 @@
 // note given (optional for Needs review, required for Reject). Drafts are reviewed in Browse
 // (keys A / R / F, ↓↑); they are not listed here.
 import { useEffect, useMemo, useState } from 'react';
-import { approveQuestions, runOfQuestions, shortReason, type ApproveResult } from './reviewApi';
-import { decideOverrides, overrideExtras, overrideRequests, reviewQueue, type OverrideExtras, type OverrideRequest } from './editApi';
-import { browseHash, FLAG_FILTERS, matchesFlag, STATUS_LABEL, subjectLabel, subjectOfChapter, type FlagFilter } from './logic';
+import { approveQuestions, shortReason, type ApproveResult } from './reviewApi';
+import { decideOverrides, overrideExtras, overrideRequests, reviewCounts, reviewQueue, reviewQueueIds, type OverrideExtras, type OverrideRequest, type ReviewItem } from './editApi';
+import { browseHash, FLAG_FILTERS, STATUS_LABEL, SUBJECTS, subjectLabel, subjectOfChapter, type FlagFilter } from './logic';
+import { countsBy, pageCount, REVIEW_PAGE, rowPasses, runOptions, showingText, totalOf, type CountRow, type ReviewFilter, type ReviewStatus } from './reviewLogic';
 import { OriginFlags } from './AddQuestions';
 
-type Item = Awaited<ReturnType<typeof reviewQueue>>[number];
-type Show = 'all' | 'in_review' | 'rejected' | 'overrides';
+type Item = ReviewItem;
+type Show = ReviewStatus | 'overrides';
 
 export function ReviewQueue({ initial, run: initialRun }: { initial?: string | null; /** Q38 PR 4: GR#### */ run?: string | null } = {}) {
-  const [items, setItems] = useState<Item[] | null>(null);
+  const [page, setPage] = useState<{ items: Item[]; total: number } | null>(null);
+  const [counts, setCounts] = useState<CountRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [show, setShow] = useState<Show>(initial === 'overrides' ? 'overrides' : 'all');
   const [flag, setFlag] = useState<FlagFilter>('all');
+  const [subject, setSubject] = useState('');
+  // Q38 PR 4: Run filter, tick boxes, Approve selected / Approve all in run (each through cms_set_status; OL-044).
+  // Fix (30 Nov 2026): ?run= sets the Run filter, and every filter runs in the database before the page limit.
+  const [run, setRun] = useState<string>(initialRun?.toUpperCase() ?? '');
+  const [pageNo, setPageNo] = useState(0);
   const [nOverrides, setNOverrides] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
+  const filter: ReviewFilter = useMemo(() => ({ status: show === 'overrides' ? 'all' : show, subject, run, flag }), [show, subject, run, flag]);
   useEffect(() => { overrideRequests().then((r) => setNOverrides(r.filter((x) => x.status === 'pending').length)).catch(() => setNOverrides(null)); }, []);
-  useEffect(() => { reviewQueue().then(setItems).catch((e) => setError(e.message)); }, [tick]);
-  // Q38 PR 4: Run filter, tick boxes, Approve selected / Approve all in run (each through cms_set_status; OL-044)
-  const [runOf, setRunOf] = useState<Map<string, string>>(new Map());
-  useEffect(() => { runOfQuestions().then(setRunOf).catch(() => setRunOf(new Map())); }, [tick]);
-  const [run, setRun] = useState<string>(initialRun?.toUpperCase() ?? '');
+  useEffect(() => { reviewCounts().then(setCounts).catch((e) => setError(e.message)); }, [tick]);
+  useEffect(() => {
+    if (show === 'overrides') return;
+    let live = true;
+    setPage(null);
+    reviewQueue(filter, pageNo).then((r) => { if (live) setPage(r); }).catch((e) => { if (live) setError(e.message); });
+    return () => { live = false; };
+  }, [filter, pageNo, tick, show]);
+  // after a bulk approve the queue can shrink below the page shown: go back to the last page
+  useEffect(() => { if (page && pageNo > 0 && pageNo * REVIEW_PAGE >= page.total) setPageNo(Math.max(0, pageCount(page.total) - 1)); }, [page, pageNo]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<{ ids: string[]; label: string } | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [result, setResult] = useState<ApproveResult | null>(null);
   const [bulkErr, setBulkErr] = useState<string | null>(null);
-  const runCounts = useMemo(() => { const m = new Map<string, number>(); for (const i of items ?? []) { const r = runOf.get(i.question_id); if (r) m.set(r, (m.get(r) ?? 0) + 1); } return m; }, [items, runOf]);
+  const refilter = (fn: () => void) => { fn(); setPageNo(0); setPicked(new Set()); setResult(null); setConfirm(null); };
   const doApprove = async (ids: string[]) => {
     setConfirm(null); setBulkErr(null); setResult(null); setProgress({ done: 0, total: ids.length });
     try {
@@ -36,9 +49,18 @@ export function ReviewQueue({ initial, run: initialRun }: { initial?: string | n
       setResult(r); setPicked(new Set(r.blocked.map((b) => b.question_id)));   // blocked ones stay ticked
     } catch (e) { setBulkErr((e as Error).message); } finally { setProgress(null); setTick((t) => t + 1); }
   };
+  const askAllInRun = async () => {
+    setBulkErr(null);
+    try { const ids = await reviewQueueIds(filter); setConfirm({ ids, label: `all ${ids.length} Needs-review questions of ${run}` }); } catch (e) { setBulkErr((e as Error).message); }
+  };
   if (error) return <p className="error">Couldn't load the review queue: {error}</p>;
-  if (!items) return <p className="muted">Loading…</p>;
-  const shown = items.filter((i) => (show === 'all' || i.status === show) && matchesFlag(flag, i) && (!run || runOf.get(i.question_id) === run));
+  if (!counts) return <p className="muted">Loading…</p>;
+  const byStatus = countsBy(counts, filter, 'status');
+  const bySubject = countsBy(counts, filter, 'subject');
+  const byRun = runOptions(countsBy(counts, filter, 'run'), run);
+  const openInFilter = totalOf(counts, { ...filter, status: 'in_review' });
+  const shown = page?.items ?? [];
+  const total = page?.total ?? 0;
   const openShown = shown.filter((i) => i.status === 'in_review');
   const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const pickedShown = openShown.filter((i) => picked.has(i.question_id));
@@ -49,33 +71,48 @@ export function ReviewQueue({ initial, run: initialRun }: { initial?: string | n
     const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
     return d === 0 ? 'today' : `${d} day${d === 1 ? '' : 's'} ago`;
   };
-  const n = (s: Show) => (s === 'overrides' ? nOverrides ?? '…' : s === 'all' ? items.length : items.filter((i) => i.status === s).length);
+  const n = (s: Show) => (s === 'overrides' ? nOverrides ?? '…' : s === 'all' ? [...byStatus.values()].reduce((a, b) => a + b, 0) : byStatus.get(s) ?? 0);
+  const flagN = (v: FlagFilter) => counts.reduce((a, r) => a + (rowPasses(r, { ...filter, flag: v }) ? Number(r.n) : 0), 0);
+  const pages = pageCount(total);
+  const filtered = flag !== 'all' || !!run || !!subject;
   return (
     <>
       <div className="section-head">
         <h2>Review</h2>
         <div className="grades">
           {(['all', 'in_review', 'rejected', 'overrides'] as const).map((s) => (
-            <button key={s} className={`pill ${s === show ? 'on' : ''} ${s === 'overrides' && nOverrides ? 'attention' : ''}`} aria-pressed={s === show} onClick={() => setShow(s)}>
-              {s === 'all' ? 'All' : s === 'overrides' ? 'Overrides' : STATUS_LABEL[s]} · {n(s)}
+            <button key={s} className={`pill ${s === show ? 'on' : ''} ${s === 'overrides' && nOverrides ? 'attention' : ''}`} aria-pressed={s === show} onClick={() => refilter(() => setShow(s))}>
+              {s === 'all' ? 'All' : s === 'overrides' ? 'Overrides' : STATUS_LABEL[s]} · {n(s).toLocaleString('en-IN')}
             </button>
           ))}
-          {show !== 'overrides' && <select className={`small-select ${flag !== 'all' ? 'active' : ''}`} aria-label="Flags" value={flag} onChange={(e) => setFlag(e.target.value as FlagFilter)}>
-            {FLAG_FILTERS.map(([v, l]) => <option key={v} value={v}>{l}{v !== 'all' ? ` · ${items.filter((i) => matchesFlag(v, i)).length}` : ''}</option>)}
+          {show !== 'overrides' && <select className={`small-select ${subject ? 'active' : ''}`} aria-label="Subject" value={subject} onChange={(e) => refilter(() => setSubject(e.target.value))}>
+            <option value="">Subject: all</option>
+            {SUBJECTS.filter((x) => bySubject.has(x.id) || x.id === subject).map((x) => <option key={x.id} value={x.id}>{x.label} · {(bySubject.get(x.id) ?? 0).toLocaleString('en-IN')}</option>)}
           </select>}
-          {show !== 'overrides' && runCounts.size > 0 && <select className={`small-select ${run ? 'active' : ''}`} aria-label="Run" value={run} onChange={(e) => { setRun(e.target.value); setPicked(new Set()); setResult(null); }}>
-            <option value="">Run: all</option>{[...runCounts.entries()].sort().map(([r, n]) => <option key={r} value={r}>{r} · {n}</option>)}</select>}
+          {show !== 'overrides' && <select className={`small-select ${flag !== 'all' ? 'active' : ''}`} aria-label="Flags" value={flag} onChange={(e) => refilter(() => setFlag(e.target.value as FlagFilter))}>
+            {FLAG_FILTERS.map(([v, l]) => <option key={v} value={v}>{l}{v !== 'all' ? ` · ${flagN(v).toLocaleString('en-IN')}` : ''}</option>)}
+          </select>}
+          {show !== 'overrides' && (byRun.length > 0 || run) && <select className={`small-select ${run ? 'active' : ''}`} aria-label="Run" value={run} onChange={(e) => refilter(() => setRun(e.target.value))}>
+            <option value="">Run: all</option>{byRun.map(([r, c]) => <option key={r} value={r}>{r} · {c.toLocaleString('en-IN')}</option>)}</select>}
         </div>
       </div>
       {show === 'overrides' ? <OverrideRequests onCount={setNOverrides} /> : <>
       <p className="muted small">Questions flagged <strong>Needs review</strong> and <strong>rejected</strong> ones, with their notes, oldest first.
         Drafts are reviewed in Browse: open a topic and use <kbd>A</kbd> approve · <kbd>R</kbd> reject · <kbd>F</kbd> needs review · <kbd>↓</kbd><kbd>↑</kbd>.
         A rejected question stays; edit it to make a new version.</p>
+      {page && total > 0 && <div className="review-paging small">
+        <span>{showingText(pageNo, shown.length, total)}</span>
+        {pages > 1 && <>
+          <button className="secondary small" disabled={pageNo === 0} onClick={() => { setPageNo(pageNo - 1); setPicked(new Set()); }}>‹ Previous</button>
+          <span className="muted">page {pageNo + 1} of {pages}</span>
+          <button className="secondary small" disabled={pageNo + 1 >= pages} onClick={() => { setPageNo(pageNo + 1); setPicked(new Set()); }}>Next ›</button>
+        </>}
+      </div>}
       {openShown.length > 0 && <div className="bulk-bar small">
         <label className="check"><input type="checkbox" checked={pickedShown.length === openShown.length} ref={(el) => { if (el) el.indeterminate = pickedShown.length > 0 && pickedShown.length < openShown.length; }}
           onChange={(e) => setPicked(e.target.checked ? new Set(openShown.map((i) => i.question_id)) : new Set())} /> {pickedShown.length ? `${pickedShown.length} ticked` : 'Tick all shown'}</label>
         <button className="approve small" disabled={!pickedShown.length || !!progress} onClick={() => setConfirm({ ids: pickedShown.map((i) => i.question_id), label: `${pickedShown.length} ticked question${pickedShown.length === 1 ? '' : 's'}` })}>Approve selected</button>
-        {run && <button className="approve small" disabled={!!progress} onClick={() => setConfirm({ ids: openShown.map((i) => i.question_id), label: `all ${openShown.length} Needs-review questions of ${run}` })}>Approve all in run ({openShown.length})</button>}
+        {run && <button className="approve small" disabled={!!progress || !openInFilter} onClick={askAllInRun}>Approve all in run ({openInFilter.toLocaleString('en-IN')})</button>}
         <span className="muted">Each one goes through the normal approval rules; a generated question's proposed primary is confirmed with it. Blocked ones are listed with the reason.</span>
       </div>}
       {confirm && <div className="reason bulk-confirm small"><div>Approve {confirm.label}? One audit row each; blocked ones are skipped and listed.</div>
@@ -84,7 +121,7 @@ export function ReviewQueue({ initial, run: initialRun }: { initial?: string | n
       {bulkErr && <p className="error small">{bulkErr}</p>}
       {result && <div className="bulk-result small"><strong>{result.approved.length} approved</strong>{result.approved.some((a) => a.primary_confirmed) ? ` (${result.approved.filter((a) => a.primary_confirmed).length} with their proposed primary confirmed)` : ''} · <strong>{result.blocked.length} still blocked</strong>{result.already.length ? ` · ${result.already.length} already approved` : ''} <button className="link small" onClick={() => setResult(null)}>Hide</button>
         {result.blocked.length > 0 && <ul className="plain blocked-list">{result.blocked.map((b) => <li key={b.question_id}><a href={`#/q/${encodeURIComponent(b.question_id)}`} className="mono">{b.question_id}</a> · {shortReason(b.reason)}</li>)}</ul>}</div>}
-      {shown.length === 0 ? <p className="muted">{flag !== 'all' || run ? 'Nothing with this filter.' : 'Nothing flagged or rejected.'}</p> : [...groups.entries()].sort().map(([k, list]) => {
+      {!page ? <p className="muted">Loading…</p> : shown.length === 0 ? <p className="muted">{filtered ? 'Nothing with this filter.' : 'Nothing flagged or rejected.'}</p> : [...groups.entries()].sort().map(([k, list]) => {
         const [subject, cls] = k.split('|');
         return (
           <div key={k} className="group">
@@ -104,7 +141,7 @@ export function ReviewQueue({ initial, run: initialRun }: { initial?: string | n
                 {i.bank === 'gold' && <span className="tag gold">Gold</span>}
                 <OriginFlags q={i} compact />
                 <span className={`lvl ${i.math_difficulty ?? ''}`}>{i.math_difficulty ?? '—'}</span>
-                {runOf.get(i.question_id) && <span className="tag run" title="Generation run">{runOf.get(i.question_id)}</span>}
+                {i.run_code && <span className="tag run" title="Generation run">{i.run_code}</span>}
                 <span className="qstatus small">v{i.current_version}{i.approved_version ? ` · approved v${i.approved_version}` : ''}</span>
               </a>
               </div>
