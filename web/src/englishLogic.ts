@@ -4,11 +4,14 @@ import { ENGLISH_LEVELS } from '../../shared/english.ts';
 export interface EnglishFilter {
   itemTypes: string[]; levels: string[]; tier: 'all' | 'School' | 'Achiever' | 'Super Achiever'; concept: string; regional: 'all' | 'flagged' | 'not';
   status: 'all' | 'draft' | 'in_review' | 'approved' | 'rejected' | 'retired'; run: string; warnings: 'all' | 'with' | 'without';
+  /** Q47: all · grouped (in a twin group) · extras · single (in none) · a twin group ID (TG-…) */
+  twins: string;
 }
-export const NO_ENGLISH_FILTER: EnglishFilter = { itemTypes: [], levels: [], tier: 'all', concept: 'all', regional: 'all', status: 'all', run: 'all', warnings: 'all' };
+export const NO_ENGLISH_FILTER: EnglishFilter = { itemTypes: [], levels: [], tier: 'all', concept: 'all', regional: 'all', status: 'all', run: 'all', warnings: 'all', twins: 'all' };
 export interface FilterRow {
   item_type_id: string | null; question_level: number | null; tier: string | null; status: string; retired_at: string | null; run_code: string | null;
   flagged: boolean; warnings: string[]; concepts: { concept_id: string; involvement: number }[];
+  twin_group_id?: string | null; is_extra?: boolean;
 }
 export function englishFilter<T extends FilterRow>(rows: T[], f: EnglishFilter): T[] {
   return rows.filter((q) =>
@@ -19,7 +22,21 @@ export function englishFilter<T extends FilterRow>(rows: T[], f: EnglishFilter):
     && (f.regional === 'all' || (f.regional === 'flagged') === q.flagged)
     && (f.status === 'all' || (f.status === 'retired' ? !!q.retired_at : !q.retired_at && q.status === f.status))
     && (f.run === 'all' || (f.run === 'none' ? !q.run_code : q.run_code === f.run))
-    && (f.warnings === 'all' || (f.warnings === 'with') === q.warnings.length > 0));
+    && (f.warnings === 'all' || (f.warnings === 'with') === q.warnings.length > 0)
+    && twinMatch(f.twins ?? 'all', q));
+}
+const twinMatch = (t: string, q: FilterRow) => t === 'all' || (t === 'grouped' ? !!q.twin_group_id : t === 'extras' ? !!q.is_extra : t === 'single' ? !q.twin_group_id : q.twin_group_id === t);
+/** Q47: questions per twin group. */
+export function twinSizes(rows: { twin_group_id?: string | null }[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const r of rows) if (r.twin_group_id) m.set(r.twin_group_id, (m.get(r.twin_group_id) ?? 0) + 1);
+  return m;
+}
+/** Q47: twins together (by group, the kept question before its extras), the rest after in their order. */
+export function byTwinGroup<T extends { question_id: string; twin_group_id?: string | null; is_extra?: boolean }>(rows: T[]): T[] {
+  const g = rows.filter((r) => r.twin_group_id).sort((a, b) => a.twin_group_id!.localeCompare(b.twin_group_id!, 'en', { numeric: true })
+    || Number(!!a.is_extra) - Number(!!b.is_extra) || a.question_id.localeCompare(b.question_id));
+  return [...g, ...rows.filter((r) => !r.twin_group_id)];
 }
 export const isFiltered = (f: EnglishFilter) => JSON.stringify(f) !== JSON.stringify(NO_ENGLISH_FILTER);
 

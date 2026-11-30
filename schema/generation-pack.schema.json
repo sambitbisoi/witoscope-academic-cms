@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://witoscope.com/schemas/cms/generation-pack/1.json",
-  "title": "WitoScope Academic CMS \u2014 generation pack",
-  "description": "One run of the question-generation engine (Route A: the CMS Generate button; Route B: Claude Code on the Mac), imported with `npm run gen:import`. Our own wording only: no book text, extracts or numbers; citations and originality scores only. IDs are run-local; the CMS mints every key and catalogue ID. Plan: docs/plan-2026-11-23-q38-direct-generation.md \u00a72.",
+  "title": "WitoScope Academic CMS — generation pack",
+  "description": "One run of the question-generation engine (Route A: the CMS Generate button; Route B: Claude Code on the Mac), imported with `npm run gen:import`. Our own wording only: no book text, extracts or numbers; citations and originality scores only. IDs are run-local; the CMS mints every key and catalogue ID. Plan: docs/plan-2026-11-23-q38-direct-generation.md §2.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -771,7 +771,7 @@
     "english_question": {
       "type": "object",
       "additionalProperties": false,
-      "description": "An English (Grammar) question (run.subject grammar, shown as English; plan docs/plan-2026-11-28-english-grammar.md \u00a76). Our own wording only.",
+      "description": "An English (Grammar) question (run.subject grammar, shown as English; plan docs/plan-2026-11-28-english-grammar.md §6). Our own wording only.",
       "required": [
         "local_id",
         "subject",
@@ -1310,6 +1310,29 @@
               ]
             }
           }
+        },
+        "twin_group": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^TG-[A-Za-z0-9._-]{1,60}$",
+          "description": "Q47: near-copies on the same primary concept share it"
+        },
+        "extra_of": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$",
+          "description": "Q47: a surplus passing question; the local_id (same pack) or question ID of the sibling kept for its slot"
+        },
+        "clone_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Q47: primary concept|L<question level>|item type, e.g. GT0085-C02|L4|IT1 (the CMS computes it; a different value is reported)"
         }
       }
     }

@@ -49,6 +49,8 @@ export interface EnglishPackQuestion {
   is_pure_fact?: boolean | null; hidden_idea?: boolean | null; setting?: { setting_id: string } | { new: string } | null; setting_note?: string | null; setting_familiarity?: string | null;
   word_set_id?: string | null; regional_item_rule?: 'accept_both' | 'never_test' | 'teach_uk_never_us_wrong' | null; hints?: string[]; solution_1: string; duration_s?: number | null;
   figure_needed?: boolean; figure_description?: string | null; author_notes?: string | null;
+  /** Q47: twin group (TG-…), the kept sibling of an extra (local_id in the pack, or a question ID), the clone key as the engine saw it */
+  twin_group?: string | null; extra_of?: string | null; clone_key?: string | null;
   /** never in an English pack (no figures yet); here so the shared code can read it */ figure?: undefined; figure_brief?: undefined;
   passed: boolean; warnings?: { kind: string; reason: string }[]; warning_reason?: string | null; checks?: Record<string, unknown>;
   originality: 'not_checked' | PackOriginalityResult; review?: { decision?: Decision; comment?: string | null } | null;
@@ -91,7 +93,14 @@ export function packProblems(pack: unknown, packDir?: string): string[] {
     if (seen.has(at)) out.push(`${at}: local_id is used twice in the run`); seen.add(at);
     if (q0.subject !== p.run.subject) out.push(`${at}: subject ${q0.subject}, but the run is ${p.run.subject}`);
     // English E5: its own checks (the database checks them again, item by item)
-    if (q0.subject === 'grammar') { out.push(...englishProblems(q0, settings)); continue; }
+    if (q0.subject === 'grammar') {
+      out.push(...englishProblems(q0, settings));
+      // Q47: an extra names the sibling kept for its slot: a local_id in this pack, or a question already imported (GQ…)
+      const x = q0.extra_of;
+      if (x && x === at) out.push(`${at}: extra_of names the question itself`);
+      else if (x && !/^GQ\d{6}$/.test(x) && !p.questions.some((o) => o.local_id === x)) out.push(`${at}: extra_of "${x}" is not a local_id in this pack or a question ID`);
+      continue;
+    }
     const q = q0;
     const need = q.format === 'MCQ-4' ? 4 : q.format === 'MCQ-3' ? 3 : 2;
     if (q.options.length !== need) out.push(`${at}: ${q.format} needs ${need} options, it has ${q.options.length}`);
@@ -184,7 +193,9 @@ const canon = (v: unknown): unknown => Array.isArray(v) ? v.map(canon)
  *  the warnings or the originality score). The same item re-sent with the same hash is "unchanged". */
 export function contentHash(q: AnyPackQuestion): string {
   // figure_brief is left out: a brief added to a pack later (images:briefs) never makes an imported question "changed"
-  const { review: _r, warnings: _w, warning_reason: _wr, checks: _c, passed: _p, originality: _o, figure, figure_brief: _fb, ...rest } = q;
+  // Q47: twin group, extra_of and clone key are left out too: they are set on the question after the import (cms_set_twins)
+  const { review: _r, warnings: _w, warning_reason: _wr, checks: _c, passed: _p, originality: _o, figure, figure_brief: _fb, ...rest0 } = q;
+  const { twin_group: _tg, extra_of: _xo, clone_key: _ck, ...rest } = rest0 as EnglishPackQuestion;
   return sha256(JSON.stringify(canon({ ...rest, figure: figure ? { sha256: figure.sha256 } : null })));
 }
 /** Published R2 key of a figure: flat, under figures/ (upload-figures and /api/files accept only figures/<name>.png). */
@@ -236,7 +247,8 @@ export function planItems(pack: Pack, mode: Mode, review: ReviewDecisions | null
 
 /** The item as the database function takes it: run-level originality details merged in, the figure as its R2 key. */
 export function dbItem(pack: Pack, q: AnyPackQuestion, runCode: string): Record<string, unknown> {
-  const { figure, originality, ...rest } = q;
+  const { figure, originality, ...rest0 } = q;
+  const { twin_group: _tg, extra_of: _xo, clone_key: _ck, ...rest } = rest0 as typeof rest0 & Pick<EnglishPackQuestion, 'twin_group' | 'extra_of' | 'clone_key'>;
   const o = pack.originality;
   return {
     ...rest,
@@ -281,6 +293,8 @@ export interface ImportResult {
   links_proposed: string[]; setting_use: { existing: number; new: number; bare: number; new_settings: number; existing_settings: number };
   items: ItemResult[]; counts: Record<string, number>; /** PR 1b: --approve only */ approve: ApproveResult | null; figures: { uploaded: number; present: number }; /** Images PR */ briefs: { set: number; unchanged: number; skipped: number }; closed: { status: string; items: Record<string, number> } | null;
   changed: string[]; dry_run: boolean;
+  /** Q47 (English): twin groups and extras set after the batches; clone keys in the pack that differ from the CMS's */
+  twins?: { set: number; unchanged: number; skipped: number; clone_key_differs: string[] };
 }
 class DryRollback extends Error { constructor(public result: ImportResult) { super('dry run: rolled back'); } }
 
@@ -343,6 +357,17 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
         res.briefs.set += s2!.r.set; res.briefs.unchanged += s2!.r.unchanged; res.briefs.skipped += s2!.r.skipped.length;
       }
     }
+    // Q47 (English): twin groups and extras, on the questions this run imported (idempotent; audited)
+    if (pack.run.subject === 'grammar' && pack.questions.some((q) => q.subject === 'grammar' && ((q as EnglishPackQuestion).twin_group || (q as EnglishPackQuestion).extra_of || (q as EnglishPackQuestion).clone_key))) {
+      const t = twinItems(planned, res.items, pack.run.source_run);
+      res.twins = { set: 0, unchanged: 0, skipped: 0, clone_key_differs: t.cloneKeyDiffers };
+      if (t.items.length) {
+        const [s3] = await unit('twins', (sql) => sql<{ r: { set: number; unchanged: number; skipped: unknown[] } }[]>`
+          select cms.cms_set_twins(${sql.json({ by_label: `gen:${run.run_code}`, reason: `twin groups from ${pack.run.source_run}`, items: t.items } as never)}) as r`);
+        res.twins = { ...res.twins, set: s3!.r.set, unchanged: s3!.r.unchanged, skipped: s3!.r.skipped.length };
+      }
+      log(`  twins: ${res.twins.set} set · ${res.twins.unchanged} unchanged · ${res.twins.skipped} skipped${t.cloneKeyDiffers.length ? ` · clone key in the pack differs from the CMS's for ${t.cloneKeyDiffers.length} (the CMS computes it)` : ''}`);
+    }
     if (o.approve) res.approve = await approveImported(unit, res, planned, o.batchSize, log);
     const [c] = await unit('close run', (sql) => sql<{ r: { status: string; items: Record<string, number> } }[]>`
       select cms.cms_gen_close_run(${sql.json({ run_code: run.run_code, import_id: run.import_id, counts: { this_pass: res.counts, figures: res.figures, ...(res.approve ? { approve: approveCounts(res.approve) } : {}) },
@@ -359,6 +384,32 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
     });
   } catch (e) { if (e instanceof DryRollback) return e.result; throw e; }
   throw new Error('unreachable');
+}
+/** Q47: the twin group / extra of each imported English question, for cms_set_twins. An extra with no twin group of its own
+ *  takes its kept sibling's (from the pack), else TG-<source run>-<sibling>; a kept sibling in the pack with no group of its own
+ *  joins it. Questions not imported (held, failed, dropped) are left out. */
+export function twinItems(planned: Planned[], items: ItemResult[], sourceRun: string): { items: { question_id: string; twin_group_id: string; is_extra: boolean }[]; cloneKeyDiffers: string[] } {
+  const qid = new Map(items.filter((x) => x.question_id).map((x) => [x.local_id, x.question_id!]));
+  const en = planned.filter((p) => !p.drop && p.q.subject === 'grammar').map((p) => p.q as EnglishPackQuestion);
+  const own = new Map(en.filter((q) => q.twin_group).map((q) => [q.local_id, q.twin_group!]));
+  const out = new Map<string, { question_id: string; twin_group_id: string; is_extra: boolean }>();
+  const put = (lid: string, tg: string, extra: boolean) => {
+    const id = /^GQ\d{6}$/.test(lid) && !qid.has(lid) ? null : qid.get(lid);
+    if (id && (!out.has(id) || extra)) out.set(id, { question_id: id, twin_group_id: tg, is_extra: extra });
+  };
+  for (const q of en) {
+    if (!q.twin_group && !q.extra_of) continue;
+    const kept = q.extra_of ?? null;
+    const tg = q.twin_group ?? (kept ? own.get(kept) ?? `TG-${sourceRun}-${kept}` : null);
+    if (!tg) continue;
+    put(q.local_id, tg, !!kept);
+    if (kept && !own.has(kept) && qid.has(kept)) put(kept, tg, false);
+  }
+  const cloneKeyDiffers = en.filter((q) => q.clone_key).filter((q) => {
+    const central = q.concepts.filter((c) => Number(c.involvement) === 1).map((c) => c.concept_id).sort().join('+');
+    return q.clone_key !== `${central}|L${q.question_level ?? '?'}|${q.item_type ?? '?'}`;
+  }).map((q) => q.local_id);
+  return { items: [...out.values()], cloneKeyDiffers };
 }
 export const approveCounts = (a: ApproveResult) => ({ approved: a.approved.length, blocked: a.blocked.length, already: a.already.length, not_imported: a.not_imported.length });
 /** PR 1b: the run's imported questions (this pass or earlier) that the Mac review pack marks Approve / Rescue, approved in

@@ -256,17 +256,21 @@ describe('derived values and warnings: SQL = TS (0056)', () => {
           setting_familiarity: v.setting_familiarity, setting_id: setting, item_type_id: v.item_type_id, concepts: concepts as never, wrongTags });
         expect({ load: d.load, load_driver: d.load_driver, trap_level: d.trap_level, markers: d.markers, marker_list: d.marker_list, steps_band: d.steps_band, central: d.central_concepts })
           .toEqual({ load: ts.load, load_driver: ts.loadDriver, trap_level: ts.trapLevel, markers: ts.markers, marker_list: ts.markerList, steps_band: ts.stepsBand, central: ts.centralConcepts });
-        expect(d.clone_key === null).toBe(ts.cloneGroup === null);
+        expect(d.clone_key).toBe(ts.cloneGroup);   // 0061: the same text in SQL and TS
         const tsw = englishWarnings({ question_level: v.question_level, has_hidden_idea: v.has_hidden_idea, inhibition: v.inhibition, wrongOptions, concepts: concepts as never });
         expect(w.map((x) => x.code)).toEqual([...new Set(tsw.map((x) => x.code))].sort());
         expect(w.map((x) => x.code), `case ${i}`).toEqual(expected[i]);
       }
-      // clone group = central concept + item type + setting: two questions alike in those share it; another item type does not
-      const a = await ver(tx, (await save(tx, mcq({ text: 'One' }))).question_id), b = await ver(tx, (await save(tx, mcq({ text: 'Two', steps: 2 }))).question_id);
+      // 0061 (Q47) clone key = primary concept + question level + item type: alike in those (another setting too) share it;
+      // another item type or another level does not
+      const a = await ver(tx, (await save(tx, mcq({ text: 'One' }))).question_id), b = await ver(tx, (await save(tx, mcq({ text: 'Two', steps: 2, setting_id: 'SET001' }))).question_id);
       const c = await ver(tx, (await save(tx, mcq({ text: 'Three', item_type_id: 'IT3' }))).question_id);
+      const e = await ver(tx, (await save(tx, mcq({ text: 'Four', question_level: 2 }))).question_id);
       const key = async (vid: number) => (await tx`select clone_key from cms.cms_question_list where version_id = ${vid}`)[0]!.clone_key;
       expect(await key(a.version_id)).toBe(await key(b.version_id));
+      expect(await key(a.version_id)).toMatch(/^GT0049-C\d{2}\|L1\|IT1$/);
       expect(await key(c.version_id)).not.toBe(await key(a.version_id));
+      expect(await key(e.version_id)).not.toBe(await key(a.version_id));
       expect((await tx`select question_level, item_type_id, tier from cms.cms_question_list where version_id = ${a.version_id}`)[0]).toEqual({ question_level: 1, item_type_id: 'IT1', tier: 'School' });
     });
   });
