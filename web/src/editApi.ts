@@ -6,7 +6,8 @@ import type { Catalog } from '../../shared/checks.ts';
 import { questionFromDb, type DbBundle } from '../../shared/fromDb.ts';
 import { currentRuleVersion } from '../../shared/rules.ts';
 import type { DerivedConfig } from '../../shared/types.ts';
-import { questionDetail, type QuestionDetailData } from './api';
+import { all, questionDetail, type QuestionDetailData } from './api';
+import { NO_FILTER, REVIEW_PAGE, type CountRow, type ReviewFilter } from './reviewLogic';
 import { supabase } from './supabase';
 
 const must = <T>(r: { data: T | null; error: { message: string } | null }): T => {
@@ -115,19 +116,39 @@ export const setStatus = (questionId: string, versionNo: number, action: 'submit
   rpc('cms_set_status', { p_question_id: questionId, p_version_no: versionNo, p_action: action, p_reason: reason, p_override_near_copy: overrideNearCopy });
 export const retire = (questionId: string, doRetire: boolean, reason: string) => rpc('cms_retire', { p_question_id: questionId, p_retire: doRetire, p_reason: reason });
 
-/** The Review tab (D6): flagged ("Needs review") and rejected current versions with their latest note, oldest first. */
-export async function reviewQueue() {
-  const items = must<{ question_id: string; bank: string; subject: string; file_key: string | null; chapter_id: string; topic_id: string; class: number; status: string; text: string;
-    current_version: number; approved_version: number | null; version_created_at: string; math_difficulty: string | null; note: string | null; note_action: string | null; noted_at: string | null;
-    created_from: string; attributes_pending: boolean; originality_pending: boolean; image_pending: boolean; upload_file: string | null; uploaded_at: string | null }[]>(
-    await supabase.from('cms_review_queue').select('*').order('noted_at', { ascending: true, nullsFirst: true }).order('version_created_at').limit(1000));
-  // Q38 PR 4 (Sambit, 24 Nov 2026): grouped by the question's Level (the class it is written for), not the topic's home class
-  const level = new Map<string, number | null>();
-  const ids = items.map((i) => i.question_id);
-  for (let i = 0; i < ids.length; i += 300) {
-    for (const r of must<{ question_id: string; level: number | null }[]>(await supabase.from('cms_questions').select('question_id, level').in('question_id', ids.slice(i, i + 300)))) level.set(r.question_id, r.level);
+/** The Review tab (D6): flagged ("Needs review") and rejected current versions with their latest note, oldest first.
+ *  Fix (Sambit, 30 Nov 2026): filtered by status, subject, run and flag in the database (0059), then one page of REVIEW_PAGE;
+ *  `total` is the number that pass the filter (the old read stopped at the oldest 1000 and filtered by run in the browser). */
+export type ReviewItem = { question_id: string; bank: string; subject: string; file_key: string | null; chapter_id: string; topic_id: string; class: number; status: string; text: string;
+  current_version: number; approved_version: number | null; version_created_at: string; math_difficulty: string | null; note: string | null; note_action: string | null; noted_at: string | null;
+  created_from: string; attributes_pending: boolean; originality_pending: boolean; image_pending: boolean; upload_file: string | null; uploaded_at: string | null;
+  /** Q38 PR 4 (Sambit, 24 Nov 2026): grouped by the question's Level (the class it is written for), not the topic's home class */
+  level: number; run_code: string | null };
+function reviewFiltered(q: any, f: ReviewFilter) {
+  if (f.status !== 'all') q = q.eq('status', f.status);
+  if (f.subject) q = q.eq('subject', f.subject);
+  if (f.run) q = q.eq('run_code', f.run);
+  switch (f.flag) {
+    case 'manual': case 'upload': q = q.eq('created_from', f.flag); break;
+    case 'attributes': q = q.eq('attributes_pending', true); break;
+    case 'image': q = q.eq('image_pending', true); break;
+    case 'originality': q = q.eq('originality_pending', true); break;
   }
-  return items.map((i) => ({ ...i, level: level.get(i.question_id) ?? i.class }));
+  return q.order('noted_at', { ascending: true, nullsFirst: true }).order('version_created_at').order('question_id');
+}
+export async function reviewQueue(f: ReviewFilter = NO_FILTER, page = 0): Promise<{ items: ReviewItem[]; total: number }> {
+  const { data, error, count } = await reviewFiltered(supabase.from('cms_review_queue').select('*', { count: 'exact' }), f).range(page * REVIEW_PAGE, page * REVIEW_PAGE + REVIEW_PAGE - 1);
+  if (error) throw new Error(error.message);
+  return { items: (data ?? []) as ReviewItem[], total: count ?? 0 };
+}
+/** Every Needs-review question ID that passes the filter (Approve all in run), paged past PostgREST's 1000. */
+export const reviewQueueIds = (f: ReviewFilter) =>
+  all<{ question_id: string }>((a, b) => reviewFiltered(supabase.from('cms_review_queue').select('question_id'), { ...f, status: 'in_review' }).range(a, b)).then((r) => r.map((x) => x.question_id));
+/** The queue's sizes by status, subject, run and flag (0059). */
+export async function reviewCounts(): Promise<CountRow[]> {
+  const { data, error } = await supabase.rpc('cms_review_queue_counts');
+  if (error) throw new Error(error.message);
+  return (data ?? []) as CountRow[];
 }
 
 /** Override requests (Sambit, 12 Nov 2026): pending first, then decided; with the recorded check. */
