@@ -1149,3 +1149,5 @@ button.link.danger { color: var(--error); }
 .twin-list ul { margin: 4px 0 0; }
 .twin-list li { margin: 2px 0; }
 .twin-stem { color: var(--text, inherit); }
+/* Review page (30 Nov 2026): "Showing 1–200 of 5,098" and paging */
+.review-paging { display: flex; align-items: center; gap: 0.6rem; margin: 0.3rem 0 0.5rem; }
