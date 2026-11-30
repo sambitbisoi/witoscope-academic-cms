@@ -32,10 +32,10 @@ describe('cms_review_queue run_code + level, cms_review_queue_counts (0059)', ()
       expect(v!.run_code).toBe(code);
       expect(v!.level).toBe(l!.effective_level);
       const counts = await tx`select * from cms.cms_review_queue_counts()`;
-      const [{ n }] = await tx`select count(*)::int as n from cms.cms_review_queue`;
+      const { n } = (await tx`select count(*)::int as n from cms.cms_review_queue`)[0]!;
       expect(counts.reduce((s, r) => s + Number(r.n), 0)).toBe(n);
       const inRun = counts.filter((r) => r.run_code === code).reduce((s, r) => s + Number(r.n), 0);
-      const [{ m }] = await tx`select count(*)::int as m from cms.cms_review_queue where run_code = ${code}`;
+      const { m } = (await tx`select count(*)::int as m from cms.cms_review_queue where run_code = ${code}`)[0]!;
       expect(inRun).toBe(m);
       expect(m).toBeGreaterThanOrEqual(1);
     });
