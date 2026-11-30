@@ -47,6 +47,7 @@
     "export:bank-sync": "tsx scripts/export-bank-sync.ts",
     "grammar:sync": "tsx scripts/grammar-sync.ts",
     "twins:backfill": "tsx scripts/english-twins-backfill.ts",
+    "import:english-gold": "tsx scripts/import-english-gold.ts",
     "grammar:concepts": "tsx scripts/grammar-concepts.ts"
   },
   "devDependencies": {
