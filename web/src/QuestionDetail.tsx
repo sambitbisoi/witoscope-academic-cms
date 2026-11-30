@@ -360,6 +360,7 @@ function BookCheck({ versionId, bank }: { versionId: number; bank: string }) {
         : c.result === 'clear' ? <>clear ({when}; closest {where ?? c.closest_ref}, {c.similarity})</>
         : c.result === 'near_copy' ? <strong>near-copy{c.field && c.field !== 'text' ? ` (${c.field})` : ''} of {where ?? c.closest_ref} (similarity {c.similarity}{c.same_numbers ? ', same numbers in the same order' : ''}; {when}) · rewrite it before approving</strong>
         : c.result === 'flagged' ? <strong>close{c.field && c.field !== 'text' ? ` (${c.field})` : ''} to {where ?? c.closest_ref} (similarity {c.similarity}{c.same_numbers ? ', same numbers' : ''}; {when}) · make sure it is original</strong>
+        : c.result === 'not_applicable' ? <span className="muted">not applicable (no source): English Grammar is generated from concept rules ({when})</span>
         : <span className="muted">no book for this chapter on your Mac ({when})</span>}
       {ov.map((o, i) => <div key={i}>Override of the {o.field}: <strong>{o.status === 'pending' ? 'requested, waiting for you (Review → Overrides)' : o.status}</strong> <span className="muted">— {o.reason}</span></div>)}
     </div>

@@ -80,7 +80,8 @@ try {
     'cms_reserve_keys', 'cms_close_keys', 'cms_import_key_blocks', 'cms_import_grammar_concepts', 'cms_create_strand',
     'cms_save_item_type', 'cms_save_english_question',  // 0056 (English E3)
     'cms_save_grammar_concept',  // 0058 (Q43: English concepts added and edited in the CMS)
-    'cms_set_twins'];  // 0061 (Q47: English twin groups and extras)
+    'cms_set_twins',  // 0061 (Q47: English twin groups and extras)
+    'cms_originality_not_applicable'];  // 0063 (English Grammar: originality not applicable)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
