@@ -2,6 +2,20 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 10 Dec 2026: Passage model PR 3, review views (migration 0067)
+
+**Request (Sambit, 10 Dec 2026):** "Go for real: passage model PR 3, migration 0067 (two read-only views)." PR #80 (not merged yet: a merge into `main` deploys to production through the Pages Git integration). No pack imported.
+
+| Step | Result |
+|---|---|
+| Check | Work lease free (before the backup and right before the migrate); real at 0066 |
+| Rehearsal | `real-cms-2026-12-10-before-0067.dump` restored to `cms_rehearsal`: guarded migrate unchanged, db:verify 53 ✓, views / Science C5Y / UX English pack identical before and after |
+| Backup | `~/WitoScope/CMS-backups/real-cms-2026-12-10-before-0067-real.dump` (13,068,622 bytes, 72 tables, read-only file) |
+| db:verify before / after | 53 ✓ / 53 ✓ |
+| Migrate | 0067 with the fingerprint guard: every existing table unchanged |
+| Grants | Only two new lines: `cms_passage_list` and `cms_passage_question_list`, SELECT for authenticated and cms_reader (cms_reader through the existing default privileges); not anon, not cms_gen_writer; both security_invoker. No existing grant changed (230 → 232 lines). Read as cms_reader: 0 rows each |
+| Counts before = after | 24,143 questions (11,150 English), 1,125 approval blockers, 11,007 originality not applicable, 95 English originality pending, 0 passages, 0 PSG numbers taken, last audit row 122092; migrations 66 → 67 |
+
 ## 10 Dec 2026: Passage model PR 2, passage import, originality and rollback by pass (migration 0066)
 
 **Request (Sambit, 10 Dec 2026):** "Go for real: migration 0066 only, no passage import." PR #79 (not merged); PR #78 merged into main the same day. No pack imported.
