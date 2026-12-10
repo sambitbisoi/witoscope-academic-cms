@@ -77,20 +77,48 @@ describe('sources missing', () => {
   it('book citations: one per book', () => expect(bookRefs(['NCERT a p.1', 'NCERT a p.2', 'PSG-0001'])).toEqual(['NCERT a', 'PSG-0001']));
 });
 
-describe('the Mac runner: the readers folder', () => {
-  it('a missing folder or one without PDFs = sources missing; PDFs are read page by page as citations', async () => {
+describe('option B (Sambit 10 Dec 2026, DL-065): own passage bank; reader PDFs optional', () => {
+  const own = (refs: [string, string][]) => refs.map(([ref, text]) => prepare({ ref, text }));
+  const BANK = own([['PSG-0007', 'Every evening Tara fed the stray kittens behind the bakery and gave each one a name from her favourite storybook about the sea.'],
+                    ['pack R01-P002', 'The busy market woke up early when the fruit sellers pulled their carts into the square and shouted their prices.']]);
+  it('own bank only (no readers folder configured): a normal result; sources read = "own bank"; clear is approvable', async () => {
+    const { checkOne, readerSources, readersFolder, OWN_BANK } = await import('../scripts/lib/passage-originality-run.ts');
+    const saved = process.env.CMS_ENGLISH_READERS; delete process.env.CMS_ENGLISH_READERS;
+    try {
+      expect(readersFolder(null)).toBeNull();
+      const readers = readerSources(readersFolder(null), DEFAULT_THRESHOLDS);
+      expect(readers).toMatchObject({ sources: [], missing: [], books: 0 });
+      const c = checkOne('Mina planted three tomato seeds in a yoghurt cup and watered them every evening after school until two green shoots appeared one morning.', false, readers, BANK);
+      expect(c).toMatchObject({ result: 'clear', missing: [], checked: [OWN_BANK] });   // clear (or flagged) passes the approval gate; sources_missing never does
+    } finally { if (saved !== undefined) process.env.CMS_ENGLISH_READERS = saved; }
+  });
+  it('an identical run inside the own bank (CMS passage or the pack) = near-copy, with that passage as the citation', async () => {
+    const { checkOne, readerSources } = await import('../scripts/lib/passage-originality-run.ts');
+    const r = readerSources(null, DEFAULT_THRESHOLDS);
+    const fromCms = checkOne('A new story. Every evening Tara fed the stray kittens behind the bakery and gave each one a name from her favourite storybook. The end.', false, r, BANK);
+    expect([fromCms.result, fromCms.closest_ref]).toEqual(['near_copy', 'PSG-0007']);
+    const fromPack = checkOne('Our town. The busy market woke up early when the fruit sellers pulled their carts into the square and shouted. Then it rained.', false, r, BANK);
+    expect([fromPack.result, fromPack.closest_ref]).toEqual(['near_copy', 'pack R01-P002']);
+    const flagged = checkOne('In the morning Tara fed the stray kittens behind the bakery, then went home to read about ships, oceans, lighthouses and whales with her grandfather by the window.', false, r, BANK);
+    expect(flagged.result).toBe('flagged');   // a warning only
+  });
+  it('readers folder configured: missing on disk or without PDFs = own bank only; PDFs that cannot be read = sources missing', async () => {
     const { mkdtempSync, writeFileSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
-    const { readerSources } = await import('../scripts/lib/passage-originality-run.ts');
-    expect(readerSources(join(tmpdir(), 'no-such-readers-folder-xyz'), DEFAULT_THRESHOLDS)).toEqual({ sources: [], missing: ['English readers (folder not found on this Mac)'], books: 0 });
+    const { checkOne, readerSources, readersFolder, OWN_BANK } = await import('../scripts/lib/passage-originality-run.ts');
+    expect(readersFolder('~/x/readers')).toMatch(/\/x\/readers$/);
+    expect(readerSources(join(tmpdir(), 'no-such-readers-folder-xyz'), DEFAULT_THRESHOLDS)).toMatchObject({ sources: [], missing: [], books: 0 });
     const d = mkdtempSync(join(tmpdir(), 'readers-'));
-    expect(readerSources(d, DEFAULT_THRESHOLDS).missing).toEqual(['English readers (no PDF in the folder)']);
+    expect(readerSources(d, DEFAULT_THRESHOLDS)).toMatchObject({ missing: [], books: 0 });
     writeFileSync(join(d, 'zzzz101.pdf'), 'fixture'); writeFileSync(join(d, 'zzzz102.pdf'), 'fixture');
     const fake = (file: string) => { if (file.endsWith('zzzz102.pdf')) throw new Error('unreadable'); return [{ page: 4, text: 'Silver rain upon the roof\nTapping softly through the night' }]; };
     const r = readerSources(d, DEFAULT_THRESHOLDS, fake);
     expect([r.books, r.sources.map((s) => s.ref), r.missing]).toEqual([1, ['NCERT zzzz101 p.4'], ['NCERT zzzz102 (could not be read)']]);
-    // one unreadable book: never clear
-    expect(checkPassage('Morning comes with song\nAnd buses hum along', true, r.sources, r.missing).result).toBe('sources_missing');
+    const c = checkOne('Morning comes with song\nAnd buses hum along', true, r, BANK);
+    expect([c.result, c.checked]).toEqual(['sources_missing', [OWN_BANK, 'NCERT zzzz101']]);
+    // all readable: a normal result, books listed after the own bank
+    const ok = readerSources(d, DEFAULT_THRESHOLDS, () => [{ page: 4, text: 'Silver rain upon the roof' }]);
+    expect(checkOne('Morning comes with song\nAnd buses hum along', true, ok, BANK)).toMatchObject({ result: 'clear', checked: [OWN_BANK, 'NCERT zzzz101', 'NCERT zzzz102'] });
   });
 });
