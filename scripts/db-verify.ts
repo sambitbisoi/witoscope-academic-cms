@@ -84,7 +84,8 @@ try {
     'cms_set_twins',  // 0061 (Q47: English twin groups and extras)
     'cms_originality_not_applicable',  // 0063 (English Grammar: originality not applicable)
     'cms_save_passage', 'cms_set_passage_status', 'cms_save_passage_settings',  // 0064 (passage model)
-    'cms_passage_recheck', 'cms_retire_passage'];  // 0065 (passage questions)
+    'cms_passage_recheck', 'cms_retire_passage',  // 0065 (passage questions)
+    'cms_gen_import_passage'];  // 0066 (passage import)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -262,6 +263,29 @@ try {
     const off = pvs.filter((v) => v.word_count !== v.sql_count || v.word_count !== wordCount(v.text));
     check('passages (0064): every stored word count equals a recount (SQL and shared/passage.ts)', off.length === 0,
       off.length ? `${off.length} of ${pvs.length} differ (version ${off.slice(0, 5).map((v) => v.version_id).join(', ')})` : `${pvs.length} passage version(s)`);
+  }
+
+  // 0066 (passage model PR 2, §10.5 items 5 and 6): IDs in the registry, own writing only, no near-copy, citations and numbers only
+  if ((await sql`select to_regclass('cms.cms_passage_originality') as t`)[0]!.t !== null) {
+    const [px] = await sql`
+      select (select count(*)::int from cms.cms_passages p where not exists (select 1 from cms.cms_key_reservations r
+                where r.kind = 'passage' and r.prefix = 'PSG' and substring(p.passage_id from 5)::int between r.first_no and r.last_no)) as unregistered,
+             (select count(*)::int from cms.cms_passage_versions where source <> 'own') as not_own,
+             (select count(*)::int from cms.cms_passage_versions v where v.created_from = 'generation' and exists (
+                select 1 from cms.cms_passage_originality o where o.version_id = v.version_id and o.import_id = v.import_id and o.result = 'near_copy')) as near_imported,
+             (select count(*)::int from cms.cms_passage_versions v where v.status = 'approved' and coalesce((select o.result from cms.cms_passage_originality o
+                where o.version_id = v.version_id order by o.check_id desc limit 1), 'none') not in ('clear', 'flagged')) as approved_unchecked,
+             (select count(*)::int from cms.cms_passage_originality o where char_length(coalesce(o.closest_ref, '')) > 120 or coalesce(o.closest_ref, '') ~ '[\n\r]'
+                or exists (select 1 from jsonb_array_elements(o.checked || o.missing) x where jsonb_typeof(x) <> 'string' or char_length(x #>> '{}') > 120 or (x #>> '{}') ~ '[\n\r]')) as long_cites,
+             (select count(*)::int from cms.cms_generation_passages where warnings::text ~* '"(book_text|item_text|source_text|page_text)"' or coalesce(review, '{}') ?| array['book_text', 'item_text', 'source_text', 'page_text']) as ledger_book`;
+    const origCols = (await sql`select column_name from information_schema.columns where table_schema = 'cms' and table_name = 'cms_passage_originality' order by 1`).map((c) => c.column_name as string);
+    check('passages (0066): every passage ID is in the key registry (kind passage); every version is our own writing',
+      px!.unregistered === 0 && px!.not_own === 0, `${px!.unregistered} without a registry row, ${px!.not_own} not own`);
+    check('passages (0066): no near-copy passage imported; every approved version has a clear or flagged latest originality result',
+      px!.near_imported === 0 && px!.approved_unchecked === 0, `${px!.near_imported} near-copy imported, ${px!.approved_unchecked} approved without a clear / flagged result`);
+    check('passage originality (0066): numbers and citations only (fixed columns; short one-line citations); no book-text keys in the passage ledger',
+      origCols.join() === ['check_id', 'checked', 'checked_at', 'closest_ref', 'identical_lines', 'import_id', 'longest_run', 'missing', 'result', 'similarity', 'thresholds', 'tool', 'version_id'].join()
+        && px!.long_cites === 0 && px!.ledger_book === 0, `${origCols.join(', ')} · ${px!.long_cites} long citations · ${px!.ledger_book} ledger rows with book-text keys`);
   }
 
   // 0042 (Q29): a Science tier follows its Science question type (1–3 School · 4 Achiever · 5 Super Achiever; untyped none)

@@ -55,3 +55,25 @@ Plan: `docs/plan-2026-11-28-english-grammar.md` §6. Stored as `grammar`, shown 
 | Held out | `topic_missing`, `topic_retired`, `concept_missing`, `item_type_missing`, `misconception_missing`, `setting_missing` |
 
 A chat-thread question set (e.g. `docs/grammar/ux-sample-pack.json`) becomes a pack with `npm run gen:pack-english -- <file> --source-run <label>`; it lists any field it can't map.
+
+## Reading passages (English packs, migration 0066)
+Plan: `docs/plan-2026-12-10-q47-passage-model.md` §4–§5. A passage is our own writing; it and all its questions are imported **together or not at all** (one transaction per passage). There is no Held-out area for passage sets.
+
+| Pack | CMS |
+|---|---|
+| `passages[]`: `local_id`, `class`, `locale` (IN), `passage_type`, `title`, `text`, `data_blocks[]`, `reading_level`, `setting`, `topic_note`, `familiarity`, `picture_needed` + `figure_brief`, `passed`, `warnings`, `review`, `originality` | `cms_passages` + `cms_passage_versions` v1, Needs review, `PSG-…` minted by the CMS (a dry run takes none). Line breaks are kept. `data_blocks`: `{kind: table / bar_chart / pictogram, title, columns, rows, unit, caption}`, one cell per column |
+| `questions[].passage` | the passage's `local_id` in this pack, or an existing `PSG-…` to add questions to it. A passage question is `item_type` IT12 with a `comprehension_level` (literal / inferential / evaluative); its `class` and `level` = the passage's class; its Reading ≥ the passage's reading level. Setting and familiarity default to the passage's |
+| `passages[].originality` | `cms_passage_originality` (numbers and citations only). `not_checked` (Route A) leaves it pending. Route B: run `npm run check:originality -- --passage-pack <pack.json> --write` on the Mac first |
+
+**What is imported** (settings in `cms_config`):
+- A passage that is a near-copy, failed the engine's checks, or is marked Drop in the review (pilot: not Approve / Rescue) is dropped, and its questions with it.
+- A **new** passage needs at least its class minimum of surviving questions (`passage_question_counts`: Classes 1–2 = 2, Classes 3–6 = 3); otherwise the whole set is dropped. Questions dropped by the engine or the review are left out first.
+- A CMS error in any question (topic, concept, misconception item, setting) **fails the whole set**: no passage, no questions; it is listed and a re-run tries it again.
+- Warnings only: word count outside `passage_word_limits`, question count outside `passage_question_counts`, the P6 mix (≥ 1 literal, ≥ 1 inferential, 1 vocabulary, 1 main idea / title, as far as the count allows; topics in `passage_mix_topics`), originality flagged or sources missing.
+- Re-runs: a passage set imported before with the same content is `unchanged` (new questions on it are added); with different content `changed`, and never touched.
+
+**Dry run / report:** two blocks: passages (by status, type and class, each with its warnings), then questions (counts, comprehension levels, passages short of the mix).
+
+**Rollback:** `npm run gen:rollback -- --run GR0001 --reason "…"` for the whole run, or `--import <import id>` for one pass (the run stays open; a re-run imports that pass again, with new passage numbers). A passage the run made is retired only when no live question uses it and it was never approved or edited; others are kept and listed. Questions added to an existing passage never retire it.
+
+**Passage originality (Mac only):** against our passage bank (CMS passages + the pack's other passages) and the English reader PDFs in `--readers <folder>` (else `$CMS_ENGLISH_READERS`, else `~/WitoScope/ContentResearch/English/NCERT-readers`). Thresholds: `cms_config.passage_originality` (guesses, to calibrate in the pilot): prose near-copy = 15 identical words in a row or ≥ 25 % of 5-word runs in one source, flagged = 8 words or 10 %; poems: near-copy = 2 identical lines in a row, flagged = 1 identical line of 5+ words (plus the prose run rule; the share rule is not used for poems). A missing folder or an unreadable book = **sources missing**: never clear, can't be approved. A near-copy or sources-missing passage is never approved. Passages edited in the CMS: `npm run check:originality -- --passages --pending`.

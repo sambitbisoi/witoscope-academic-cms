@@ -32,7 +32,13 @@ const passage = (o: Record<string, unknown> = {}) => ({ mode: 'create', class: 1
   text: words(45), reading_level: 2, familiarity: 'Everyday', ...o });
 const savePassage = async (tx: Tx, p: unknown) => (await tx`select cms.cms_save_passage(${tx.json(p as never)}) as r`)[0]!.r;
 const pStatus = (tx: Tx, p: unknown) => tx`select cms.cms_set_passage_status(${tx.json(p as never)}) as r`;
-const clearPassageOriginality = async (tx: Tx, pid: string) => { await asOwner(tx); await tx`update cms.cms_passage_versions set originality_pending = false where passage_id = ${pid}`; await asAdmin(tx); };
+/** the Mac check's result (0066: approval needs a recorded clear / flagged result on the current version) */
+const clearPassageOriginality = async (tx: Tx, pid: string) => {
+  await asOwner(tx);
+  await tx`select cms.cms_record_passage_originality(jsonb_build_object('version_id', v.version_id, 'result', 'clear', 'similarity', 0, 'longest_run', 2, 'tool', 'test'))
+             from cms.cms_passage_versions v join cms.cms_passages p on p.passage_id = v.passage_id and v.version_no = p.current_version where p.passage_id = ${pid}`;
+  await asAdmin(tx);
+};
 /** a passage, Needs review → approved (originality cleared as the Mac check will do in PR 2) */
 async function approvedPassage(tx: Tx, o: Record<string, unknown> = {}) {
   const r = await savePassage(tx, passage(o));
@@ -135,7 +141,7 @@ describe('passage save, status, settings (0064)', () => {
       expect((await tx`select status from cms.cms_passage_versions where passage_id = ${pid} and version_no = 2`)[0]!.status).toBe('in_review');
       await fails(tx, (sp) => savePassage(sp, passage({ mode: 'edit', passage_id: pid, base_version_no: 1 })), /changed since you opened it/);
       await fails(tx, (sp) => savePassage(sp, passage({ mode: 'edit', passage_id: pid, base_version_no: 2, class: 3 })), /class never changes/);
-      const audit = await tx`select action, field_diff from cms.cms_reviews where target = 'passage' and target_id like ${pid + ' v%'} order by review_id`;
+      const audit = await tx`select action, field_diff from cms.cms_reviews where target = 'passage' and target_id like ${pid + ' v%'} and action <> 'originality_check' order by review_id`;
       expect(audit.map((a) => a.action)).toEqual(['create', 'edit_draft', 'edit_draft', 'approve', 'new_version']);
       expect(audit[4]!.field_diff.title).toEqual({ before: 'The Lost Kite', after: 'The Lost Kite (2)' });
       await fails(tx, (sp) => savePassage(sp, passage({ passage_type: 'novel' })), /Passage type "novel"/);
@@ -151,7 +157,7 @@ describe('passage save, status, settings (0064)', () => {
   it('approval needs originality, picture, reading level, familiarity, and a reason outside the word range (from the settings)', async () => {
     await inRollback(async (tx) => {
       const a = await savePassage(tx, passage({ text: words(30) }));   // Class 1 story: 40–60
-      await fails(tx, (sp) => pStatus(sp, { passage_id: a.passage_id, version_no: 1, action: 'approve' }), /originality check is pending/);
+      await fails(tx, (sp) => pStatus(sp, { passage_id: a.passage_id, version_no: 1, action: 'approve' }), /has no originality result|originality check is pending/);   // 0066: the gate (no recorded result) comes first
       await clearPassageOriginality(tx, a.passage_id);
       await fails(tx, (sp) => pStatus(sp, { passage_id: a.passage_id, version_no: 1, action: 'approve' }), /30 words, outside 40–60 words for Class 1/);
       await pStatus(tx, { passage_id: a.passage_id, version_no: 1, action: 'approve', length_override_reason: 'short fable on purpose' });
