@@ -2,6 +2,23 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 10 Dec 2026: Passage model PR 1, passages and the question link (migrations 0064, 0065)
+
+**Request (Sambit, 10 Dec 2026):** "Go for real: Q47 passage model PR 1 (0064–0065), PR #78 at commit 450b200." Plan `docs/plan-2026-12-10-q47-passage-model.md`. PR #78 was not merged; no passage imported.
+
+| Step | Result |
+|---|---|
+| Check | Work lease free (before the backup and again right before the migrate); real at 0063 |
+| Rehearsals | `real-cms-2026-12-10-before-0064.dump` and `…-before-0064-r2.dump` restored to `cms_rehearsal`: guarded migrate unchanged, db:verify ✓, views, Science pack C5Y and `ux-sample-pack.json` identical before / after |
+| Backup | `~/WitoScope/CMS-backups/real-cms-2026-12-10-before-0064-real.dump` (12,969,058 bytes, 68 tables, read-only file) |
+| db:verify before | 46 ✓ |
+| Migrate | 0064 + 0065 with the fingerprint guard (allowed: `cms_config`, the two new passage tables; new columns left out): every existing table unchanged |
+| db:verify after | 50 ✓ (the 4 passage checks included) |
+| Functions | All 18 functions 0064/0065 create or re-create: not executable by anon, cms_reader or cms_gen_writer (rehearsal and real) |
+| Settings | `passage_word_limits` (IN default C1 40–60 … C5 200–250, C6 200–300; poem row), `passage_question_counts` (C1–2 2–3, C3–6 3–5), `passage_mix_topics` (vocabulary GT0217, GT0219; main idea GT0198, GT0199, GT0200) |
+| Counts before = after | 24,143 questions (11,150 English), 24,155 versions, 1,125 approval blockers, 11,007 originality not applicable, 95 English originality pending, 127 registry rows, last audit row 122092 (no audit row written) |
+| New | 0 passages, 0 passage versions, registry kind `passage` present, 0 passage numbers taken |
+
 ## 29 Nov 2026: English E3 + E5, question model and English packs (migrations 0056, 0057 + steady state + UX-TEST)
 
 **Request (Sambit, 29 Nov 2026):** "E3–E5 reviewed — all 12 decisions accepted; steady state ON for grammar on real (decision 11) is approved." Step 1 after #66 merged; step 2 after #67 and #68 merged ("go for step 2"). Plan `docs/plan-2026-11-28-english-grammar.md` §4–6 (§4a as built).

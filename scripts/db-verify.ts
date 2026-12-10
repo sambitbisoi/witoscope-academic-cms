@@ -5,6 +5,7 @@ import { tierChanges } from './lib/tier.ts';
 import { conceptClassChanges } from './lib/concept-class.ts';
 import { assertCmsOwner, connect } from './lib/db.ts';
 import { unexpectedGrants } from './lib/grants.ts';
+import { wordCount } from '../shared/passage.ts';
 
 const sql = connect();
 const results: { check: string; ok: boolean; detail?: string }[] = [];
@@ -81,7 +82,9 @@ try {
     'cms_save_item_type', 'cms_save_english_question',  // 0056 (English E3)
     'cms_save_grammar_concept',  // 0058 (Q43: English concepts added and edited in the CMS)
     'cms_set_twins',  // 0061 (Q47: English twin groups and extras)
-    'cms_originality_not_applicable'];  // 0063 (English Grammar: originality not applicable)
+    'cms_originality_not_applicable',  // 0063 (English Grammar: originality not applicable)
+    'cms_save_passage', 'cms_set_passage_status', 'cms_save_passage_settings',  // 0064 (passage model)
+    'cms_passage_recheck', 'cms_retire_passage'];  // 0065 (passage questions)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -228,6 +231,37 @@ try {
        where q.subject = 'grammar' and v.tier is distinct from case when v.question_level between 1 and 3 then 'School' when v.question_level = 4 then 'Achiever'
                                                                   when v.question_level = 5 then 'Super Achiever' end`;
     check('English tiers follow the question level (0056)', e!.off === 0, `${e!.off} of ${e!.n} English version(s) differ`);
+  }
+
+  // 0064–0065 (passage model, plan docs/plan-2026-12-10-q47-passage-model.md §10.5): passages and passage questions
+  if ((await sql`select to_regclass('cms.cms_passages') as t`)[0]!.t !== null) {
+    const [pq] = await sql`
+      select (select count(*)::int from cms.cms_questions q join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
+               where q.subject = 'grammar' and ((v.item_type_id = 'IT12') is distinct from (q.passage_id is not null)
+                     or (q.passage_id is not null and v.comprehension_level is null) or (q.passage_id is null and v.comprehension_level is not null))) as link_off,
+             (select count(*)::int from cms.cms_questions q left join cms.cms_question_versions v using (question_id)
+               where q.subject <> 'grammar' and (q.passage_id is not null or v.comprehension_level is not null or v.passage_version_checked is not null)) as not_english,
+             (select count(*)::int from cms.cms_questions q join cms.cms_passages p using (passage_id)
+               where q.approved_version is not null and q.retired_at is null and p.approved_version is null) as approved_no_passage,
+             (select count(*)::int from cms.cms_passage_ready_questions r
+                join cms.cms_passages p on p.passage_id = r.passage_id
+                join cms.cms_question_versions av on av.version_id = r.version_id
+                join cms.cms_passage_versions pv on pv.version_id = r.passage_version_id
+               where p.retired_at is not null or p.approved_version is null or pv.version_no <> p.approved_version or pv.status <> 'approved'
+                  or av.status <> 'approved' or av.passage_version_checked is distinct from p.approved_version) as ready_off,
+             (select count(*)::int from cms.cms_passages p join cms.cms_questions q using (passage_id)
+               where p.retired_at is not null and q.retired_at is null and q.approved_version is not null) as retired_live`;
+    check('passage questions (0065): IT12 ⇔ a passage, a comprehension level with a passage only; passage fields on English only',
+      pq!.link_off === 0 && pq!.not_english === 0, `${pq!.link_off} English question(s) off the rule, ${pq!.not_english} non-English with passage fields`);
+    check('passage questions (0065): none approved on a never-approved passage; the ready list holds only approved, re-checked questions on an approved passage',
+      pq!.approved_no_passage === 0 && pq!.ready_off === 0, `${pq!.approved_no_passage} approved on a never-approved passage, ${pq!.ready_off} ready rows off`);
+    check('passages (0065): no retired passage with a live approved question', pq!.retired_live === 0, `${pq!.retired_live} question(s)`);
+    // stored word counts = a recount, in SQL and with the shared TypeScript rule
+    const pvs = await sql<{ version_id: number; text: string; word_count: number; sql_count: number }[]>`
+      select version_id, text, word_count, cms.cms_word_count(text) as sql_count from cms.cms_passage_versions`;
+    const off = pvs.filter((v) => v.word_count !== v.sql_count || v.word_count !== wordCount(v.text));
+    check('passages (0064): every stored word count equals a recount (SQL and shared/passage.ts)', off.length === 0,
+      off.length ? `${off.length} of ${pvs.length} differ (version ${off.slice(0, 5).map((v) => v.version_id).join(', ')})` : `${pvs.length} passage version(s)`);
   }
 
   // 0042 (Q29): a Science tier follows its Science question type (1–3 School · 4 Achiever · 5 Super Achiever; untyped none)
