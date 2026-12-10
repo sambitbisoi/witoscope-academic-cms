@@ -707,6 +707,7 @@ function QRow({ q, shown, same, clone, setting, ceiling, selected, onPick, extra
         : clone?.nearIdentical ? <span className="tag same" title="A clone with the same wording apart from the numbers (kept; never removed)">near-identical</span> : null}
       {clone && clone.size > 1 && <span className="muted small nowrap" title="Clones: same pattern, signature and concepts">{clone.index} of {clone.size}</span>}
       {setting && <span className="tag setting" title="Setting (the story or context)">{setting}</span>}
+      {q.passage_id && <span className="tag passage-chip" title={`Reading passage ${q.passage_id}: the question is always shown with it`}>{q.passage_id}</span>}
       <LevelTag q={q} ceiling={ceiling} />
       {q.bank === 'gold' && <span className="tag gold">Gold</span>}
       <OriginFlags q={q} compact />

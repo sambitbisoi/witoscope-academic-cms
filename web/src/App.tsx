@@ -8,6 +8,7 @@ import { parseRoute } from './logic';
 import { OpenQuestion, Shell, useHash } from './Shell';
 import { Workspace } from './Workspace';
 import { ReviewQueue } from './ReviewQueue';
+import { PassagePage, PassagesView } from './Passages';
 import { GenerateScreen, RunScreen } from './Generate';
 import { ModelCheckScreen } from './ModelCheck';
 import { ProposedList } from './Proposed';
@@ -95,6 +96,8 @@ function Home({ email }: { email?: string }) {
         : route.name === 'question' ? <OpenQuestion id={route.id} />
         : route.name === 'concept' ? <ConceptScreen key={route.id} id={route.id} />
         : route.name === 'review' ? <main className="wide"><ReviewQueue key={route.run ?? ''} initial={route.show} run={route.run} /></main>
+        : route.name === 'passages' ? <main className="wide"><PassagesView f={route.f} i={route.i} /></main>
+        : route.name === 'passage' ? <main className="wide"><PassagePage key={route.id} id={route.id} /></main>
         : route.name === 'map' ? <main className="wide"><CurriculumMap {...route} /></main>
         : route.name === 'proposed' ? <main className="wide proposed-main"><ProposedList kind={route.kind} item={route.item} /></main>
         : route.name === 'generate' ? <GenerateScreen questionId={route.q} setId={route.set} topicId={route.topic} />

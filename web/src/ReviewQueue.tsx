@@ -85,6 +85,7 @@ export function ReviewQueue({ initial, run: initialRun }: { initial?: string | n
               {s === 'all' ? 'All' : s === 'overrides' ? 'Overrides' : STATUS_LABEL[s]} · {n(s).toLocaleString('en-IN')}
             </button>
           ))}
+          <a className="pill" href="#/review/passages" title="Reading passages with their questions, passage by passage">Passages</a>
           {show !== 'overrides' && <select className={`small-select ${subject ? 'active' : ''}`} aria-label="Subject" value={subject} onChange={(e) => refilter(() => setSubject(e.target.value))}>
             <option value="">Subject: all</option>
             {SUBJECTS.filter((x) => bySubject.has(x.id) || x.id === subject).map((x) => <option key={x.id} value={x.id}>{x.label} · {(bySubject.get(x.id) ?? 0).toLocaleString('en-IN')}</option>)}
