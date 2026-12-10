@@ -136,7 +136,9 @@ export async function questionLevels(subject: Subject): Promise<Map<string, numb
 export type QuestionRow = ListQuestion & { subject: string; file_key: string | null; chapter_id: string; topic_id: string; class: number;
   version_id: number; format: string; tier: string | null; gold_use: string | null; clone_batch_id: string | null;
   level: number | null; effective_level: number; setting_id: string | null; clone_key: string | null;
-  created_from: string; attributes_pending: boolean; originality_pending: boolean; image_pending: boolean; upload_file: string | null; uploaded_at: string | null };
+  created_from: string; attributes_pending: boolean; originality_pending: boolean; image_pending: boolean; upload_file: string | null; uploaded_at: string | null;
+  /** Passage model (0065): the Reading passage an English question belongs to (Browse shows a PSG chip) */
+  passage_id?: string | null };
 export interface Setting { setting_id: string; name: string; description: string | null; theme: string | null; status: string }
 export interface Prereq { prereq_topic_id: string; name: string | null; chapter_id: string | null; class: number | null }
 
@@ -154,6 +156,13 @@ export interface Concept { concept_id: string; name: string; class: number; type
 
 export async function topicData(topicId: string) {
   const questions = await all<QuestionRow>((a, b) => supabase.from('cms_question_list').select('*').eq('topic_id', topicId).order('question_id').range(a, b));
+  // Passage model (0065): English passage questions carry their passage (one query, English topics only)
+  if (topicId.startsWith('GT') && questions.length) {
+    const links = await all<{ question_id: string; passage_id: string }>((a, b) => supabase.from('cms_questions').select('question_id, passage_id')
+      .eq('topic_id', topicId).not('passage_id', 'is', null).order('question_id').range(a, b));
+    const byQ = new Map(links.map((l) => [l.question_id, l.passage_id]));
+    for (const q of questions) q.passage_id = byQ.get(q.question_id) ?? null;
+  }
   const settingIds = [...new Set(questions.map((q) => q.setting_id).filter((x): x is string => !!x))];
   const [settings, prereqs] = await Promise.all([
     settingIds.length ? supabase.from('cms_settings').select('setting_id, name, description, theme, status').in('setting_id', settingIds) : Promise.resolve({ data: [], error: null }),

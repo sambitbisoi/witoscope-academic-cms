@@ -1,3 +1,7 @@
+import { passageRow, type PassageRow } from './passageApi';
+import { questionPassageBlockers } from './passageLogic';
+import { PassagePanel } from './Passages';
+import { LEVEL_LABEL } from './passageLogic';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { questionDetail, type QuestionDetailData } from './api';
 import { browseHash, derivedRows, involvementOf, tierBasisLabel, signatureRows, STATUS_LABEL, subjectOfChapter, TAG_LABEL } from './logic';
@@ -56,12 +60,17 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
   useEffect(() => { setSx(null); setSxErr(null); if (sciVid) scienceDetail(sciVid).then(setSx).catch((e) => setSxErr(e.message)); }, [sciVid, tick]);
   // English E4 (0056): derived values, warnings, concept notes and items, so Approve knows the English blockers too
   const { x: ex, err: exErr } = useEnglishInfo(d ?? null, tick);
+  // Passage model (0065): a passage question's passage state, so Approve says why it is off (the database checks it too)
+  const pid = d ? ((d.question as unknown as { passage_id?: string | null }).passage_id ?? null) : null;
+  const [prow, setProw] = useState<PassageRow | null>(null);
+  useEffect(() => { setProw(null); if (pid) passageRow(pid).then(setProw).catch(() => setProw(null)); }, [pid, tick]);
 
   if (error) return <p className="error">Couldn't load {id}: {error}</p>;
   if (d === undefined) return <p className="muted">Loading {id}…</p>;
   if (d === null) return <p>Question {id} doesn't exist.</p>;
 
   const { question: q, version: v } = d;
+  const passageId = (q as unknown as { passage_id?: string | null }).passage_id ?? null;
   const isCurrent = v.version_no === q.current_version;
   const labelOf = (part: string) => (part ? `(${part}) ` : '');
   const answerBlocks = d.parts.length
@@ -82,7 +91,10 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
             {/* Q44: English shows its question level with the label next to the class Level ("Q-level 3 · Complex") */}
             {q.subject === 'grammar' && <span className="tag qlevel" title="English question level (1–3 School · 4 Achiever · 5 Super Achiever)">{qLevelText((v as unknown as { question_level: number | null }).question_level) ?? 'Q-level —'}</span>}
             {/* Q47: a surplus passing question, a twin of the one kept for its slot */}
-            {q.subject === 'grammar' && (q as unknown as { is_extra?: boolean }).is_extra && <span className="tag extra" title="Extra: a surplus passing question, imported as a twin of the one kept for its slot">Extra</span>}</div>
+            {q.subject === 'grammar' && (q as unknown as { is_extra?: boolean }).is_extra && <span className="tag extra" title="Extra: a surplus passing question, imported as a twin of the one kept for its slot">Extra</span>}
+            {/* Passage model (0065): a passage question is always shown with its passage */}
+            {passageId && <a className="tag passage-chip" href={`#/passage/${passageId}`} title="Reading passage of this question">{passageId}</a>}
+            {passageId && (v as unknown as { comprehension_level?: string | null }).comprehension_level && <span className="tag">{LEVEL_LABEL[(v as unknown as { comprehension_level: string }).comprehension_level]}</span>}</div>
           <div className="muted small">{q.file_key ? `${q.file_key} · ` : ''}{v.format}</div>
         </div>
         <div className="muted small right">
@@ -94,9 +106,9 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
         actions={isCurrent ? <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={refresh} command={command} onAdvance={onAdvance}
           extra={q.bank === 'production' ? (sx ? scienceBlockersOf(d, sx) : ['checking its content rows…']) : []}
           fixes={sx ? <PendingFixes d={d} x={sx} onDone={refresh} /> : null} /> : null} />
-        : q.subject === 'grammar' ? <EnglishBody d={d} x={ex} err={exErr} isCurrent={isCurrent} onVersion={onVersion} h={{ Section, KV, Fold, Warnings: WarningsFold, history, sources, pending: isCurrent && d.flags ? <PendingBanners f={d.flags} gold={q.bank === 'gold'} /> : null, nPending: pendingCount(d) }}
+        : q.subject === 'grammar' ? <>{passageId && <PassagePanel id={passageId} />}<EnglishBody d={d} x={ex} err={exErr} isCurrent={isCurrent} onVersion={onVersion} h={{ Section, KV, Fold, Warnings: WarningsFold, history, sources, pending: isCurrent && d.flags ? <PendingBanners f={d.flags} gold={q.bank === 'gold'} /> : null, nPending: pendingCount(d) }}
             actions={isCurrent ? <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={refresh} command={command} onAdvance={onAdvance}
-              extra={q.bank === 'production' ? (ex ? englishBlockersOf(d, ex) : ['checking its English fields…']) : []} /> : null} /> : <>
+              extra={q.bank === 'production' ? (ex ? [...englishBlockersOf(d, ex), ...(passageId ? questionPassageBlockers(prow, passageId, (v as unknown as { reading: number | null }).reading) : [])] : ['checking its English fields…']) : []} /> : null} /></> : <>
       {!isCurrent && <div className="notice small">You're looking at an older version. <button className="link" onClick={() => onVersion(null)}>Show current (v{q.current_version})</button></div>}
       {isCurrent && <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={refresh} command={command} onAdvance={onAdvance} />}
 

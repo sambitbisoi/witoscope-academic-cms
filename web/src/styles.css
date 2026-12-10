@@ -1151,3 +1151,66 @@ button.link.danger { color: var(--error); }
 .twin-stem { color: var(--text, inherit); }
 /* Review page (30 Nov 2026): "Showing 1–200 of 5,098" and paging */
 .review-paging { display: flex; align-items: center; gap: 0.6rem; margin: 0.3rem 0 0.5rem; }
+
+/* ---------------------------------------------------------------- Passage model PR 3: Passages review, passage panel, settings */
+.tag.passage-chip { background: var(--chip); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-decoration: none; border: 1px solid var(--line); }
+a.tag.passage-chip:hover { border-color: var(--muted); }
+.passage-ws { display: flex; flex-direction: column; gap: 14px; }
+.passage-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--card); display: flex; flex-direction: column; gap: 10px; }
+.passage-tags .tag:first-child { margin-left: 0; }
+.passage-walk { display: flex; align-items: center; gap: 10px; }
+.passage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.passage-actions .more-menu { display: inline-block; }
+.passage-actions .more-menu[open] button { display: block; margin-top: 4px; }
+.passage-title { margin: 0 0 6px; font-size: 1.1rem; }
+.passage-text { font-size: 1rem; line-height: 1.6; max-width: 72ch; }
+.passage-text p { margin: 0 0 0.8em; }
+.passage-text.poem p { margin: 0 0 1.1em; padding-left: 1.2em; font-style: italic; }
+.passage-text .passage-heading { margin: 0.2em 0 0.5em; font-size: 1.02rem; }
+.passage-body.compact .passage-text { font-size: 0.95rem; }
+.passage-panel { border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 10px; padding: 12px 14px; background: var(--subtle); display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.passage-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.data-blocks { display: flex; flex-direction: column; gap: 12px; }
+.data-block { margin: 0; }
+.data-title { font-weight: 600; margin-bottom: 4px; }
+.data-table { border-collapse: collapse; font-size: 0.92rem; }
+.data-table th, .data-table td { border: 1px solid var(--line); padding: 3px 10px; text-align: left; }
+.data-table th { background: var(--chip); }
+.bars, .picto { display: flex; flex-direction: column; gap: 4px; max-width: 520px; }
+.bar-row, .picto-row { display: grid; grid-template-columns: 90px 1fr 70px; align-items: center; gap: 8px; font-size: 0.92rem; }
+.bar-track { background: var(--chip); border-radius: 3px; height: 14px; overflow: hidden; }
+.bar-fill { display: block; height: 100%; background: var(--muted); }
+.picto-marks { letter-spacing: 2px; color: var(--muted); }
+.bar-value { text-align: right; }
+.tag.orig-clear { background: var(--ok-bg); color: var(--ok); }
+.tag.orig-flagged, .tag.orig-sources_missing, .tag.orig-none { background: var(--warn-bg); color: var(--warn); }
+.tag.orig-near_copy { background: var(--err-bg); color: var(--error); }
+.recheck { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.passage-questions { display: flex; flex-direction: column; gap: 10px; }
+.passage-questions .small-head h3 { margin: 0; font-size: 1rem; }
+.pq-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--card); }
+.pq-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pq-head .tag:first-child { margin-left: 0; }
+.pq-right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.tag.lvl-literal { background: var(--ok-bg); color: var(--ok); }
+.tag.lvl-inferential { background: var(--notice-bg); color: var(--text); }
+.tag.lvl-evaluative { background: var(--warn-bg); color: var(--warn); }
+.pq-solution .eyebrow { margin-right: 6px; }
+.passage-edit { display: flex; flex-direction: column; gap: 8px; }
+.passage-edit textarea { width: 100%; font: inherit; line-height: 1.5; }
+.row-fields { display: flex; flex-wrap: wrap; gap: 12px; }
+.row-fields label { display: flex; flex-direction: column; gap: 2px; min-width: 160px; }
+.retire-panel { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.passage-settings { max-width: none; gap: 14px; margin-bottom: 14px; }
+.passage-settings h3, .passage-settings h4 { margin: 0; }
+.setting-block { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.settings-table { border-collapse: collapse; font-size: 0.88rem; }
+.settings-table th, .settings-table td { padding: 2px 6px; text-align: left; }
+.settings-table input { width: 64px; }
+a.pill { display: inline-flex; align-items: center; text-decoration: none; }
+.passage-head-title { font-size: 1.02rem; margin-right: 4px; }
+.passage-questions .small-head { justify-content: flex-start; gap: 12px; }
+.passage-body .data-blocks + .muted, .passage-body .data-blocks ~ .figure { margin-top: 10px; }
+.passage-body > .muted.small { margin-top: 8px; }
+.passage-panel-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+.passage-panel .passage-head-right .qstatus { font-size: 0.85rem; min-width: 0; }

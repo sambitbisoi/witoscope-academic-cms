@@ -1,4 +1,5 @@
 // Pure helpers for Browse (no React, no network): unit-tested in tests/browse-logic.test.ts.
+import { parsePassageFilter, type PassageFilter } from './passageLogic';
 import { formatTime, parseTime, typedTimeProblems } from '../../shared/typed-time.ts';
 
 export type Subject = 'math' | 'science' | 'grammar';
@@ -17,6 +18,9 @@ export type Route =
   | { name: 'home'; grade: string | null }
   | { name: 'browse'; subject: Subject; cls: string; strand: string | null; ch: string | null; topic: string | null; q: string | null; v: number | null; tab: 'types' | 'concepts' | 'sources' | 'content'; edit: boolean; row: string | null; chview: boolean; item: string | null }
   | { name: 'review'; show: string | null; /** Q38 PR 4: a generation run (GR####) */ run: string | null }
+  /** Passage model PR 3: Review → Passages (filters + the passage being walked) and one passage */
+  | { name: 'passages'; f: PassageFilter; i: number }
+  | { name: 'passage'; id: string }
   | { name: 'proposed'; kind: string | null; item: string | null }
   | { name: 'map'; tab: 'topics' | 'sources'; cls: string; subject: string; strand: string | null; ch: string | null; show: MapShow; q: string; chapters: boolean; topics: boolean }
   | { name: 'generate'; q: string | null; set: string | null; topic: string | null }
@@ -47,6 +51,8 @@ export function parseRoute(hash: string): Route {
   if (p[0] === 'imports') return p[1] && /^\d+$/.test(p[1]) ? { name: 'import', id: Number(p[1]) } : { name: 'imports' };
   if (p[0] === 'q' && p[1]) return { name: 'question', id: p[1] };
   if (p[0] === 'concepts' && p[1]) return { name: 'concept', id: p[1] };
+  if (p[0] === 'review' && p[1] === 'passages') return { name: 'passages', ...parsePassageFilter(qs) };
+  if (p[0] === 'passage' && p[1] && /^PSG-[0-9]{4}$/.test(p[1])) return { name: 'passage', id: p[1] };
   if (p[0] === 'review') return { name: 'review', show: qs.get('show'), run: qs.get('run') };
   if (p[0] === 'decisions') return { name: 'decisions' };
   if (p[0] === 'courses') {
