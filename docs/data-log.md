@@ -2,6 +2,22 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 10 Dec 2026: Passage model PR 2, passage import, originality and rollback by pass (migration 0066)
+
+**Request (Sambit, 10 Dec 2026):** "Go for real: migration 0066 only, no passage import." PR #79 (not merged); PR #78 merged into main the same day. No pack imported.
+
+| Step | Result |
+|---|---|
+| Check | Work lease free (before the backup and right before the migrate); real at 0065 |
+| Rehearsal | `real-cms-2026-12-10-before-0066.dump` restored to `cms_rehearsal`: guarded migrate unchanged, db:verify 53 ✓, views / Science C5Y / UX English pack identical before and after; synthetic sample pack: dry run, import, re-run, rollback by pass, whole-run rollback, db:verify ✓ after each |
+| Backup | `~/WitoScope/CMS-backups/real-cms-2026-12-10-before-0066-real.dump` (13,032,754 bytes, 70 tables, read-only file) |
+| db:verify before / after | 50 ✓ / 53 ✓ (3 passage checks of 0066 added) |
+| Migrate | 0066 with the fingerprint guard (allowed: `cms_config`, the two new tables): every existing table unchanged |
+| Functions | The 7 functions 0066 creates or re-creates: none executable by anon or cms_reader; cms_gen_writer: `cms_gen_import_passage` (new, the import role) and `cms_gen_config`, `cms_gen_import_batch` (as since 0051) |
+| Setting | `passage_originality`: prose shingle 5, near-copy run 15 / share 0.25, flagged run 8 / share 0.10; poem near-copy 2 lines, flagged line 5+ words |
+| Counts before = after | 24,143 questions (11,150 English), 1,125 approval blockers, 11,007 originality not applicable, 95 English originality pending, last audit row 122092 (no audit row written) |
+| New | 0 passages, 0 passage versions, 0 passage ledger rows, 0 passage originality rows, 0 PSG numbers taken |
+
 ## 10 Dec 2026: Passage model PR 1, passages and the question link (migrations 0064, 0065)
 
 **Request (Sambit, 10 Dec 2026):** "Go for real: Q47 passage model PR 1 (0064–0065), PR #78 at commit 450b200." Plan `docs/plan-2026-12-10-q47-passage-model.md`. PR #78 was not merged; no passage imported.
