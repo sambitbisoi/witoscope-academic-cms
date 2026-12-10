@@ -10,8 +10,9 @@
 --             registry rows are never deleted, so a number is never reused. A dry run (cms.dry_run on) takes the number it
 --             would get, writes no registry row, and can never commit (the 0052 guard, also on cms_passages).
 --  Words      cms_word_count(text): same rule as shared/passage.ts wordCount (a DB test compares them).
---  Settings   cms_config passage_word_limits ({locale: {default | poem: {class: [min, max]}}}) and passage_question_counts
---             ({locale: {class: [min, max]}}), changed with cms_save_passage_settings (admin, audited), no migration.
+--  Settings   cms_config passage_word_limits ({locale: {default | poem: {class: [min, max]}}}), passage_question_counts
+--             ({locale: {class: [min, max]}}) and passage_mix_topics ({vocabulary: [topic], main_idea: [topic]}: the topics whose
+--             questions count as "vocabulary" and "main idea or title" in the P6 mix warning), changed with cms_save_passage_settings (admin, audited), no migration.
 --  Functions  cms_save_passage (create / edit; an approved or rejected passage gets a new version, Needs review),
 --             cms_set_passage_status (submit / withdraw / approve / reject), cms_save_passage_settings. All audited, target
 --             'passage' (settings: 'catalogue', as other config edits). Retire, the question link and re-check: 0065.
@@ -45,7 +46,10 @@ insert into cms.cms_config (key, value, note) values
    'Reading passage length in words by locale, passage type (default / poem) and class; outside the range = warning, approval needs a reason (Sambit 10 Dec 2026; poem row Claude''s guess)'),
   ('passage_question_counts',
    '{"IN": {"1": [2, 3], "2": [2, 3], "3": [3, 5], "4": [3, 5], "5": [3, 5], "6": [3, 5]}}',
-   'Questions per Reading passage by locale and class [min, max]; a set needs at least the minimum (Sambit 10 Dec 2026)');
+   'Questions per Reading passage by locale and class [min, max]; a set needs at least the minimum (Sambit 10 Dec 2026)'),
+  ('passage_mix_topics',
+   '{"vocabulary": ["GT0217", "GT0219"], "main_idea": ["GT0198", "GT0199", "GT0200"]}',
+   'P6 question mix (a warning): topics whose questions count as vocabulary (word meaning, figurative language) and as main idea or title (Sambit 10 Dec 2026; GT0218 pronoun reference is not vocabulary)');
 
 /** The [min, max] word range of a passage (null when the settings have none). Type poem uses the poem row when it has the class. */
 create function cms.cms_passage_word_range(p_locale text, p_type text, p_class int)
@@ -401,7 +405,7 @@ revoke execute on function cms.cms_set_passage_status(jsonb) from public;
 grant execute on function cms.cms_set_passage_status(jsonb) to authenticated;
 
 -- ---------------------------------------------------------------- the two settings (admin, audited before → after)
--- p = { key: passage_word_limits | passage_question_counts, value, reason? }
+-- p = { key: passage_word_limits | passage_question_counts | passage_mix_topics, value, reason? }
 create function cms.cms_save_passage_settings(p jsonb)
   returns jsonb
   language plpgsql
@@ -416,29 +420,43 @@ declare
   bad text;
 begin
   if not cms.cms_is_admin(uid) then raise exception 'Only the CMS admin can change passage settings.' using errcode = '42501'; end if;
-  if k is null or k not in ('passage_word_limits', 'passage_question_counts') then raise exception 'Setting % is not a passage setting.', coalesce(k, 'null'); end if;
-  if v is null or jsonb_typeof(v) <> 'object' or not exists (select 1 from jsonb_object_keys(v)) then raise exception 'The setting must be an object by locale (IN, US).'; end if;
-  -- every range: {class "1"–"6": [min, max]} with 0 < min ≤ max (word limits: one level more, by passage type default / poem)
-  select string_agg(x.path, ', ') into bad from (
-    select l.key || '.' || coalesce(t.key || '.', '') || c.key as path, c.value as r
-      from jsonb_each(v) l
-      left join lateral jsonb_each(case when k = 'passage_word_limits' and jsonb_typeof(l.value) = 'object' then l.value end) t on true
-      cross join lateral jsonb_each(case when jsonb_typeof(coalesce(t.value, l.value)) = 'object' then coalesce(t.value, l.value) else '{"?": null}' end) c
-     where (k = 'passage_question_counts' or t.key is not null)
-  ) x where not (x.path ~ '^(IN|US)\.((default|poem)\.)?[1-6]$' and jsonb_typeof(x.r) = 'array' and jsonb_array_length(x.r) = 2
-                 and jsonb_typeof(x.r -> 0) = 'number' and jsonb_typeof(x.r -> 1) = 'number'
-                 and (x.r ->> 0)::numeric = floor((x.r ->> 0)::numeric) and (x.r ->> 1)::numeric = floor((x.r ->> 1)::numeric)
-                 and (x.r ->> 0)::int > 0 and (x.r ->> 0)::int <= (x.r ->> 1)::int);
-  if bad is not null then raise exception 'Bad range at %: each is [min, max], whole numbers, 0 < min ≤ max.', bad; end if;
-  if k = 'passage_word_limits' and exists (select 1 from jsonb_each(v) l where jsonb_typeof(l.value) <> 'object' or not (l.value ? 'default')
-                                             or exists (select 1 from jsonb_object_keys(l.value) t where t not in ('default', 'poem'))) then
-    raise exception 'Word limits per locale need a "default" row (and optionally "poem").';
-  end if;
-  if k = 'passage_word_limits' and exists (select 1 from jsonb_each(v) l, generate_series(1, 6) c where not (l.value -> 'default' ? c::text)) then
-    raise exception 'The default word limits need every class 1–6.';
-  end if;
-  if k = 'passage_question_counts' and exists (select 1 from jsonb_each(v) l, generate_series(1, 6) c where not (l.value ? c::text)) then
-    raise exception 'The question counts need every class 1–6.';
+  if k is null or k not in ('passage_word_limits', 'passage_question_counts', 'passage_mix_topics') then raise exception 'Setting % is not a passage setting.', coalesce(k, 'null'); end if;
+  if k = 'passage_mix_topics' then
+    -- exactly {vocabulary: [...], main_idea: [...]}: active topic IDs, none in both lists
+    if v is null or jsonb_typeof(v) <> 'object' or (select array_agg(x order by x) from jsonb_object_keys(v) x) is distinct from array['main_idea', 'vocabulary']
+       or jsonb_typeof(v -> 'vocabulary') <> 'array' or jsonb_typeof(v -> 'main_idea') <> 'array' then
+      raise exception 'The mix topics are {"vocabulary": [topic IDs], "main_idea": [topic IDs]}.';
+    end if;
+    select string_agg(t, ', ') into bad from (select jsonb_array_elements_text(v -> 'vocabulary') t union all select jsonb_array_elements_text(v -> 'main_idea')) x
+     where not exists (select 1 from cms.cms_topics tp where tp.topic_id = x.t and tp.status = 'active');
+    if bad is not null then raise exception 'Not an active topic: %.', bad; end if;
+    if exists (select 1 from jsonb_array_elements_text(v -> 'vocabulary') as va(t) join jsonb_array_elements_text(v -> 'main_idea') as mi(t) using (t)) then
+      raise exception 'A topic can''t be in both the vocabulary and the main idea list.';
+    end if;
+  else
+    if v is null or jsonb_typeof(v) <> 'object' or not exists (select 1 from jsonb_object_keys(v)) then raise exception 'The setting must be an object by locale (IN, US).'; end if;
+    -- every range: {class "1"–"6": [min, max]} with 0 < min ≤ max (word limits: one level more, by passage type default / poem)
+    select string_agg(x.path, ', ') into bad from (
+      select l.key || '.' || coalesce(t.key || '.', '') || c.key as path, c.value as r
+        from jsonb_each(v) l
+        left join lateral jsonb_each(case when k = 'passage_word_limits' and jsonb_typeof(l.value) = 'object' then l.value end) t on true
+        cross join lateral jsonb_each(case when jsonb_typeof(coalesce(t.value, l.value)) = 'object' then coalesce(t.value, l.value) else '{"?": null}' end) c
+       where (k = 'passage_question_counts' or t.key is not null)
+    ) x where not (x.path ~ '^(IN|US)\.((default|poem)\.)?[1-6]$' and jsonb_typeof(x.r) = 'array' and jsonb_array_length(x.r) = 2
+                   and jsonb_typeof(x.r -> 0) = 'number' and jsonb_typeof(x.r -> 1) = 'number'
+                   and (x.r ->> 0)::numeric = floor((x.r ->> 0)::numeric) and (x.r ->> 1)::numeric = floor((x.r ->> 1)::numeric)
+                   and (x.r ->> 0)::int > 0 and (x.r ->> 0)::int <= (x.r ->> 1)::int);
+    if bad is not null then raise exception 'Bad range at %: each is [min, max], whole numbers, 0 < min ≤ max.', bad; end if;
+    if k = 'passage_word_limits' and exists (select 1 from jsonb_each(v) l where jsonb_typeof(l.value) <> 'object' or not (l.value ? 'default')
+                                               or exists (select 1 from jsonb_object_keys(l.value) t where t not in ('default', 'poem'))) then
+      raise exception 'Word limits per locale need a "default" row (and optionally "poem").';
+    end if;
+    if k = 'passage_word_limits' and exists (select 1 from jsonb_each(v) l, generate_series(1, 6) c where not (l.value -> 'default' ? c::text)) then
+      raise exception 'The default word limits need every class 1–6.';
+    end if;
+    if k = 'passage_question_counts' and exists (select 1 from jsonb_each(v) l, generate_series(1, 6) c where not (l.value ? c::text)) then
+      raise exception 'The question counts need every class 1–6.';
+    end if;
   end if;
   select value into prev from cms.cms_config where key = k for update;
   if prev is not distinct from v then return jsonb_build_object('key', k, 'changed', false); end if;

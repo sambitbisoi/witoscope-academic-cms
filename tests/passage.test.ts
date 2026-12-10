@@ -1,7 +1,7 @@
 // Passage model PR 1: shared rules (shared/passage.ts). The word count is also compared with the database in passage.db.test.ts.
 import { describe, expect, it } from 'vitest';
 import { WORD_CASES } from './lib/word-cases.ts';
-import { englishCloneKey, lengthStatus, mixWarnings, passageLinkProblems, questionRange, wordCount, wordRange, type QuestionCounts, type WordLimits } from '../shared/passage.ts';
+import { englishCloneKey, lengthStatus, type MixTopics, mixWarnings, passageLinkProblems, questionRange, wordCount, wordRange, type QuestionCounts, type WordLimits } from '../shared/passage.ts';
 
 
 describe('word count', () => {
@@ -41,16 +41,23 @@ describe('IT12 ⇔ passage, comprehension level', () => {
   });
 });
 
-describe('mix (warning, as far as the count allows)', () => {
+describe('mix (warning, as far as the count allows); topics come from the setting', () => {
+  const T: MixTopics = { vocabulary: ['GT0217', 'GT0219'], main_idea: ['GT0198', 'GT0199', 'GT0200'] };   // cms_config passage_mix_topics (0064)
   const q = (l: string, t = 'GT0195') => ({ comprehension_level: l, topic_id: t });
   it('a 2-question Class 1 set is checked for literal + inferential only', () => {
-    expect(mixWarnings([q('literal'), q('inferential')], [2, 3])).toEqual([]);
-    expect(mixWarnings([q('literal'), q('literal')], [2, 3])).toEqual(['mix: no inferential question']);
+    expect(mixWarnings([q('literal'), q('inferential')], [2, 3], T)).toEqual([]);
+    expect(mixWarnings([q('literal'), q('literal')], [2, 3], T)).toEqual(['mix: no inferential question']);
   });
   it('4+ questions: all four needs; count outside the range', () => {
-    expect(mixWarnings([q('literal'), q('inferential'), q('literal', 'GT0217'), q('evaluative', 'GT0200')], [3, 5])).toEqual([]);
-    expect(mixWarnings([q('literal'), q('inferential'), q('literal'), q('evaluative')], [3, 5])).toEqual(['mix: no vocabulary, no main idea question']);
-    expect(mixWarnings([q('literal')], [3, 5])).toEqual(['1 question, outside 3–5 for this class']);
+    expect(mixWarnings([q('literal'), q('inferential'), q('literal', 'GT0217'), q('evaluative', 'GT0200')], [3, 5], T)).toEqual([]);
+    expect(mixWarnings([q('literal'), q('inferential'), q('literal'), q('evaluative')], [3, 5], T)).toEqual(['mix: no vocabulary, no main idea question']);
+    expect(mixWarnings([q('literal')], [3, 5], T)).toEqual(['1 question, outside 3–5 for this class']);
+  });
+  it('GT0218 (pronoun reference) is not vocabulary; GT0219 (figurative language) is; the lists are whatever the setting says', () => {
+    const set = (t: string) => [q('literal'), q('inferential'), q('literal', t), q('literal', 'GT0199')];
+    expect(mixWarnings(set('GT0218'), [3, 5], T)).toEqual(['mix: no vocabulary question']);
+    expect(mixWarnings(set('GT0219'), [3, 5], T)).toEqual([]);
+    expect(mixWarnings(set('GT0218'), [3, 5], { ...T, vocabulary: ['GT0218'] })).toEqual([]);
   });
 });
 

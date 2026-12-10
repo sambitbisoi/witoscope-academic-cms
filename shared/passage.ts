@@ -56,20 +56,19 @@ export function passageLinkProblems(q: { item_type?: string | null; passage?: st
 /** P6 mix, in this order, applied only as far as the number of questions allows (Sambit, 10 Dec 2026). */
 export const MIX = ['literal', 'inferential', 'vocabulary', 'main_idea'] as const;
 export type MixNeed = (typeof MIX)[number];
-/** [inferred] Topics whose questions count as "vocabulary" and "main idea or title" for the mix: word meaning, references and
- *  figurative language; main idea, summary and title. */
-export const VOCABULARY_TOPICS = ['GT0217', 'GT0218', 'GT0219'];
-export const MAIN_IDEA_TOPICS = ['GT0198', 'GT0199', 'GT0200'];
+/** cms_config passage_mix_topics: the topics whose questions count as "vocabulary" and "main idea or title" for the mix
+ *  (Sambit, 10 Dec 2026: vocabulary GT0217, GT0219; main idea / title GT0198, GT0199, GT0200; GT0218 pronoun reference is not vocabulary). */
+export interface MixTopics { vocabulary: string[]; main_idea: string[] }
 export interface MixQuestion { comprehension_level?: string | null; topic_id?: string | null }
 /** Warnings for one passage's question set: outside the class's count, and the mix needs the count allows that are missing. */
-export function mixWarnings(qs: MixQuestion[], range: Range | null): string[] {
+export function mixWarnings(qs: MixQuestion[], range: Range | null, topics: MixTopics): string[] {
   const out: string[] = [];
   if (range && (qs.length < range[0] || qs.length > range[1])) out.push(`${qs.length} question${qs.length === 1 ? '' : 's'}, outside ${range[0]}–${range[1]} for this class`);
   const has: Record<MixNeed, boolean> = {
     literal: qs.some((q) => q.comprehension_level === 'literal'),
     inferential: qs.some((q) => q.comprehension_level === 'inferential'),
-    vocabulary: qs.some((q) => VOCABULARY_TOPICS.includes(q.topic_id ?? '')),
-    main_idea: qs.some((q) => MAIN_IDEA_TOPICS.includes(q.topic_id ?? '')),
+    vocabulary: qs.some((q) => topics.vocabulary.includes(q.topic_id ?? '')),
+    main_idea: qs.some((q) => topics.main_idea.includes(q.topic_id ?? '')),
   };
   const missing = MIX.slice(0, Math.min(qs.length, MIX.length)).filter((m) => !has[m]);
   if (missing.length) out.push(`mix: no ${missing.map((m) => m.replace('_', ' ')).join(', no ')} question`);

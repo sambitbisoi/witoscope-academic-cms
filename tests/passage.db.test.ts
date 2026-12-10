@@ -183,6 +183,21 @@ describe('passage save, status, settings (0064)', () => {
       expect([qc.IN['1'], qc.IN['2'], qc.IN['3'], qc.IN['6']]).toEqual([[2, 3], [2, 3], [3, 5], [3, 5]]);
     });
   });
+  it('the question-mix topics are a setting (passage_mix_topics): vocabulary GT0217, GT0219; main idea GT0198–GT0200; changed only with a valid value, audited', async () => {
+    await inRollback(async (tx) => {
+      expect((await tx`select value from cms.cms_config where key = 'passage_mix_topics'`)[0]!.value)
+        .toEqual({ vocabulary: ['GT0217', 'GT0219'], main_idea: ['GT0198', 'GT0199', 'GT0200'] });
+      const set = (sp: Tx, value: unknown) => sp`select cms.cms_save_passage_settings(${sp.json({ key: 'passage_mix_topics', value, reason: 'test' } as never)}) as r`;
+      const [a, b] = (await tx`select topic_id from cms.cms_topics where topic_id like 'GT%' and status = 'active' order by topic_id limit 2`).map((r) => r.topic_id as string);
+      expect((await set(tx, { vocabulary: [a], main_idea: [b] }))[0]!.r).toEqual({ key: 'passage_mix_topics', changed: true });
+      expect((await tx`select field_diff from cms.cms_reviews where target_table = 'cms_config' and target_id = 'passage_mix_topics' order by review_id desc limit 1`)[0]!.field_diff.value.after)
+        .toEqual({ vocabulary: [a], main_idea: [b] });
+      await fails(tx, (sp) => set(sp, { vocabulary: ['GT9999'], main_idea: [b] }), /Not an active topic: GT9999/);
+      await fails(tx, (sp) => set(sp, { vocabulary: [a], main_idea: [a] }), /both the vocabulary and the main idea list/);
+      await fails(tx, (sp) => set(sp, { vocabulary: [a] }), /"vocabulary": \[topic IDs\], "main_idea"/);
+      await fails(tx, (sp) => set(sp, { vocabulary: [a], main_idea: [b], extra: [] }), /"vocabulary": \[topic IDs\], "main_idea"/);
+    });
+  });
   it('only the admin', async () => {
     await inRollback(async (tx) => {
       await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: '00000000-0000-0000-0000-000000000001', role: 'authenticated' })}, true)`;
