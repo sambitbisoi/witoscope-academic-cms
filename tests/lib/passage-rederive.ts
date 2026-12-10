@@ -8,7 +8,8 @@ export const MIGRATIONS = join(import.meta.dirname, '..', '..', 'db', 'migration
 /** The body of `create [or replace] function|view cms.<name>` in one migration file: from the header to its end marker. */
 export function objectText(file: string, name: string): string {
   const t = readFileSync(join(MIGRATIONS, file), 'utf8');
-  const fn = new RegExp(`create (?:or replace )?function cms\\.${name}\\([^]*?\\bas \\$\\$[^]*?\\n\\$\\$;`, 'i').exec(t);
+  // body quoted as $$ … $$ or $function$ … $function$ (bodies copied from pg_get_functiondef)
+  const fn = new RegExp(`create (?:or replace )?function cms\\.${name}\\([^]*?\\bas \\$(function)?\\$[^]*?\\n\\$\\1\\$;`, 'i').exec(t);
   if (fn) return fn[0];
   const view = new RegExp(`create (?:or replace )?view cms\\.${name} [^]*?;\\n`, 'i').exec(t);
   if (view) return view[0];
@@ -71,7 +72,7 @@ export function rederive(file: string, name: string, subs: [string, string][]): 
     s = s.replace(a, () => b);
   }
   // a re-created function or view replaces the old one
-  return s.replace(/^create function/, 'create or replace function');
+  return s.replace(/^create function/i, 'create or replace function');
 }
 
 // ---------------------------------------------------------------- 0066 (passage model PR 2)
@@ -135,6 +136,13 @@ export const REDERIVED_0066: [string, string, [string, string][]][] = [
      + "      raise exception 'Originality thresholds: shingle 3–10; 1 ≤ flag_run ≤ near_copy_run; 0 < flag_share ≤ near_copy_share ≤ 1; poem values ≥ 1.';\n"
      + "    end if;\n"
      + "  else\n    if v is null or jsonb_typeof(v) <> 'object' or not exists (select 1 from jsonb_object_keys(v)) then"],
+  ]],
+  // a pass rolled back stays rolled back in its run: a re-run reports its items "rolled_back" and does not import them again
+  // (the ledger keeps one row per item; importing again would orphan the retired question). Import again = a new run.
+  ['0057_english_packs.sql', 'cms_gen_import_batch', [
+    ["    if found and gi.status in ('imported', 'held') then\n", "    if found and gi.status in ('imported', 'held', 'rolled_back') then   -- 0066: + rolled_back\n"],
+    ["'status', case when gi.content_hash = hash then 'unchanged' else 'changed' end,",
+     "'status', case when gi.status = 'rolled_back' then 'rolled_back' when gi.content_hash = hash then 'unchanged' else 'changed' end,"],
   ]],
   ['0047_generation_packs.sql', 'cms_gen_rollback', [
     ['  unshared int := 0;\n', "  unshared int := 0;\n  imp bigint := nullif(p ->> 'import_id', '')::bigint;   -- 0066: one pass only\n  pas_retired text[] := '{}';\n  pas_kept jsonb := '[]';\n  pv record;\n"],

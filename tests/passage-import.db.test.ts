@@ -167,21 +167,25 @@ describe('rollback (0066): by run and by one pass', () => {
     await inRollback(async (tx) => {
       const src = `ZZRB-${Math.random().toString(36).slice(2, 8)}`;
       const r1 = await run(tx, pack([P('P1')], [Q('A1', 'P1'), Q('A2', 'P1')], src));
-      const r2 = await run(tx, pack([P('P1'), P('P2')], [Q('A1', 'P1'), Q('A2', 'P1'), Q('B1', 'P2'), Q('B2', 'P2')], src));
+      const r2 = await run(tx, pack([P('P1'), P('P2')], [Q('A1', 'P1'), Q('A2', 'P1'), Q('B1', 'P2'), Q('B2', 'P2'), Q('L1', null)], src));
       expect([r2.run_code, r2.passages.map((x) => x.status)]).toEqual([r1.run_code, ['unchanged', 'imported']]);
       const p1 = r1.passages[0]!.passage_id!, p2 = r2.passages[1]!.passage_id!;
       await asOwner(tx);
       await fails(tx, (sp) => sp`select cms.cms_gen_rollback(${sp.json({ run_code: r1.run_code, reason: 'x', import_id: 1 } as never)})`, /is not a pass of run/);
       const one = (await tx`select cms.cms_gen_rollback(${tx.json({ run_code: r1.run_code, reason: 'pass 2 only', import_id: r2.import_id } as never)}) as r`)[0]!.r;
-      expect([one.retired.length, one.passages_retired, one.import_id]).toEqual([2, [p2], r2.import_id]);
+      expect([one.retired.length, one.passages_retired, one.import_id]).toEqual([3, [p2], r2.import_id]);
       expect((await tx`select status from cms.cms_generation_runs where run_code = ${r1.run_code}`)[0]!.status).not.toBe('rolled_back');
       expect((await passagesOf(tx, r1.run_code)).map((x) => [x.local_id, x.status])).toEqual([['P1', 'imported'], ['P2', 'rolled_back']]);
       expect((await tx`select count(*)::int n from cms.cms_questions where passage_id = ${p1} and retired_at is null`)[0]!.n).toBe(2);
-      // re-run after the pass rollback: P2 comes back as a NEW passage (the old number is never reused)
+      // a re-run of the same run: the rolled-back pass stays rolled back (its retired questions keep their ledger rows)
       await asAdmin(tx);
-      const r3 = await run(tx, pack([P('P1'), P('P2')], [Q('A1', 'P1'), Q('A2', 'P1'), Q('B1', 'P2'), Q('B2', 'P2')], src));
-      const p2b = r3.passages[1]!.passage_id!;
-      expect([r3.passages[1]!.status, p2b !== p2]).toEqual(['imported', true]);
+      const r3 = await run(tx, pack([P('P1'), P('P2'), P('P3')], [Q('A1', 'P1'), Q('A2', 'P1'), Q('B1', 'P2'), Q('B2', 'P2'), Q('C1', 'P3'), Q('C2', 'P3'), Q('L1', null)], src));
+      expect(r3.passages.map((x) => [x.local_id, x.status])).toEqual([['P1', 'unchanged'], ['P2', 'rolled_back'], ['P3', 'imported']]);
+      expect(r3.items.find((i) => i.local_id === 'L1')!.status).toBe('rolled_back');   // the batch path too (cms_gen_import_batch, 0066)
+      const p2b = r3.passages[2]!.passage_id!;   // a new passage of this run (the old number PSG of P2 is never reused)
+      expect(p2b).not.toBe(p2);
+      expect((await tx`select count(*)::int n from cms.cms_generation_items i join cms.cms_generation_runs g using (run_id)
+                        where g.run_code = ${r1.run_code} and i.status = 'rolled_back' and i.question_id is not null`)[0]!.n).toBe(3);
       // approve P1 and one of its questions, then roll back the whole run
       await asOwner(tx);
       await tx`select cms.cms_record_passage_originality(jsonb_build_object('version_id', v.version_id, 'result', 'clear', 'similarity', 0, 'longest_run', 1, 'tool', 'test'))

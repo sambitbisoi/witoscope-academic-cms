@@ -17,7 +17,9 @@
 --             calibrate in the pilot), changed with cms_save_passage_settings.
 --  Rollback   cms_gen_rollback (re-created): also by one pass (import_id), and passages: a passage the run (or pass) created
 --             is retired only when no live question uses it and it was never approved or edited; others are kept and
---             listed. A pass rolled back marks its ledger rows rolled_back, so a re-run imports them again.
+--             listed. A pass rolled back marks its ledger rows rolled_back; they stay rolled back in that run (a re-run
+--             reports them "rolled_back"; cms_gen_import_batch re-created for that), so a retired question never loses its
+--             ledger row. To import them again: roll back the whole run, or a new run label.
 --  Settings   cms_gen_config (re-created) also returns the passage settings, for cms_gen_writer (no table rights).
 --
 -- Re-created bodies = previous migration text + only the substitutions in tests/lib/passage-rederive.ts (REDERIVED_0066).
@@ -371,6 +373,66 @@ begin
 end;
 $$;
 
+create or replace function cms.cms_gen_import_batch(p jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  who text := cms.cms_gen_caller();
+  run cms.cms_generation_runs;
+  imp bigint := (p ->> 'import_id')::bigint;
+  batch int := (p ->> 'batch_no')::int;
+  e jsonb;
+  lid text;
+  hash text;
+  gi cms.cms_generation_items;
+  r jsonb;
+  res jsonb := '[]';
+begin
+  if who is null then raise exception 'Only the CMS admin or the generation import can import generated questions.' using errcode = '42501'; end if;
+  select * into run from cms.cms_generation_runs where run_code = p ->> 'run_code' and kind = 'pack' for update;
+  if not found then raise exception 'Generation run % does not exist.', p ->> 'run_code'; end if;
+  if run.status not in ('importing', 'partial', 'imported') then raise exception 'Run % is %; it takes no more questions.', run.run_code, run.status; end if;
+  if imp is null or not exists (select 1 from cms.cms_imports i where i.import_id = imp and i.kind = 'generation_pack') then raise exception 'The batch needs this pass''s import_id.'; end if;
+  for e in select * from jsonb_array_elements(coalesce(p -> 'items', '[]')) loop
+    lid := e ->> 'local_id'; hash := e ->> 'content_hash';
+    if lid is null or coalesce(hash, '') !~ '^[0-9a-f]{64}$' then raise exception 'A batch item needs local_id and a sha256 content_hash.'; end if;
+    select * into gi from cms.cms_generation_items where run_id = run.run_id and local_id = lid for update;
+    if found and gi.status in ('imported', 'held', 'rolled_back') then   -- 0066: + rolled_back
+      res := res || jsonb_build_object('local_id', lid, 'status', case when gi.status = 'rolled_back' then 'rolled_back' when gi.content_hash = hash then 'unchanged' else 'changed' end,
+                                       'question_id', gi.question_id, 'held_id', gi.held_id, 'was', gi.status);
+      continue;
+    end if;
+    if e -> 'drop' is not null then
+      if coalesce(e -> 'drop' ->> 'status', '') not in ('dropped_near_copy', 'dropped_review', 'dropped_checks') then raise exception 'Item %: unknown drop status.', lid; end if;
+      insert into cms.cms_generation_items (run_id, local_id, status, content_hash, batch_no, warnings, warning_reason, checks, review, error, import_id)
+        values (run.run_id, lid, e -> 'drop' ->> 'status', hash, batch, coalesce(e -> 'item' -> 'warnings', '[]'), e -> 'item' ->> 'warning_reason',
+                coalesce(e -> 'item' -> 'checks', '{}'), e -> 'item' -> 'review', e -> 'drop' ->> 'reason', imp)
+        on conflict (run_id, local_id) do update set status = excluded.status, content_hash = excluded.content_hash, batch_no = excluded.batch_no,
+          warnings = excluded.warnings, warning_reason = excluded.warning_reason, checks = excluded.checks, review = excluded.review,
+          error = excluded.error, import_id = excluded.import_id, updated_at = now();
+      res := res || jsonb_build_object('local_id', lid, 'status', e -> 'drop' ->> 'status');
+      continue;
+    end if;
+    begin
+      r := case when run.subject = 'grammar' then cms.cms_gen_write_item_english(run, imp, batch, lid, hash, e -> 'item', null, false)
+                else cms.cms_gen_write_item(run, imp, batch, lid, hash, e -> 'item', null, false) end;   -- 0057: English writer; Science unchanged
+      res := res || (r || jsonb_build_object('local_id', lid));
+    exception when others then
+      insert into cms.cms_generation_items (run_id, local_id, status, content_hash, batch_no, warnings, warning_reason, checks, review, error, import_id)
+        values (run.run_id, lid, 'failed', hash, batch, coalesce(e -> 'item' -> 'warnings', '[]'), e -> 'item' ->> 'warning_reason',
+                coalesce(e -> 'item' -> 'checks', '{}'), e -> 'item' -> 'review', sqlerrm, imp)
+        on conflict (run_id, local_id) do update set status = 'failed', content_hash = excluded.content_hash, batch_no = excluded.batch_no,
+          error = excluded.error, import_id = excluded.import_id, updated_at = now();
+      res := res || jsonb_build_object('local_id', lid, 'status', 'failed', 'error', sqlerrm);
+    end;
+  end loop;
+  return jsonb_build_object('run_code', run.run_code, 'batch_no', batch, 'items', res);
+end;
+$function$;
+
 -- ---------------------------------------------------------------- import ONE passage set (one transaction)
 -- p = { run_code, import_id, batch_no, set: {
 --   local_id, content_hash (the passage's), passage_id? (an existing PSG-… : add questions to it) | passage: { class, locale?,
@@ -423,6 +485,10 @@ begin
   if (pg is null) = (nullif(s ->> 'passage_id', '') is null) then raise exception 'Passage set %: give either a new passage or an existing passage_id.', lid; end if;
 
   select * into led from cms.cms_generation_passages where run_id = run.run_id and local_id = lid for update;
+  if found and led.status = 'rolled_back' then
+    -- a pass rolled back stays rolled back in this run (import it again with a new run)
+    return jsonb_build_object('local_id', lid, 'status', 'rolled_back', 'passage_id', led.passage_id, 'questions', '[]'::jsonb);
+  end if;
   if found and led.status = 'imported' then
     if led.content_hash <> hash then
       return jsonb_build_object('local_id', lid, 'status', 'changed', 'passage_id', led.passage_id);   -- never touched
@@ -439,7 +505,7 @@ begin
   end if;
   for q in select * from jsonb_array_elements(coalesce(s -> 'dropped', '[]')) loop
     select * into gi from cms.cms_generation_items where run_id = run.run_id and local_id = q ->> 'local_id';
-    if found and gi.status in ('imported', 'held') then continue; end if;
+    if found and gi.status in ('imported', 'held', 'rolled_back') then continue; end if;
     if coalesce(q -> 'drop' ->> 'status', '') not in ('dropped_near_copy', 'dropped_review', 'dropped_checks') then raise exception 'Item %: unknown drop status.', q ->> 'local_id'; end if;
     insert into cms.cms_generation_items (run_id, local_id, status, content_hash, batch_no, warnings, warning_reason, checks, review, error, import_id)
       values (run.run_id, q ->> 'local_id', q -> 'drop' ->> 'status', q ->> 'content_hash', batch, coalesce(q -> 'item' -> 'warnings', '[]'), q -> 'item' ->> 'warning_reason',
@@ -496,8 +562,8 @@ begin
 
     for q in select * from jsonb_array_elements(coalesce(s -> 'questions', '[]')) loop
       select * into gi from cms.cms_generation_items where run_id = run.run_id and local_id = q ->> 'local_id';
-      if found and gi.status in ('imported', 'held') then
-        res := res || jsonb_build_object('local_id', q ->> 'local_id', 'status', case when gi.content_hash = q ->> 'content_hash' then 'unchanged' else 'changed' end,
+      if found and gi.status in ('imported', 'held', 'rolled_back') then
+        res := res || jsonb_build_object('local_id', q ->> 'local_id', 'status', case when gi.status = 'rolled_back' then 'rolled_back' when gi.content_hash = q ->> 'content_hash' then 'unchanged' else 'changed' end,
                                          'question_id', gi.question_id, 'was', gi.status);
         continue;
       end if;
@@ -534,7 +600,7 @@ begin
         error = excluded.error, updated_at = now();
     for q in select * from jsonb_array_elements(coalesce(s -> 'questions', '[]')) loop
       select * into gi from cms.cms_generation_items where run_id = run.run_id and local_id = q ->> 'local_id';
-      if found and gi.status in ('imported', 'held') then continue; end if;
+      if found and gi.status in ('imported', 'held', 'rolled_back') then continue; end if;
       insert into cms.cms_generation_items (run_id, local_id, status, content_hash, batch_no, warnings, warning_reason, checks, review, error, import_id)
         values (run.run_id, q ->> 'local_id', 'failed', q ->> 'content_hash', batch, coalesce(q -> 'item' -> 'warnings', '[]'), q -> 'item' ->> 'warning_reason',
                 coalesce(q -> 'item' -> 'checks', '{}'), q -> 'item' -> 'review', 'passage set ' || lid || ' failed: ' || err, imp)

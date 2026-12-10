@@ -435,7 +435,11 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
       select cms.cms_gen_open_run(${sql.json(openPayload as never)}) as r`);
     const run = opened!.r;
     log(`${run.created ? 'Opened' : 'Continuing'} run ${run.run_code} (${pack.run.source_run}, ${o.mode}) · import #${run.import_id}`);
-    const imported = planned.filter((p) => !p.drop).map((p) => p.q);
+    // 0066: a passage question without its own setting takes its passage's (as cms_gen_import_passage writes it)
+    const imported = planned.filter((p) => !p.drop).map((p) => {
+      const e = p.q as EnglishPackQuestion, x = e.passage ? (pack.passages ?? []).find((y) => y.local_id === e.passage) : undefined;
+      return x && e.setting === undefined ? { ...p.q, setting: x.setting ?? null } as AnyPackQuestion : p.q;
+    });
     const setting_use = { existing: imported.filter((q) => q.setting && 'setting_id' in q.setting).length, new: imported.filter((q) => q.setting && 'new' in q.setting).length,
       bare: imported.filter((q) => !q.setting).length, new_settings: new Set(imported.flatMap((q) => (q.setting && 'new' in q.setting ? [q.setting.new] : []))).size,
       existing_settings: new Set(imported.flatMap((q) => (q.setting && 'setting_id' in q.setting ? [q.setting.setting_id] : []))).size };
@@ -507,7 +511,7 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
         res.passages.push({ local_id: st.key, status: pr.status, passage_id: pr.passage_id ?? null, created: pr.created, error: pr.error, reason: pr.reason,
           questions: st.questions.length, warnings: st.warnings, cls: st.cls, type: st.passage?.passage_type ?? null });
         res.passage_counts[pr.status] = (res.passage_counts[pr.status] ?? 0) + 1;
-        log(`  passage ${st.key}${pr.passage_id ? ` → ${pr.passage_id}` : ''}: ${pr.status}${pr.error ? ` (${pr.error})` : pr.reason ? ` (${pr.reason})` : ''} · ${fmtCounts((pr.questions ?? []).reduce((m: Record<string, number>, x) => (m[x.status] = (m[x.status] ?? 0) + 1, m), {}))}`);
+        log(`  passage ${st.key}${pr.passage_id ? ` → ${pr.passage_id}` : ''}: ${pr.status}${pr.error ? ` (${pr.error})` : pr.reason ? ` (${pr.reason})` : ''} · questions ${fmtCounts((pr.questions ?? []).reduce((m: Record<string, number>, x) => (m[x.status] = (m[x.status] ?? 0) + 1, m), {})) || 'none'}`);
       }
     }
     // Q47 (English): twin groups and extras, on the questions this run imported (idempotent; audited)

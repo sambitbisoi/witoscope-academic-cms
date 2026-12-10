@@ -80,7 +80,7 @@ try {
     const short = r.passages.filter((x) => x.warnings.some((w) => w.startsWith('mix:') || w.includes('question')));
     console.log(`  passages short of the mix or outside the question count (warnings): ${short.length ? short.map((x) => x.local_id).join(', ') : 'none'}`);
   }
-  console.log(`\n${r.run_code}${dryRun ? ' (dry run, rolled back)' : ''}: questions ${Object.entries(r.counts).map(([k, v]) => `${v} ${k}`).join(' · ')} · figures ${r.figures.uploaded} uploaded, ${r.figures.present} already there`);
+  console.log(`\n${r.run_code}${dryRun ? ' (dry run, rolled back)' : ''}: questions ${Object.entries(r.counts).map(([k, v]) => `${v} ${k}`).join(' · ') || 'none'} · figures ${r.figures.uploaded} uploaded, ${r.figures.present} already there`);
   if (r.briefs.set + r.briefs.unchanged + r.briefs.skipped) console.log(`image briefs: ${r.briefs.set} set · ${r.briefs.unchanged} unchanged · ${r.briefs.skipped} skipped`);
   const u = r.setting_use;
   console.log(`settings (imported questions): ${u.existing} on ${u.existing_settings} existing SETs · ${u.new} on ${u.new_settings} new settings (Proposed) · ${u.bare} bare`
