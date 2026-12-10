@@ -127,3 +127,16 @@ export function thresholdProblems(t: Thresholds): string[] {
   if (!(t.poem.near_copy_lines >= 1 && t.poem.flag_line_words >= 1)) out.push('poem values ≥ 1');
   return out;
 }
+
+/** Why a passage question can't be approved because of its passage (same reasons as cms_english_blockers 11–14; the
+ *  Reading floor needs the approved version's reading level, so it is checked here only when the passage row has it). */
+export function questionPassageBlockers(p: { approved_version: number | null; current_version: number; status: string; retired_at: string | null; reading_level: number | null } | null,
+  id: string, reading: number | null): string[] {
+  if (!p) return [`checking its passage ${id}…`];
+  const out: string[] = [];
+  if (p.retired_at) out.push(`its passage ${id} is retired`);
+  if (!p.approved_version) out.push(`its passage ${id} is not approved yet`);
+  else if (p.current_version > p.approved_version && (p.status === 'draft' || p.status === 'in_review')) out.push(`its passage ${id} has a newer version (v${p.current_version}) open`);
+  else if (p.reading_level != null && (reading ?? 0) < p.reading_level) out.push(`its Reading (${reading ?? 'not set'}) is lower than its passage's reading level (${p.reading_level})`);
+  return out;
+}

@@ -134,7 +134,7 @@ export function PassageWorkspace({ id, onChanged, nav }: { id: string; onChanged
       <div className="passage-card">
         <div className="detail-head">
           <div>
-            <div className="passage-id-line"><PassageTags r={r} /></div>
+            <div className="passage-id-line"><strong className="passage-head-title">{r.title}</strong> <PassageTags r={r} /></div>
             <div className="muted small">{r.run_code ? `${r.run_code} · ` : ''}{r.created_from === 'generation' ? 'generated' : r.created_from} · {live.length} question{live.length === 1 ? '' : 's'}
               {r.questions_approved ? ` · ${r.questions_approved} approved` : ''}</div>
           </div>

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseRoute } from '../web/src/logic.ts';
 import {
-  bars, mixProblems, NO_PASSAGE_FILTER, passageBlockers, passageBlocks, passagesHash, pictoCount, pictoUnit, rangeProblems, recheckWarning, spans, thresholdProblems, topicList, walk, wordsText,
+  bars, mixProblems, questionPassageBlockers, NO_PASSAGE_FILTER, passageBlockers, passageBlocks, passagesHash, pictoCount, pictoUnit, rangeProblems, recheckWarning, spans, thresholdProblems, topicList, walk, wordsText,
 } from '../web/src/passageLogic.ts';
 
 describe('passage text', () => {
@@ -86,5 +86,16 @@ describe('the settings editor', () => {
     const t = { prose: { shingle: 5, near_copy_run: 15, near_copy_share: 0.25, flag_run: 8, flag_share: 0.1 }, poem: { near_copy_lines: 2, flag_line_words: 5 } };
     expect(thresholdProblems(t)).toEqual([]);
     expect(thresholdProblems({ ...t, prose: { ...t.prose, flag_run: 20 } })).toEqual(['flagged run ≤ near-copy run']);
+  });
+});
+
+describe('a passage question on the question page', () => {
+  const p = { approved_version: 1, current_version: 1, status: 'approved', retired_at: null, reading_level: 2 };
+  it('Approve says why it is off because of the passage', () => {
+    expect(questionPassageBlockers(p, 'PSG-0001', 2)).toEqual([]);
+    expect(questionPassageBlockers({ ...p, approved_version: null, status: 'in_review' }, 'PSG-0001', 2)).toEqual(['its passage PSG-0001 is not approved yet']);
+    expect(questionPassageBlockers({ ...p, current_version: 2, status: 'in_review' }, 'PSG-0001', 2)).toEqual(['its passage PSG-0001 has a newer version (v2) open']);
+    expect(questionPassageBlockers(p, 'PSG-0001', 1)).toEqual(["its Reading (1) is lower than its passage's reading level (2)"]);
+    expect(questionPassageBlockers(null, 'PSG-0001', 1)).toEqual(['checking its passage PSG-0001…']);
   });
 });

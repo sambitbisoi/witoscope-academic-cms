@@ -1206,4 +1206,11 @@ a.tag.passage-chip:hover { border-color: var(--muted); }
 .setting-block { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
 .settings-table { border-collapse: collapse; font-size: 0.88rem; }
 .settings-table th, .settings-table td { padding: 2px 6px; text-align: left; }
-.settings-table input { width: 54px; }
+.settings-table input { width: 64px; }
+a.pill { display: inline-flex; align-items: center; text-decoration: none; }
+.passage-head-title { font-size: 1.02rem; margin-right: 4px; }
+.passage-questions .small-head { justify-content: flex-start; gap: 12px; }
+.passage-body .data-blocks + .muted, .passage-body .data-blocks ~ .figure { margin-top: 10px; }
+.passage-body > .muted.small { margin-top: 8px; }
+.passage-panel-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+.passage-panel .passage-head-right .qstatus { font-size: 0.85rem; min-width: 0; }

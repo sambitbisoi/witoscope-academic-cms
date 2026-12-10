@@ -29,7 +29,7 @@
    "class": 4,
    "passage_type": "poem",
    "title": "The Busy Ant",
-   "text": "The Busy Ant\n\nA tiny ant with a grain of rice\nClimbs up the wall, not once but twice.\nShe slips and falls, she tries again,\nShe does not stop for wind or rain.\n\nThe sparrow laughs, \"Why carry that?\nIt is too big, you silly gnat!\"\nThe ant just smiles and climbs once more,\nAnd drops her grain inside the store.\n\nWhen winter comes with cold and snow,\nThe ant has food in rows below.\nThe sparrow shivers on the tree\nAnd wishes she were small and free.",
+   "text": "A tiny ant with a grain of rice\nClimbs up the wall, not once but twice.\nShe slips and falls, she tries again,\nShe does not stop for wind or rain.\n\nThe sparrow laughs, \"Why carry that?\nIt is too big, you silly gnat!\"\nThe ant just smiles and climbs once more,\nAnd drops her grain inside the store.\n\nWhen winter comes with cold and snow,\nThe ant has food in rows below.\nThe sparrow shivers on the tree\nAnd wishes she were small and free.",
    "reading_level": 2,
    "setting": null,
    "topic_note": "an ant storing food",
@@ -43,7 +43,7 @@
    "class": 5,
    "passage_type": "case_based",
    "title": "Rain in Our Town",
-   "text": "# Rain in Our Town\n\nLast year our school kept a rain gauge on the roof of the science room. A rain gauge is a simple tube that collects rain. Each morning a student measured how much water was in the tube and wrote the number in a notebook.\n\nThe table below shows the total rain for four months. The months of June and July were the wettest. In those months the playground turned into a muddy pond, and the gardener had to dig small channels so that the water could flow away into the drain.\n\nIn March there was almost no rain at all. The school garden became dry, and the students had to carry buckets of water to the tomato plants every day after lunch. Some plants still wilted because the sun was so hot.\n\nRain matters for a town in many ways. It fills the lake that gives the town its drinking water. It helps farmers grow rice in the fields outside the town. But too much rain at once can flood the low roads near the market, and then buses cannot reach the school on time.\n\nBy keeping a record, the students learned to see a pattern. Most of the year's rain falls in just a few months, so the town must save water during those months for the dry season.",
+   "text": "# How we kept a **rain record**\n\nLast year our school kept a rain gauge on the roof of the science room. A rain gauge is a simple tube that collects rain. Each morning a student measured how much water was in the tube and wrote the number in a notebook.\n\nThe table below shows the total rain for four months. The months of June and July were the wettest. In those months the playground turned into a muddy pond, and the gardener had to dig small channels so that the water could flow away into the drain.\n\nIn March there was almost no rain at all. The school garden became dry, and the students had to carry buckets of water to the tomato plants every day after lunch. Some plants still wilted because the sun was so hot.\n\nRain matters for a town in many ways. It fills the lake that gives the town its drinking water. It helps farmers grow rice in the fields outside the town. But too much rain at once can flood the low roads near the market, and then buses cannot reach the school on time.\n\nBy keeping a record, the students learned to see a pattern. Most of the year's rain falls in just a few months, so the town must save water during those months for the dry season.",
    "reading_level": 3,
    "setting": {
     "setting_id": "SET046"
@@ -81,8 +81,54 @@
      ],
      "unit": "mm",
      "caption": "Total rain in each month"
+    },
+    {
+     "kind": "bar_chart",
+     "title": "The same rain as a bar chart",
+     "columns": [
+      "Month",
+      "Rain (mm)"
+     ],
+     "rows": [
+      [
+       "March",
+       4
+      ],
+      [
+       "June",
+       210
+      ],
+      [
+       "July",
+       260
+      ],
+      [
+       "October",
+       60
+      ]
+     ],
+     "unit": "mm",
+     "caption": null
     }
    ]
+  },
+  {
+   "local_id": "R01-P004",
+   "class": 2,
+   "passage_type": "story",
+   "title": "Riya's Balcony Garden",
+   "text": "Riya has a little garden on her balcony. In one pot she grows mint, and in another she grows tulsi. Every morning she pours a cup of water into each pot.\n\nOne day a small yellow bird sat on the railing. It looked at the pots and sang a happy song. Riya smiled and put out a bowl of water for the bird too. Now the bird comes back every morning.",
+   "reading_level": 1,
+   "setting": null,
+   "topic_note": "a balcony garden and a bird",
+   "familiarity": "Everyday",
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked",
+   "picture_needed": true,
+   "figure_brief": {
+    "description": "A small balcony with two clay pots (mint and tulsi), a girl with a cup of water, and a yellow bird on the railing."
+   }
   }
  ],
  "questions": [
@@ -587,6 +633,90 @@
     "Read the passage again."
    ],
    "solution_1": "The first sentence says it was on the roof of the science room.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P004-Q1",
+   "subject": "grammar",
+   "topic_id": "GT0195",
+   "class": 2,
+   "level": 2,
+   "format": "MCQ-3",
+   "text": "What does Riya grow in the second pot?",
+   "options": [
+    "Tulsi",
+    "Mint",
+    "Roses"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0195-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 1,
+   "passage": "R01-P004",
+   "comprehension_level": "literal",
+   "drivers": {
+    "reading": 1,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 1,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The passage says she grows tulsi in another pot. Mint is in the first pot.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P004-Q2",
+   "subject": "grammar",
+   "topic_id": "GT0203",
+   "class": 2,
+   "level": 2,
+   "format": "MCQ-3",
+   "text": "Why does the bird come back every morning?",
+   "options": [
+    "Riya gives it water",
+    "It lives in the pot",
+    "It wants the mint"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0203-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 1,
+   "passage": "R01-P004",
+   "comprehension_level": "inferential",
+   "drivers": {
+    "reading": 1,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 1,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "Riya put out a bowl of water for the bird, so it comes back.",
    "duration_s": 60,
    "passed": true,
    "warnings": [],

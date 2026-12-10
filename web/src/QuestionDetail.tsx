@@ -1,3 +1,5 @@
+import { passageRow, type PassageRow } from './passageApi';
+import { questionPassageBlockers } from './passageLogic';
 import { PassagePanel } from './Passages';
 import { LEVEL_LABEL } from './passageLogic';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -58,6 +60,10 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
   useEffect(() => { setSx(null); setSxErr(null); if (sciVid) scienceDetail(sciVid).then(setSx).catch((e) => setSxErr(e.message)); }, [sciVid, tick]);
   // English E4 (0056): derived values, warnings, concept notes and items, so Approve knows the English blockers too
   const { x: ex, err: exErr } = useEnglishInfo(d ?? null, tick);
+  // Passage model (0065): a passage question's passage state, so Approve says why it is off (the database checks it too)
+  const pid = d ? ((d.question as unknown as { passage_id?: string | null }).passage_id ?? null) : null;
+  const [prow, setProw] = useState<PassageRow | null>(null);
+  useEffect(() => { setProw(null); if (pid) passageRow(pid).then(setProw).catch(() => setProw(null)); }, [pid, tick]);
 
   if (error) return <p className="error">Couldn't load {id}: {error}</p>;
   if (d === undefined) return <p className="muted">Loading {id}…</p>;
@@ -102,7 +108,7 @@ export function QuestionDetail({ id, versionNo, onVersion, onEdit, reloadKey = 0
           fixes={sx ? <PendingFixes d={d} x={sx} onDone={refresh} /> : null} /> : null} />
         : q.subject === 'grammar' ? <>{passageId && <PassagePanel id={passageId} />}<EnglishBody d={d} x={ex} err={exErr} isCurrent={isCurrent} onVersion={onVersion} h={{ Section, KV, Fold, Warnings: WarningsFold, history, sources, pending: isCurrent && d.flags ? <PendingBanners f={d.flags} gold={q.bank === 'gold'} /> : null, nPending: pendingCount(d) }}
             actions={isCurrent ? <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={refresh} command={command} onAdvance={onAdvance}
-              extra={q.bank === 'production' ? (ex ? englishBlockersOf(d, ex) : ['checking its English fields…']) : []} /> : null} /></> : <>
+              extra={q.bank === 'production' ? (ex ? [...englishBlockersOf(d, ex), ...(passageId ? questionPassageBlockers(prow, passageId, (v as unknown as { reading: number | null }).reading) : [])] : ['checking its English fields…']) : []} /> : null} /></> : <>
       {!isCurrent && <div className="notice small">You're looking at an older version. <button className="link" onClick={() => onVersion(null)}>Show current (v{q.current_version})</button></div>}
       {isCurrent && <Actions key={v.version_id} d={d} onEdit={onEdit} onChanged={refresh} command={command} onAdvance={onAdvance} />}
 
