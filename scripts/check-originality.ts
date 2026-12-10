@@ -13,6 +13,9 @@
 //       pulls their text, checks every field against the local book PDFs and book files, records
 //       each result (citations and scores only), clears "originality pending" and logs it. Nothing
 //       from a book is uploaded.
+//   npm run check:originality -- --passage-pack <pack.json> [--readers <folder>] [--write]
+//   npm run check:originality -- --passages --pending [--readers <folder>] [--dry-run]
+//       Reading passages (0066): scripts/lib/passage-originality-run.ts.
 //   npm run check:originality -- --all [--chapter MC27] [--to-fix <file.csv>]
 //       Every current version in the CMS, every field, LIST ONLY (nothing recorded): what the field
 //       check (12 Nov 2026) flags beyond the old text-only check. CSV to .local-import/.
@@ -240,6 +243,17 @@ async function checkScience(sql: Sql, masterPath: string, scienceRoot: string) {
 
 if (import.meta.filename === process.argv[1]) {
   const args = process.argv.slice(2);
+  // Passage model (0066): passages, against the English readers on this Mac and our passage bank
+  if (args.includes('--passage-pack') || args.includes('--passages')) {
+    const { checkPassagePack, checkPendingPassages } = await import('./lib/passage-originality-run.ts');
+    const sql = connect();
+    try {
+      if (args.includes('--passage-pack')) await checkPassagePack(sql, resolve(opt2(args, '--passage-pack')!), { readers: opt2(args, '--readers'), write: args.includes('--write') });
+      else if (args.includes('--pending')) { await assertCmsOwner(sql); await checkPendingPassages(sql, { readers: opt2(args, '--readers'), dryRun: args.includes('--dry-run') }); }
+      else { console.error('usage: npm run check:originality -- --passage-pack <pack.json> [--readers <folder>] [--write]\n       npm run check:originality -- --passages --pending [--readers <folder>] [--dry-run]'); process.exitCode = 1; }
+    } finally { await sql.end(); }
+    process.exit(process.exitCode ?? 0);
+  }
   if (args.includes('--science')) {
     const path = resolve(opt2(args, '--science') ?? join(process.env.HOME ?? '', 'WitoScope', 'ContentResearch', 'Science', 'WitoScope_Science_Master.xlsx'));
     const { scienceRootFor } = await import('./lib/science-originality.ts');

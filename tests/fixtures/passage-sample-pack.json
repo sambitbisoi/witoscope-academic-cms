@@ -1,0 +1,596 @@
+{
+ "file_schema": "generation-pack/1",
+ "run": {
+  "source_run": "PSG-REHEARSAL-01",
+  "subject": "grammar",
+  "route": "A",
+  "engine": "passage-sample (synthetic, Claude)",
+  "rule_version": "v11"
+ },
+ "passages": [
+  {
+   "local_id": "R01-P001",
+   "class": 3,
+   "passage_type": "story",
+   "title": "The Lost Kite",
+   "text": "Every Sunday, Arjun and his grandmother walked to the small park behind their building. Grandmother carried a cloth bag with two rotis and a jar of mango pickle. Arjun carried his red kite.\n\nThis Sunday the wind was strong. The kite rose higher than the neem tree, higher than the water tank, and almost as high as the clouds. Then the string snapped. The kite drifted over the fence and landed on the roof of the old library.\n\nArjun's eyes filled with tears. Grandmother did not scold him. She sat on the bench, opened the cloth bag and said, \"First we eat. Then we think.\" After lunch, they asked the library watchman for help. He fetched a long bamboo pole, and soon the kite was back in Arjun's hands, a little torn but safe.",
+   "reading_level": 2,
+   "setting": {
+    "setting_id": "SET030"
+   },
+   "topic_note": "a kite stuck on a roof",
+   "familiarity": "Everyday",
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P002",
+   "class": 4,
+   "passage_type": "poem",
+   "title": "The Busy Ant",
+   "text": "The Busy Ant\n\nA tiny ant with a grain of rice\nClimbs up the wall, not once but twice.\nShe slips and falls, she tries again,\nShe does not stop for wind or rain.\n\nThe sparrow laughs, \"Why carry that?\nIt is too big, you silly gnat!\"\nThe ant just smiles and climbs once more,\nAnd drops her grain inside the store.\n\nWhen winter comes with cold and snow,\nThe ant has food in rows below.\nThe sparrow shivers on the tree\nAnd wishes she were small and free.",
+   "reading_level": 2,
+   "setting": null,
+   "topic_note": "an ant storing food",
+   "familiarity": "Everyday",
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P003",
+   "class": 5,
+   "passage_type": "case_based",
+   "title": "Rain in Our Town",
+   "text": "# Rain in Our Town\n\nLast year our school kept a rain gauge on the roof of the science room. A rain gauge is a simple tube that collects rain. Each morning a student measured how much water was in the tube and wrote the number in a notebook.\n\nThe table below shows the total rain for four months. The months of June and July were the wettest. In those months the playground turned into a muddy pond, and the gardener had to dig small channels so that the water could flow away into the drain.\n\nIn March there was almost no rain at all. The school garden became dry, and the students had to carry buckets of water to the tomato plants every day after lunch. Some plants still wilted because the sun was so hot.\n\nRain matters for a town in many ways. It fills the lake that gives the town its drinking water. It helps farmers grow rice in the fields outside the town. But too much rain at once can flood the low roads near the market, and then buses cannot reach the school on time.\n\nBy keeping a record, the students learned to see a pattern. Most of the year's rain falls in just a few months, so the town must save water during those months for the dry season.",
+   "reading_level": 3,
+   "setting": {
+    "setting_id": "SET046"
+   },
+   "topic_note": "a school rain record",
+   "familiarity": "Everyday",
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked",
+   "data_blocks": [
+    {
+     "kind": "table",
+     "title": "Rain measured at our school",
+     "columns": [
+      "Month",
+      "Rain (mm)"
+     ],
+     "rows": [
+      [
+       "March",
+       4
+      ],
+      [
+       "June",
+       210
+      ],
+      [
+       "July",
+       260
+      ],
+      [
+       "October",
+       60
+      ]
+     ],
+     "unit": "mm",
+     "caption": "Total rain in each month"
+    }
+   ]
+  }
+ ],
+ "questions": [
+  {
+   "local_id": "R01-P001-Q1",
+   "subject": "grammar",
+   "topic_id": "GT0195",
+   "class": 3,
+   "level": 3,
+   "format": "MCQ-3",
+   "text": "What did Grandmother carry to the park?",
+   "options": [
+    "A cloth bag with rotis and pickle",
+    "A red kite",
+    "A long bamboo pole"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0195-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P001",
+   "comprehension_level": "literal",
+   "drivers": {
+    "reading": 2,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The passage says she carried a cloth bag with two rotis and a jar of mango pickle. The kite was Arjun's; the pole was the watchman's.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P001-Q2",
+   "subject": "grammar",
+   "topic_id": "GT0203",
+   "class": 3,
+   "level": 3,
+   "format": "MCQ-3",
+   "text": "Why did Arjun's eyes fill with tears?",
+   "options": [
+    "He was sad that his kite was lost",
+    "The wind hurt his eyes",
+    "Grandmother scolded him"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0203-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P001",
+   "comprehension_level": "inferential",
+   "drivers": {
+    "reading": 2,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The string snapped and the kite landed on a roof, so he was sad. Grandmother did not scold him.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P001-Q3",
+   "subject": "grammar",
+   "topic_id": "GT0217",
+   "class": 3,
+   "level": 3,
+   "format": "MCQ-3",
+   "text": "In the passage, \"drifted\" means the kite…",
+   "options": [
+    "moved slowly with the wind",
+    "fell straight down",
+    "was pulled by a string"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0217-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P001",
+   "comprehension_level": "literal",
+   "drivers": {
+    "reading": 2,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The string had snapped, so the wind slowly carried the kite: drifted = moved slowly with the wind.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P001-Q4",
+   "subject": "grammar",
+   "topic_id": "GT0200",
+   "class": 3,
+   "level": 3,
+   "format": "MCQ-3",
+   "text": "Which is the best title for the passage?",
+   "options": [
+    "The Lost Kite",
+    "Mango Pickle",
+    "The Old Library"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0200-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P001",
+   "comprehension_level": "evaluative",
+   "drivers": {
+    "reading": 2,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The whole passage is about the kite that was lost and found. The other titles fit only one detail.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P002-Q1",
+   "subject": "grammar",
+   "topic_id": "GT0214",
+   "class": 4,
+   "level": 4,
+   "format": "MCQ-3",
+   "text": "What is the poem mainly saying?",
+   "options": [
+    "Hard work now helps us later",
+    "Sparrows are cleverer than ants",
+    "Rice is too heavy to carry"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0214-C02",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P002",
+   "comprehension_level": "inferential",
+   "drivers": {
+    "reading": 2,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The ant keeps working and has food in winter; the sparrow does not. The lesson is that hard work now helps later.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P002-Q2",
+   "subject": "grammar",
+   "topic_id": "GT0217",
+   "class": 4,
+   "level": 4,
+   "format": "MCQ-3",
+   "text": "In the poem, \"shivers\" means…",
+   "options": [
+    "shakes with cold",
+    "sings loudly",
+    "flies away"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0217-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P002",
+   "comprehension_level": "literal",
+   "drivers": {
+    "reading": 2,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "It is winter and cold, so the sparrow shakes with cold.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P002-Q3",
+   "subject": "grammar",
+   "topic_id": "GT0195",
+   "class": 4,
+   "level": 4,
+   "format": "MCQ-3",
+   "text": "What does the ant carry up the wall?",
+   "options": [
+    "A grain of rice",
+    "A leaf",
+    "A seed of mango"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0195-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P002",
+   "comprehension_level": "literal",
+   "drivers": {
+    "reading": 2,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The first line says the ant has a grain of rice.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P003-Q1",
+   "subject": "grammar",
+   "topic_id": "GT0215",
+   "class": 5,
+   "level": 5,
+   "format": "MCQ-4",
+   "text": "According to the table, which month had the most rain?",
+   "options": [
+    "July",
+    "June",
+    "October",
+    "March"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0215-C02",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P003",
+   "comprehension_level": "literal",
+   "drivers": {
+    "reading": 3,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "July has 260 mm, the largest number in the table. June (210 mm) is second.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P003-Q2",
+   "subject": "grammar",
+   "topic_id": "GT0205",
+   "class": 5,
+   "level": 5,
+   "format": "MCQ-3",
+   "text": "Why did the students carry buckets of water in March?",
+   "options": [
+    "There was almost no rain, so the garden was dry",
+    "The gardener asked them to clean the drain",
+    "The playground was a muddy pond"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0205-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P003",
+   "comprehension_level": "inferential",
+   "drivers": {
+    "reading": 3,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The passage says March had almost no rain and the garden became dry; that is the cause.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P003-Q3",
+   "subject": "grammar",
+   "topic_id": "GT0198",
+   "class": 5,
+   "level": 5,
+   "format": "MCQ-4",
+   "text": "What is the passage mostly about?",
+   "options": [
+    "How a school recorded rain and what it learned",
+    "How to grow tomatoes",
+    "Why buses are late",
+    "How a lake is made"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0198-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P003",
+   "comprehension_level": "evaluative",
+   "drivers": {
+    "reading": 3,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "Every paragraph is about the rain record and what it shows; the others are details.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P003-Q4",
+   "subject": "grammar",
+   "topic_id": "GT0217",
+   "class": 5,
+   "level": 5,
+   "format": "MCQ-3",
+   "text": "In the passage, a \"rain gauge\" is…",
+   "options": [
+    "a tube that collects rain",
+    "a notebook for numbers",
+    "a drain on the roof"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0217-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P003",
+   "comprehension_level": "literal",
+   "drivers": {
+    "reading": 3,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The passage explains it in the next sentence: a simple tube that collects rain.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  },
+  {
+   "local_id": "R01-P003-Q5",
+   "subject": "grammar",
+   "topic_id": "GT0195",
+   "class": 5,
+   "level": 5,
+   "format": "MCQ-3",
+   "text": "Where did the school keep the rain gauge?",
+   "options": [
+    "On the roof of the science room",
+    "In the school garden",
+    "Near the market"
+   ],
+   "answer": "A",
+   "concepts": [
+    {
+     "concept_id": "GT0195-C01",
+     "involvement": 1
+    }
+   ],
+   "item_type": "IT12",
+   "question_level": 2,
+   "passage": "R01-P003",
+   "comprehension_level": "literal",
+   "drivers": {
+    "reading": 3,
+    "steps": 1,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "is_pure_fact": false,
+   "hidden_idea": false,
+   "hints": [
+    "Read the passage again."
+   ],
+   "solution_1": "The first sentence says it was on the roof of the science room.",
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "originality": "not_checked"
+  }
+ ]
+}

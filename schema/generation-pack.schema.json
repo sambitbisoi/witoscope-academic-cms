@@ -222,6 +222,13 @@
           "$ref": "#/$defs/question"
         }
       }
+    },
+    "passages": {
+      "type": "array",
+      "description": "Passage model (0066): Reading passages, our own writing. One passage and all its questions are imported together or not at all.",
+      "items": {
+        "$ref": "#/$defs/passage"
+      }
     }
   },
   "$defs": {
@@ -894,7 +901,7 @@
               "involvement": {
                 "enum": [
                   1,
-                  1.0,
+                  1,
                   0.5,
                   0.2
                 ]
@@ -1333,6 +1340,294 @@
             "null"
           ],
           "description": "Q47: primary concept|L<question level>|item type, e.g. GT0085-C02|L4|IT1 (the CMS computes it; a different value is reported)"
+        },
+        "passage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(PSG-[0-9]{4}|[A-Za-z0-9][A-Za-z0-9._-]{0,79})$",
+          "description": "Passage model (0066): the local_id of a passage in this pack, or an existing PSG-… to add the question to it. A passage question is item type IT12 with a comprehension level."
+        },
+        "comprehension_level": {
+          "enum": [
+            "literal",
+            "inferential",
+            "evaluative",
+            null
+          ],
+          "description": "P8; a passage question only"
+        }
+      }
+    },
+    "passage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "local_id",
+        "class",
+        "passage_type",
+        "title",
+        "text",
+        "reading_level",
+        "familiarity",
+        "passed",
+        "originality"
+      ],
+      "properties": {
+        "local_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+        },
+        "class": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "locale": {
+          "enum": [
+            "IN",
+            "US"
+          ]
+        },
+        "passage_type": {
+          "enum": [
+            "story",
+            "poem",
+            "informational",
+            "technical",
+            "letter_notice_diary_dialogue",
+            "case_based"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Line breaks are kept (poems: one line per line, a blank line between stanzas). Markup: **bold** and a line starting \"# \" only."
+        },
+        "data_blocks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "columns",
+              "rows"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "table",
+                  "bar_chart",
+                  "pictogram"
+                ]
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "columns": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "rows": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "array"
+                }
+              },
+              "unit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "caption": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "reading_level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "setting": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "setting_id"
+              ],
+              "properties": {
+                "setting_id": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "new"
+              ],
+              "properties": {
+                "new": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "topic_note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        },
+        "familiarity": {
+          "enum": [
+            "Everyday",
+            "Less familiar",
+            "Rare"
+          ]
+        },
+        "picture_needed": {
+          "type": "boolean"
+        },
+        "figure_brief": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "author_notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "warning_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checks": {
+          "type": "object"
+        },
+        "review": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "originality": {
+          "oneOf": [
+            {
+              "const": "not_checked"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "result",
+                "similarity",
+                "longest_run",
+                "tool"
+              ],
+              "properties": {
+                "result": {
+                  "enum": [
+                    "clear",
+                    "flagged",
+                    "near_copy",
+                    "sources_missing"
+                  ]
+                },
+                "similarity": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "longest_run": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "identical_lines": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "closest_ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 120
+                },
+                "checked": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 120
+                  }
+                },
+                "missing": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 120
+                  }
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "thresholds": {
+                  "type": "object"
+                },
+                "checked_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          ],
+          "description": "The Mac passage check (npm run check:originality -- --passage-pack). Numbers and citations only, never source text."
         }
       }
     }

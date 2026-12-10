@@ -119,7 +119,7 @@ English Grammar questions are "not applicable" because they have no source text.
 | **C. B + NCERT English readers** | B + the 59 cited NCERT English PDFs, downloaded from ncert.nic.in, kept on the Mac | covers the books children in India actually read | reverses your 30 Nov "no download" for this one purpose |
 | D. External plagiarism / web search | the open web | widest | a paid service, our unpublished text leaves to a third party, noisy |
 
-**Recommendation: C**, plus a writer rule (new plot, own names; no retelling of a named published story or poem; public-domain fables only as a fresh retelling) and your review of every passage. IXL and SOF text is included only if it is already on the Mac.
+**Decided (Sambit, 10 Dec 2026, DL-065): option B** — our own passage bank (CMS passages + the pack) only; C (downloading the NCERT English readers) is not pursued; an accidental match with an outside book is accepted, as DL-013 / DL-015. Reader PDFs stay optional (`--readers`), so a folder can be added later. *(Original recommendation: C)*, plus a writer rule (new plot, own names; no retelling of a named published story or poem; public-domain fables only as a fresh retelling) and your review of every passage. IXL and SOF text is included only if it is already on the Mac.
 
 **Method** (new passage mode in `check:originality`; the thresholds are **my guesses**, calibrated in the pilot):
 
@@ -297,7 +297,7 @@ Sambit approved the plan on 10 Dec 2026 with these answers and changes.
 
 | # | Decision |
 |---|---|
-| §12.1 | **Option C.** Sambit downloads the NCERT English readers to the Mac, for passage originality checking only. Not needed for PR 1 |
+| §12.1 | ~~Option C~~ → **Option B (later on 10 Dec, DL-065):** passage originality against our own passage bank (CMS passages + the pack) only. No NCERT English readers are downloaded; an accidental match with an outside book is accepted (as DL-013 / DL-015). The readers folder stays optional in `check:originality` |
 | §12.2–11 | Claude's proposals, as written in §12 |
 | Questions per passage | A per-class setting, `cms_config.passage_question_counts` (§1.4): Classes 1–2 = 2–3, Classes 3–6 = 3–5. The P6 mix stays a warning, as far as the count allows. A set needs at least the class minimum of surviving questions (§5). Serving stays "up to 5 in one block" |
 | Word limits | Class 6 default = 200–300 words. The other P3 ranges and the poem row as in §1.3. All are settings |

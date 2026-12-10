@@ -14,6 +14,7 @@ import Ajv2020, { type ErrorObject } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import type { Sql, UnitRunner } from './db.ts';
 import { readRaw, type Cell } from './xlsx.ts';
+import { mixWarnings, passageLinkProblems, wordCount, wordRange, questionRange, PASSAGE_ID, type MixTopics, type QuestionCounts, type WordLimits } from '../../shared/passage.ts';
 
 // ---------------------------------------------------------------- types
 export type Role = 'primary' | 'secondary' | 'supporting';
@@ -51,11 +52,32 @@ export interface EnglishPackQuestion {
   figure_needed?: boolean; figure_description?: string | null; author_notes?: string | null;
   /** Q47: twin group (TG-…), the kept sibling of an extra (local_id in the pack, or a question ID), the clone key as the engine saw it */
   twin_group?: string | null; extra_of?: string | null; clone_key?: string | null;
+  /** Passage model (0066): a passage's local_id in this pack, or an existing PSG-…; then item type IT12 and a comprehension level */
+  passage?: string | null; comprehension_level?: 'literal' | 'inferential' | 'evaluative' | null;
   /** never in an English pack (no figures yet); here so the shared code can read it */ figure?: undefined; figure_brief?: undefined;
   passed: boolean; warnings?: { kind: string; reason: string }[]; warning_reason?: string | null; checks?: Record<string, unknown>;
   originality: 'not_checked' | PackOriginalityResult; review?: { decision?: Decision; comment?: string | null } | null;
 }
 export type AnyPackQuestion = PackQuestion | EnglishPackQuestion;
+/** Passage model (0066): a Reading passage of an English pack; our own writing. */
+export interface PassageOriginality { result: 'clear' | 'flagged' | 'near_copy' | 'sources_missing'; similarity: number; longest_run: number; identical_lines?: number | null;
+  closest_ref?: string | null; checked?: string[]; missing?: string[]; tool: string; thresholds?: Record<string, unknown>; checked_at?: string | null }
+export interface PackPassage {
+  local_id: string; class: number; locale?: 'IN' | 'US'; passage_type: string; title: string; text: string;
+  data_blocks?: { kind: string; title?: string | null; columns: string[]; rows: unknown[][]; unit?: string | null; caption?: string | null }[];
+  reading_level: number; setting?: { setting_id: string } | { new: string } | null; topic_note?: string | null; familiarity: string;
+  picture_needed?: boolean; figure_brief?: Record<string, unknown> | null; author_notes?: string | null;
+  passed: boolean; warnings?: { kind: string; reason: string }[]; warning_reason?: string | null; checks?: Record<string, unknown>;
+  review?: { decision?: Decision; comment?: string | null } | null; originality: 'not_checked' | PassageOriginality;
+}
+/** The passage settings (cms_gen_config, 0066); defaults = the 10 Dec values. */
+export interface PassageSettings { passage_word_limits: WordLimits; passage_question_counts: QuestionCounts; passage_mix_topics: MixTopics }
+export const DEFAULT_PASSAGE_SETTINGS: PassageSettings = {
+  passage_word_limits: { IN: { default: { 1: [40, 60], 2: [60, 100], 3: [100, 150], 4: [150, 200], 5: [200, 250], 6: [200, 300] },
+                               poem: { 1: [20, 60], 2: [30, 100], 3: [40, 150], 4: [60, 200], 5: [60, 250], 6: [80, 350] } } },
+  passage_question_counts: { IN: { 1: [2, 3], 2: [2, 3], 3: [3, 5], 4: [3, 5], 5: [3, 5], 6: [3, 5] } },
+  passage_mix_topics: { vocabulary: ['GT0217', 'GT0219'], main_idea: ['GT0198', 'GT0199', 'GT0200'] },
+};
 export interface Pack {
   file_schema: 'generation-pack/1';
   run: { source_run: string; subject: 'science' | 'math' | 'grammar'; route: 'A' | 'B'; engine?: string; engine_version?: string; prompt_hashes?: Record<string, string>;
@@ -64,6 +86,8 @@ export interface Pack {
   originality?: { tool: string; checked_at: string; threshold: number; near_copy_threshold: number; read?: string[]; missing?: string[]; report_file?: string | null; report_sha256?: string | null } | null;
   catalogue_new?: { settings?: { local_id: string; name: string; description?: string | null }[] };
   questions: AnyPackQuestion[];
+  /** Passage model (0066): English packs only */
+  passages?: PackPassage[];
 }
 
 // ---------------------------------------------------------------- validation
@@ -133,10 +157,42 @@ export function packProblems(pack: unknown, packDir?: string): string[] {
     if (unchecked.length) out.push(`route B checks originality on the Mac before writing; not checked: ${unchecked.slice(0, 10).join(', ')}${unchecked.length > 10 ? ', …' : ''}`);
     if (!p.originality) out.push('route B: the pack has no originality block (tool, checked_at, thresholds)');
   }
+  out.push(...passageProblems(p));
   if (p.originality?.report_file && packDir) {
     const f = resolve(packDir, p.originality.report_file);
     if (!existsSync(f)) out.push(`originality report ${p.originality.report_file} is missing`);
     else if (p.originality.report_sha256 && sha256(readFileSync(f)) !== p.originality.report_sha256) out.push(`originality report ${p.originality.report_file} changed since the pack was made (sha256)`);
+  }
+  return out;
+}
+
+/** Passage model (0066): the passages of a pack and the link of each question to one (the schema already checked the shape). */
+export function passageProblems(p: Pack): string[] {
+  const out: string[] = [], ps = p.passages ?? [];
+  if (ps.length && p.run.subject !== 'grammar') out.push('passages are for English (grammar) packs only');
+  const byId = new Map<string, PackPassage>();
+  for (const x of ps) {
+    if (byId.has(x.local_id)) out.push(`passage ${x.local_id}: local_id is used twice`);
+    byId.set(x.local_id, x);
+    if (p.questions.some((q) => q.local_id === x.local_id)) out.push(`passage ${x.local_id}: local_id is also a question's`);
+    if (PASSAGE_ID.test(x.local_id)) out.push(`passage ${x.local_id}: a pack passage takes a run-local ID, not a CMS passage ID`);
+    if (!x.text.trim()) out.push(`passage ${x.local_id}: the text is empty`);
+    for (const [i, b] of (x.data_blocks ?? []).entries()) if (b.rows.some((r) => r.length !== b.columns.length)) out.push(`passage ${x.local_id}: data block ${i + 1}: every row needs one cell per column`);
+    if (x.picture_needed && !x.figure_brief) out.push(`passage ${x.local_id}: a picture is needed, so the figure brief is required`);
+    if (p.run.route === 'B' && x.originality === 'not_checked') out.push(`passage ${x.local_id}: route B checks passage originality on the Mac before the import (npm run check:originality -- --passage-pack)`);
+    if (x.setting && 'new' in x.setting && !(p.catalogue_new?.settings ?? []).some((s) => s.local_id === (x.setting as { new: string }).new)) out.push(`passage ${x.local_id}: new setting "${x.setting.new}" is not in catalogue_new.settings`);
+    if (!p.questions.some((q) => (q as EnglishPackQuestion).passage === x.local_id)) out.push(`passage ${x.local_id}: no question uses it`);
+  }
+  for (const q of p.questions) {
+    if (q.subject !== 'grammar') continue;
+    const e = q as EnglishPackQuestion, at = e.local_id;
+    for (const m of passageLinkProblems({ item_type: e.item_type, passage: e.passage, comprehension_level: e.comprehension_level })) out.push(`${at}: ${m}`);
+    if (!e.passage) continue;
+    const x = byId.get(e.passage);
+    if (!x && !PASSAGE_ID.test(e.passage)) out.push(`${at}: passage "${e.passage}" is not a passage of this pack or a PSG-… ID`);
+    if (x && e.class !== x.class) out.push(`${at}: Class ${e.class}, but its passage ${x.local_id} is Class ${x.class}`);
+    if (x && (e.level ?? e.class) !== x.class) out.push(`${at}: level ${e.level}, but a passage question's level is its passage's class (${x.class})`);
+    if (x && e.drivers?.reading != null && e.drivers.reading < x.reading_level) out.push(`${at}: Reading ${e.drivers.reading} is below its passage's reading level ${x.reading_level}`);
   }
   return out;
 }
@@ -198,6 +254,11 @@ export function contentHash(q: AnyPackQuestion): string {
   const { twin_group: _tg, extra_of: _xo, clone_key: _ck, ...rest } = rest0 as EnglishPackQuestion;
   return sha256(JSON.stringify(canon({ ...rest, figure: figure ? { sha256: figure.sha256 } : null })));
 }
+/** A passage's content fingerprint (not its review, checks, warnings or originality). */
+export function passageHash(x: PackPassage): string {
+  const { review: _r, warnings: _w, warning_reason: _wr, checks: _c, passed: _p, originality: _o, ...rest } = x;
+  return sha256(JSON.stringify(canon(rest)));
+}
 /** Published R2 key of a figure: flat, under figures/ (upload-figures and /api/files accept only figures/<name>.png). */
 export const figureKey = (runCode: string, localId: string) => `figures/${runCode}-${localId}.png`;
 
@@ -244,6 +305,55 @@ export function planItems(pack: Pack, mode: Mode, review: ReviewDecisions | null
     return { q, hash: contentHash(q), drop: null };
   });
 }
+
+// ---------------------------------------------------------------- passage sets (0066)
+export interface PassageSet {
+  key: string; passage: PackPassage | null; passage_id: string | null; hash: string; cls: number; min: number;
+  questions: Planned[]; dropped: Planned[]; drop: { reason: string } | null; review: { decision?: Decision; comment?: string | null } | null; warnings: string[];
+}
+/** The passage sets of a pack: each passage with its questions. A passage dropped (near-copy, review, failed checks, pilot not
+ *  approved) drops its questions; a NEW passage left with fewer questions than its class minimum (passage_question_counts) is
+ *  dropped whole. Word range, question count and the P6 mix are warnings only. Questions on an existing PSG-… form a set too. */
+export function planPassageSets(pack: Pack, planned: Planned[], mode: Mode, review: ReviewDecisions | null, settings: PassageSettings = DEFAULT_PASSAGE_SETTINGS): PassageSet[] {
+  const byKey = new Map<string, Planned[]>();
+  for (const pl of planned) { const k = (pl.q as EnglishPackQuestion).passage; if (pl.q.subject === 'grammar' && k) byKey.set(k, [...(byKey.get(k) ?? []), pl]); }
+  const out: PassageSet[] = [];
+  for (const [key, qs] of [...byKey.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const x = (pack.passages ?? []).find((y) => y.local_id === key) ?? null;
+    const cls = x?.class ?? qs[0]!.q.class;
+    const locale = x?.locale ?? 'IN';
+    const r = review?.decisions.get(key);
+    const rv = r ? { decision: r.decision, comment: r.comment } : x?.review ?? null;
+    const d = rv?.decision ?? null;
+    let drop: string | null = null, status: DropStatus = 'dropped_checks';
+    if (x) {
+      const o = x.originality;
+      if (o !== 'not_checked' && o.result === 'near_copy') { drop = `near-copy (longest run ${o.longest_run}, ${o.similarity}, closest ${o.closest_ref ?? '?'}); never stored`; status = 'dropped_near_copy'; }
+      else if (d === 'drop') { drop = 'Mac review: Drop'; status = 'dropped_review'; }
+      else if (!x.passed && d !== 'rescue') drop = `failed the engine's checks${x.warning_reason ? ` (${x.warning_reason})` : ''}`;
+      else if (mode === 'pilot' && d !== 'approve' && d !== 'rescue') { drop = d === 'fix' ? 'Mac review: Fix (not imported until approved)' : 'not approved in the Mac review pack yet'; status = 'dropped_review'; }
+    }
+    const range = questionRange(settings.passage_question_counts, locale, cls);
+    const min = x ? range?.[0] ?? 1 : 0;
+    const live = qs.filter((pl) => !pl.drop);
+    if (!drop && x && live.length < min) drop = `${live.length} question${live.length === 1 ? '' : 's'} left; Class ${cls} needs at least ${min}`;
+    const dropQ = (pl: Planned): Planned => pl.drop ? pl : { ...pl, drop: { status, reason: `passage set ${key} dropped: ${drop}` } };
+    const questions = drop ? [] : live;
+    const dropped = drop ? qs.map(dropQ) : qs.filter((pl) => pl.drop);
+    const warnings: string[] = [];
+    if (x) {
+      const wr = wordRange(settings.passage_word_limits, locale, x.passage_type, cls), n = wordCount(x.text);
+      if (wr && (n < wr[0] || n > wr[1])) warnings.push(`${n} words, outside ${wr[0]}–${wr[1]} for Class ${cls}`);
+      if (x.originality !== 'not_checked' && x.originality.result === 'sources_missing') warnings.push(`originality: sources missing (${(x.originality.missing ?? []).join(', ')}); can't be approved until checked`);
+      if (x.originality !== 'not_checked' && x.originality.result === 'flagged') warnings.push(`originality flagged (longest run ${x.originality.longest_run}, closest ${x.originality.closest_ref ?? '?'})`);
+    }
+    if (!drop) warnings.push(...mixWarnings(questions.map((pl) => ({ comprehension_level: (pl.q as EnglishPackQuestion).comprehension_level, topic_id: pl.q.topic_id })), x ? range : null, settings.passage_mix_topics));
+    out.push({ key, passage: x, passage_id: x ? null : key, hash: x ? passageHash(x) : sha256(key), cls, min, questions, dropped, drop: drop ? { reason: drop } : null, review: rv, warnings });
+  }
+  return out;
+}
+/** A passage as cms_gen_import_passage takes it. */
+const dbPassage = (x: PackPassage) => { const { review: _r, checks: _c, passed: _p, warnings: _w, warning_reason: _wr, local_id: _l, author_notes: _a, ...rest } = x; return rest; };
 
 /** The item as the database function takes it: run-level originality details merged in, the figure as its R2 key. */
 export function dbItem(pack: Pack, q: AnyPackQuestion, runCode: string): Record<string, unknown> {
@@ -297,6 +407,9 @@ export interface ImportResult {
   twins?: { set: number; unchanged: number; skipped: number; clone_key_differs: string[] };
   /** English Grammar (0063): questions recorded as originality "not applicable (no source)" */
   originality_na?: number;
+  /** Passage model (0066): one row per passage set; counts by status */
+  passages: { local_id: string; status: string; passage_id?: string | null; created?: boolean; error?: string; reason?: string; questions: number; warnings: string[]; cls: number; type: string | null }[];
+  passage_counts: Record<string, number>;
 }
 class DryRollback extends Error { constructor(public result: ImportResult) { super('dry run: rolled back'); } }
 
@@ -322,16 +435,24 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
       select cms.cms_gen_open_run(${sql.json(openPayload as never)}) as r`);
     const run = opened!.r;
     log(`${run.created ? 'Opened' : 'Continuing'} run ${run.run_code} (${pack.run.source_run}, ${o.mode}) · import #${run.import_id}`);
-    const imported = planned.filter((p) => !p.drop).map((p) => p.q);
+    // 0066: a passage question without its own setting takes its passage's (as cms_gen_import_passage writes it)
+    const imported = planned.filter((p) => !p.drop).map((p) => {
+      const e = p.q as EnglishPackQuestion, x = e.passage ? (pack.passages ?? []).find((y) => y.local_id === e.passage) : undefined;
+      return x && e.setting === undefined ? { ...p.q, setting: x.setting ?? null } as AnyPackQuestion : p.q;
+    });
     const setting_use = { existing: imported.filter((q) => q.setting && 'setting_id' in q.setting).length, new: imported.filter((q) => q.setting && 'new' in q.setting).length,
       bare: imported.filter((q) => !q.setting).length, new_settings: new Set(imported.flatMap((q) => (q.setting && 'new' in q.setting ? [q.setting.new] : []))).size,
       existing_settings: new Set(imported.flatMap((q) => (q.setting && 'setting_id' in q.setting ? [q.setting.setting_id] : []))).size };
     const res: ImportResult = { run_code: run.run_code, run_id: Number(run.run_id), import_id: Number(run.import_id), created: run.created, mode: o.mode, settings: run.settings,
       shared: run.shared ?? {}, links_proposed: [], setting_use,
-      items: [], counts: {}, figures: { uploaded: 0, present: 0 }, briefs: { set: 0, unchanged: 0, skipped: 0 }, closed: null, changed: [], dry_run: o.dryRun, approve: null };
+      items: [], counts: {}, figures: { uploaded: 0, present: 0 }, briefs: { set: 0, unchanged: 0, skipped: 0 }, closed: null, changed: [], dry_run: o.dryRun, approve: null,
+      passages: [], passage_counts: {} };
     const dir = dirname(o.packPath);
-    for (let i = 0; i < planned.length; i += o.batchSize) {
-      const chunk = planned.slice(i, i + o.batchSize);
+    // 0066: passage questions go in their passage's set (one transaction each), the rest in batches as before
+    const inSet = (pl: Planned) => pl.q.subject === 'grammar' && !!(pl.q as EnglishPackQuestion).passage;
+    const batched = planned.filter((pl) => !inSet(pl));
+    for (let i = 0; i < batched.length; i += o.batchSize) {
+      const chunk = batched.slice(i, i + o.batchSize);
       const batchNo = i / o.batchSize + 1;
       // figures first: a batch never references a file that is not in R2
       if (!o.dryRun) for (const p of chunk) {
@@ -359,6 +480,40 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
         res.briefs.set += s2!.r.set; res.briefs.unchanged += s2!.r.unchanged; res.briefs.skipped += s2!.r.skipped.length;
       }
     }
+    // 0066: passage sets, one transaction each (the passage and all its questions, or nothing)
+    if (planned.some(inSet)) {
+      const [cfg] = await unit('passage settings', (sql) => sql<{ c: Partial<PassageSettings> }[]>`select cms.cms_gen_config() as c`);
+      const settings = { ...DEFAULT_PASSAGE_SETTINGS, ...Object.fromEntries(Object.entries(cfg!.c).filter(([k, v]) => k.startsWith('passage_') && v)) } as PassageSettings;
+      const sets = planPassageSets(pack, planned, o.mode, o.review, settings);
+      let batchNo = Math.ceil(batched.length / o.batchSize);
+      for (const st of sets) {
+        batchNo++;
+        const qItem = (pl: Planned) => {
+          const q = pl.q as EnglishPackQuestion, x = st.passage;
+          // a passage question takes its passage's setting and familiarity unless it gives its own
+          const filled = x ? { ...q, setting: q.setting === undefined ? x.setting ?? null : q.setting, setting_familiarity: q.setting_familiarity ?? x.familiarity } : q;
+          return { local_id: q.local_id, content_hash: pl.hash, comprehension_level: q.comprehension_level, item: dbItem(pack, filled, run.run_code) };
+        };
+        const payload = { run_code: run.run_code, import_id: run.import_id, batch_no: batchNo, set: {
+          local_id: st.key, content_hash: st.hash, ...(st.passage ? { passage: dbPassage(st.passage) } : { passage_id: st.passage_id }),
+          min_questions: st.min, warnings: st.warnings.map((w) => ({ kind: 'passage', reason: w })), review: st.review, ...(st.drop ? { drop: st.drop } : {}),
+          questions: st.questions.map(qItem),
+          dropped: st.dropped.map((pl) => ({ local_id: pl.q.local_id, content_hash: pl.hash, drop: pl.drop, item: { warnings: pl.q.warnings ?? [], warning_reason: pl.q.warning_reason ?? null, checks: pl.q.checks ?? {}, review: pl.q.review ?? null } })) } };
+        const [r] = await unit(`passage ${st.key}`, (sql) => sql<{ r: { local_id: string; status: string; passage_id?: string; created?: boolean; error?: string; reason?: string; questions: ItemResult[] } }[]>`
+          select cms.cms_gen_import_passage(${sql.json(payload as never)}) as r`);
+        const pr = r!.r;
+        for (const it of pr.questions ?? []) {
+          res.items.push(it); res.counts[it.status] = (res.counts[it.status] ?? 0) + 1;
+          if (it.status === 'changed') res.changed.push(it.local_id);
+          if (it.link_proposed && !res.links_proposed.includes(it.link_proposed)) res.links_proposed.push(it.link_proposed);
+        }
+        if (pr.status === 'changed') res.changed.push(st.key);
+        res.passages.push({ local_id: st.key, status: pr.status, passage_id: pr.passage_id ?? null, created: pr.created, error: pr.error, reason: pr.reason,
+          questions: st.questions.length, warnings: st.warnings, cls: st.cls, type: st.passage?.passage_type ?? null });
+        res.passage_counts[pr.status] = (res.passage_counts[pr.status] ?? 0) + 1;
+        log(`  passage ${st.key}${pr.passage_id ? ` → ${pr.passage_id}` : ''}: ${pr.status}${pr.error ? ` (${pr.error})` : pr.reason ? ` (${pr.reason})` : ''} · questions ${fmtCounts((pr.questions ?? []).reduce((m: Record<string, number>, x) => (m[x.status] = (m[x.status] ?? 0) + 1, m), {})) || 'none'}`);
+      }
+    }
     // Q47 (English): twin groups and extras, on the questions this run imported (idempotent; audited)
     if (pack.run.subject === 'grammar' && pack.questions.some((q) => q.subject === 'grammar' && ((q as EnglishPackQuestion).twin_group || (q as EnglishPackQuestion).extra_of || (q as EnglishPackQuestion).clone_key))) {
       const t = twinItems(planned, res.items, pack.run.source_run);
@@ -379,8 +534,9 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
     }
     if (o.approve) res.approve = await approveImported(unit, res, planned, o.batchSize, log);
     const [c] = await unit('close run', (sql) => sql<{ r: { status: string; items: Record<string, number> } }[]>`
-      select cms.cms_gen_close_run(${sql.json({ run_code: run.run_code, import_id: run.import_id, counts: { this_pass: res.counts, figures: res.figures, ...(res.approve ? { approve: approveCounts(res.approve) } : {}) },
-        error_report: res.items.filter((x) => ['failed', 'changed'].includes(x.status)).map((x) => ({ local_id: x.local_id, status: x.status, why: x.error ?? 'imported earlier with different content' })) } as never)}) as r`);
+      select cms.cms_gen_close_run(${sql.json({ run_code: run.run_code, import_id: run.import_id, counts: { this_pass: res.counts, passages: res.passage_counts, figures: res.figures, ...(res.approve ? { approve: approveCounts(res.approve) } : {}) },
+        error_report: [...res.items.filter((x) => ['failed', 'changed'].includes(x.status)).map((x) => ({ local_id: x.local_id, status: x.status, why: x.error ?? 'imported earlier with different content' })),
+          ...res.passages.filter((x) => ['failed', 'changed'].includes(x.status)).map((x) => ({ local_id: x.local_id, status: `passage ${x.status}`, why: x.error ?? 'imported earlier with different content' }))] } as never)}) as r`);
     res.closed = c!.r;
     return res;
   };

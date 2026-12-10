@@ -65,7 +65,22 @@ try {
   lease = await takeLease({ kind: 'gen_import', holder: `gen:import ${pack.run.source_run} (pid ${process.pid})`, note: `${mode}${dryRun ? ' dry run' : ''}` });
   const r = await runPackImport({ packPath, pack, mode, review, dryRun, batchSize, gitCommit, log: (s) => console.log(s),
     runUnit: freshConnections({ log: (s) => console.log(s) }), figures: target === 'local' ? new LocalFigures() : new RealFigures(), dryRunSql: sql, approve });
-  console.log(`\n${r.run_code}${dryRun ? ' (dry run, rolled back)' : ''}: ${Object.entries(r.counts).map(([k, v]) => `${v} ${k}`).join(' · ')} · figures ${r.figures.uploaded} uploaded, ${r.figures.present} already there`);
+  if (r.passages.length) {
+    // 0066: two blocks, passages then questions (plan §5)
+    const by = (f: (x: (typeof r.passages)[number]) => string) => Object.entries(r.passages.reduce((m: Record<string, number>, x) => (m[f(x)] = (m[f(x)] ?? 0) + 1, m), {})).sort().map(([k, v]) => `${v} ${k}`).join(' · ');
+    console.log(`\nPassages${dryRun ? ' (dry run)' : ''}: ${by((x) => x.status)}`);
+    console.log(`  by type: ${by((x) => x.type ?? 'existing passage')} · by class: ${by((x) => `Class ${x.cls}`)}`);
+    for (const x of r.passages) {
+      const notes = [...(x.error ? [`✗ ${x.error}`] : []), ...(x.reason ? [x.reason] : []), ...x.warnings.map((w) => `⚠ ${w}`)];
+      console.log(`  ${x.local_id}${x.passage_id ? ` → ${x.passage_id}` : ''}: ${x.status}, ${x.questions} question(s)${notes.length ? ` — ${notes.join('; ')}` : ''}`);
+    }
+    const lv = pack.questions.filter((q) => (q as { passage?: string }).passage && r.items.some((i) => i.local_id === q.local_id && i.status === 'imported'))
+      .reduce((m: Record<string, number>, q) => { const l = (q as { comprehension_level?: string }).comprehension_level ?? '?'; m[l] = (m[l] ?? 0) + 1; return m; }, {});
+    console.log(`Questions${dryRun ? ' (dry run)' : ''} on passages, imported by comprehension level: ${Object.entries(lv).map(([k, v]) => `${v} ${k}`).join(' · ') || 'none'}`);
+    const short = r.passages.filter((x) => x.warnings.some((w) => w.startsWith('mix:') || w.includes('question')));
+    console.log(`  passages short of the mix or outside the question count (warnings): ${short.length ? short.map((x) => x.local_id).join(', ') : 'none'}`);
+  }
+  console.log(`\n${r.run_code}${dryRun ? ' (dry run, rolled back)' : ''}: questions ${Object.entries(r.counts).map(([k, v]) => `${v} ${k}`).join(' · ') || 'none'} · figures ${r.figures.uploaded} uploaded, ${r.figures.present} already there`);
   if (r.briefs.set + r.briefs.unchanged + r.briefs.skipped) console.log(`image briefs: ${r.briefs.set} set · ${r.briefs.unchanged} unchanged · ${r.briefs.skipped} skipped`);
   const u = r.setting_use;
   console.log(`settings (imported questions): ${u.existing} on ${u.existing_settings} existing SETs · ${u.new} on ${u.new_settings} new settings (Proposed) · ${u.bare} bare`
