@@ -12,7 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
 import { acceptExisting, acceptGroup, acceptTrap, conceptMicros, discConcepts, discGroups, discGroupsByPk, discItems, discRuns, rejectGroup, type ConceptMicro } from './discoveryApi';
 import { anyDiscFilter, discHash, dupFlags, dupText, editsOf, GROUP_STATUS_LABEL, groupMatches, linkText, MAX_MICRO, NO_DISC_FILTERS, outcomeText, over12, RUN_STATUS_LABEL,
-  samplesOf, sortGroups, SOURCE_LABEL, trapItemsOf, visibleRuns, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem,
+  namedByMerge, sampleOptions, samplesOf, sortGroups, SOURCE_LABEL, trapItemsOf, visibleRuns, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem,
   type DiscRoute, type DiscRun, type DupFlag, type Sample } from './discoveryLogic';
 import { TYPE_LABEL } from './microLogic';
 
@@ -250,6 +250,7 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onChang
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const samples = samplesOf(g, items);
+  const byMerge = namedByMerge(g, items);
   const pending = g.status === 'pending';
   const act = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await fn(); onChanged(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
   const edits = editsOf(g.chosen, draft);
@@ -261,6 +262,7 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onChang
         <SourceBadge s={g.source} />
         <strong className="disc-name">{c.name}</strong>
         <span className={`tag mtype mt-${c.type}`}>{TYPE_LABEL[String(c.type)] ?? c.type}</span>
+        {byMerge && <span className="small muted disc-bymerge" title="The discovery models wrote no name or type; the merge assigned both. Edit them before accepting if needed.">name and type by the merge</span>}
         {c.ceiling && <span className={`tag ceil ceil-${c.ceiling}`}>{c.ceiling}</span>}
         <DupBadge g={g} />
         <GroupStatus g={g} />
@@ -299,10 +301,10 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onChang
       )}
       {editing && (
         <div className="micro-confirm disc-edit">
-          <label className="small">Name <span className="muted">({wordCount(draft.name)} words; at most 12)</span><input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+          <label className="small">Name{byMerge && <span className="muted"> (from the merge)</span>} <span className="muted">({wordCount(draft.name)} words; at most 12)</span><input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
           <label className="small">Statement <span className="muted">({wordCount(draft.statement)} words; aim for 15–20, at most 30)</span>
             <textarea rows={2} value={draft.statement} onChange={(e) => setDraft({ ...draft, statement: e.target.value })} /></label>
-          <label className="small">Type <select value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })}>
+          <label className="small">Type{byMerge && <span className="muted"> (from the merge)</span>} <select value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })}>
             {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <div><button className="approve" disabled={busy || !draft.name.trim() || !draft.statement.trim()} onClick={() => act(() => acceptGroup(g.group_pk, edits))}>
             {Object.keys(edits).length ? 'Accept with edits' : 'Accept'}</button>{' '}
@@ -322,15 +324,18 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onChang
 }
 
 function SampleBox({ model, idx, s, flags }: { model: 'claude' | 'gemini'; idx: number; s: Sample | null; flags: string[] }) {
+  const opts = sampleOptions(s);
   return (
     <div className={`disc-sample ${model}`}>
       <div className="small muted disc-sample-head">{model === 'claude' ? "Claude's sample" : "Gemini's sample"} <span className="mono">#{idx}</span>{s?.format && <> · {s.format}</>}</div>
       {!s ? <p className="muted small">No sample.</p> : <>
         <p className="disc-stem">{s.stem}</p>
-        {s.options && s.options.length > 0 && <ol className="disc-opts small" type="A">{s.options.map((o, i) => <li key={i}>{String(o).replace(/^[A-D]\)\s*/, '')}</li>)}</ol>}
-        <div className="small"><strong>Correct:</strong> {String(s.correct ?? '—')}{s.accepted_answers && s.accepted_answers.length > 0 && <span className="muted"> (accepted: {s.accepted_answers.join(', ')})</span>}</div>
+        {opts.length > 0 && <ul className="plain disc-opts small">{opts.map((o) => (
+          <li key={o.letter} className={o.correct ? 'correct' : ''}><span className="mono disc-letter">{o.letter}</span> {o.text}
+            {o.correct ? <span className="disc-ok"> ✓ correct</span> : o.tag && <span className="muted disc-tag"> — {o.tag}</span>}</li>))}</ul>}
+        {opts.length === 0 && <div className="small"><strong>Correct:</strong> {String(s.correct ?? '—')}{s.accepted_answers && s.accepted_answers.length > 0 && <span className="muted"> (accepted: {s.accepted_answers.join(', ')})</span>}</div>}
         {s.solution && <div className="small"><strong>Solution:</strong> {s.solution}</div>}
-        {s.wrong_answers && s.wrong_answers.length > 0 && <div className="small"><strong>Wrong answers:</strong>
+        {opts.length === 0 && s.wrong_answers && s.wrong_answers.length > 0 && <div className="small"><strong>Wrong answers:</strong>
           <ul className="plain">{s.wrong_answers.map((w, i) => <li key={i}><span className="mono">{String(w.value)}</span> — {w.from_failure}</li>)}</ul></div>}
         {s.needs_picture && <div className="small disc-pic"><strong>Picture:</strong> {s.picture_description || <span className="error">no description</span>}</div>}
       </>}

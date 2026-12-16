@@ -6,14 +6,16 @@
    "source": "both",
    "chosen": {
     "from": "A",
-    "name": "Plain case: Equivalent fractions",
     "statement": "Know how to make an equal fraction by multiplying both the top and the bottom by the same number.",
-    "type": "base_skill",
     "failure": "No trap: the child needs the basic skill",
     "ceiling": "Simple",
     "ceiling_reason": "One step of scaling.",
-    "combines": []
+    "combines": [],
+    "name": "Plain case: Equivalent fractions",
+    "type": "base_skill"
    },
+   "name": "Plain case: Equivalent fractions",
+   "type": "base_skill",
    "items": [
     {
      "list": "A",
@@ -37,14 +39,16 @@
    "source": "both",
    "chosen": {
     "from": "B",
-    "name": "Adds the same number to both terms",
     "statement": "To keep a fraction the same size, multiply both terms by one number; never add the same number to both.",
-    "type": "misconception",
     "failure": "Adds the same number to the top and the bottom and thinks the fraction stays equal.",
     "ceiling": "Simple",
     "ceiling_reason": "The wrong idea shows in a one-step question.",
-    "combines": []
+    "combines": [],
+    "name": "Adds the same number to both terms",
+    "type": "misconception"
    },
+   "name": "Adds the same number to both terms",
+   "type": "misconception",
    "items": [
     {
      "list": "A",
@@ -68,14 +72,16 @@
    "source": "claude_only",
    "chosen": {
     "from": "A",
-    "name": "Missing term when scaling down",
     "statement": "When the new denominator is smaller, divide both terms by the same number to find the missing term.",
-    "type": "question_pattern",
     "failure": "Multiplies instead of dividing when the second fraction has smaller terms.",
     "ceiling": "Medium",
     "ceiling_reason": "Needs the factor found by division.",
-    "combines": []
+    "combines": [],
+    "name": "Missing term when scaling down",
+    "type": "question_pattern"
    },
+   "name": "Missing term when scaling down",
+   "type": "question_pattern",
    "items": [
     {
      "list": "A",
@@ -96,14 +102,16 @@
    "source": "gemini_only",
    "chosen": {
     "from": "B",
-    "name": "Scales only the denominator",
     "statement": "Change both terms: multiply the top and the bottom by the same number, not only the bottom.",
-    "type": "slip",
     "failure": "Multiplies only the denominator (or only the numerator) in a hurry.",
     "ceiling": "Simple",
     "ceiling_reason": "A one-step slip.",
-    "combines": []
+    "combines": [],
+    "name": "Scales only the denominator",
+    "type": "slip"
    },
+   "name": "Scales only the denominator",
+   "type": "slip",
    "items": [
     {
      "list": "B",
@@ -124,14 +132,16 @@
    "source": "claude_only",
    "chosen": {
     "from": "A",
-    "name": "Simplest form needs the highest common factor",
     "statement": "Divide by the highest common factor to reach the simplest form in one step, then check no factor is left.",
-    "type": "hidden_rule",
     "failure": "Stops after dividing by a small common factor and calls it the simplest form.",
     "ceiling": "Medium",
     "ceiling_reason": "Two-step simplification.",
-    "combines": []
+    "combines": [],
+    "name": "Simplest form needs the highest common factor",
+    "type": "hidden_rule"
    },
+   "name": "Simplest form needs the highest common factor",
+   "type": "hidden_rule",
    "items": [
     {
      "list": "A",
@@ -147,17 +157,19 @@
    "source": "gemini_only",
    "chosen": {
     "from": "B",
-    "name": "Equal fraction with a given total of terms",
     "statement": "Use the ratio of the terms: split the total in the same ratio as the top and the bottom.",
-    "type": "question_pattern",
     "failure": "Tries pairs at random or adds the total to both terms.",
     "ceiling": "Achiever",
     "ceiling_reason": "Needs ratio reasoning beyond one scaling step.",
     "combines": [
      "Equivalent fractions",
      "Sharing in a ratio"
-    ]
+    ],
+    "name": "Equal fraction with a given total of terms",
+    "type": "question_pattern"
    },
+   "name": "Equal fraction with a given total of terms",
+   "type": "question_pattern",
    "items": [
     {
      "list": "B",
@@ -174,6 +186,7 @@
    "group_id": "T1",
    "source": "both",
    "chosen": {
+    "from": "A",
     "scenario": "A missing numerator where the new denominator is a multiple of the old one",
     "clue": "One denominator divides the other exactly",
     "lengthy_way": "Lists many equal fractions until the denominator appears",
@@ -192,6 +205,7 @@
      "index": 0
     }
    ],
+   "possible_match": [],
    "related_micro_id": "MCR-9802",
    "link_strength": "partial",
    "reason": "Same quick way."
@@ -200,6 +214,7 @@
    "group_id": "T2",
    "source": "gemini_only",
    "chosen": {
+    "from": "B",
     "scenario": "Checking whether two fractions are equal",
     "clue": "Two fractions given, \"are they equal?\"",
     "lengthy_way": "Simplifies both fractions fully",
@@ -214,6 +229,7 @@
      "index": 1
     }
    ],
+   "possible_match": [],
    "related_micro_id": null,
    "link_strength": null,
    "reason": "Only in B."
@@ -221,11 +237,18 @@
  ],
  "review_notes": [
   "G3 and G4 may be the same point (missing term).",
-  "Gemini found an Achiever point (G6) that Claude did not."
+  "Gemini found an Achiever point (G6) that Claude did not.",
+  "Speed traps: Cross-multiplication (T2) is only in Gemini's list."
  ],
+ "flags": [],
+ "named_by": "merge",
+ "chunks": {
+  "micro": "mc1",
+  "traps": "tm1"
+ },
  "checks": {
   "ok": true,
   "failures": []
  },
- "at": "2026-12-16T19:59:34"
+ "at": "2026-12-16T21:54:48"
 }

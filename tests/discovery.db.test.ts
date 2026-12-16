@@ -376,3 +376,28 @@ describe('step 6: duplicate flags and superseded runs', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------- step 6 design v1.5: name and type from the merge
+describe('step 6 v1.5: items without a name or type; groups named and typed by the merge', () => {
+  it('stores the compact items as written and the merge name and type in chosen; Accept uses them, or Sambit\'s edits', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      await writeRun(tx, readRun(FIX2), { gitCommit: null, reason: 'test' });
+      const items = await tx`select payload from cms.cms_discovery_items where run_id = ${R2} and kind = 'micro_concept'`;
+      expect(items).toHaveLength(13);
+      expect(items.every((i) => !('name' in i.payload) && !('type' in i.payload) && typeof i.payload.is_base_skill === 'boolean')).toBe(true);
+      expect(Object.keys(items[0]!.payload.sample).sort()).toEqual(['correct', 'needs_picture', 'options', 'picture_description', 'stem', 'wrong_tags']);
+      const [g2] = await tx`select group_pk, chosen from cms.cms_discovery_groups where run_id = ${R2} and concept_id = ${EQ} and group_id = 'G2'`;
+      expect(g2!.chosen).toMatchObject({ name: 'Adds the same number to both terms', type: 'misconception', from: 'B' });
+      const [g5] = await tx`select group_pk from cms.cms_discovery_groups where run_id = ${R2} and concept_id = ${EQ} and group_id = 'G5'`;
+      await h.as();
+      const [a] = await tx`select cms.cms_accept_discovery_group(${g2!.group_pk}, '{}'::jsonb) as r`;
+      const [b] = await tx`select cms.cms_accept_discovery_group(${g5!.group_pk}, ${tx.json({ name: 'Simplest form in one step', type: 'shortcut' } as never)}) as r`;
+      await h.owner();
+      const made = await tx`select micro_id, name, type from cms.cms_micro_concepts where micro_id in (${a!.r.micro_id}, ${b!.r.micro_id}) order by micro_id`;
+      expect(made.map((m) => [m.name, m.type])).toEqual([['Adds the same number to both terms', 'misconception'], ['Simplest form in one step', 'shortcut']]);
+      expect(b!.r.edited).toEqual({ name: { before: 'Simplest form needs the highest common factor', after: 'Simplest form in one step' },
+        type: { before: 'hidden_rule', after: 'shortcut' } });
+    });
+  });
+});

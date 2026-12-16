@@ -9,6 +9,10 @@
 //   dupcheck/dupcheck.json         (step 6) {status, prompt, pairs: [{kind, a, b, reason, suggested_owner}], rejected, checks}
 // Step 6 (0073): the duplicate flags go into cms_discovery_groups.dup_of (both groups of a pair get one entry each; NULL when
 // the run had no duplicate check), and run.json "supersedes" marks that earlier run superseded (no group of it changes).
+// Step 6 design v1.5 (Sambit, 16 Dec 2026 night): the discovery models write NO name and NO type (items may have neither;
+// pass-1 items carry is_base_skill and a compact sample); the merge (merge-prompt.md v3) names and types every group. The
+// name and type are read from the merge output (chosen.name / chosen.type, else the group's own name / type), never from
+// the model items, and are checked here (a name of at most 12 words, a valid type, exactly one base skill per concept).
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +23,7 @@ export const BY_LABEL = 'discovery:load';
 export const MICRO_TYPES = ['base_skill', 'misconception', 'hidden_rule', 'question_pattern', 'slip', 'shortcut'] as const;
 export const CEILINGS = ['Simple', 'Medium', 'Complex', 'Achiever'] as const;
 export const SOURCES = ['both', 'claude_only', 'gemini_only'] as const;
-const MICRO_TEXT = ['name', 'statement', 'type', 'failure', 'ceiling', 'ceiling_reason'] as const;
+const MICRO_COPIED = ['statement', 'failure', 'ceiling'] as const;   // merge v3: copied exactly from a grouped item (name and type are the merge's own)
 const TRAP_TEXT = ['scenario', 'clue', 'lengthy_way', 'quick_way', 'holds_when', 'example', 'rule'] as const;
 
 // ---------------------------------------------------------------- export
@@ -57,8 +61,12 @@ export interface ModelAnswer { model: 'claude' | 'gemini'; model_id?: string; st
   flags?: Record<string, { kind: string; index: number | null; flag: string }[]> }
 export interface GroupRef { list: 'A' | 'B'; index: number }
 export interface MergeGroup { group_id: string; source: string; chosen: Record<string, unknown>; items: GroupRef[]; possible_match?: { group_id: string; reason: string }[];
-  existing_match?: { micro_id: string; confidence: string; reason: string } | null; reason?: string }
-export interface MergeTrapGroup { group_id: string; source: string; chosen: Record<string, unknown>; items: GroupRef[]; related_micro_id: string | null; link_strength: string | null; reason?: string }
+  existing_match?: { micro_id: string; confidence: string; reason: string } | null; reason?: string; name?: string; type?: string }
+export interface MergeTrapGroup { group_id: string; source: string; chosen: Record<string, unknown>; items: GroupRef[]; related_micro_id: string | null; link_strength: string | null;
+  reason?: string; possible_match?: { group_id: string; reason: string }[] }
+/** The text of a micro-concept group as it is stored: the merge's chosen text plus the merge-assigned name and type. */
+export const groupChosen = (g: MergeGroup) => ({ ...g.chosen, name: g.chosen?.name ?? g.name ?? null, type: g.chosen?.type ?? g.type ?? null });
+const words = (s: unknown) => (typeof s === 'string' ? s.trim().split(/\s+/).filter(Boolean).length : 0);
 export interface MergeFile { concept_id: string; groups: MergeGroup[]; trap_groups: MergeTrapGroup[]; review_notes?: string[]; checks?: { ok: boolean; failures: string[] } }
 export type GroupKind = 'micro_concept' | 'speed_trap';
 export interface DupRef { concept_id: string; group_id: string }
@@ -115,7 +123,8 @@ export function readRun(dir: string): RunInput {
 const listOf = (answers: RunInput['answers'], conceptId: string, list: 'A' | 'B', kind: 'micro_concepts' | 'speed_traps') =>
   (answers[LIST_MODEL[list]]?.concepts.find((c) => c.concept_id === conceptId)?.[kind] ?? []) as Record<string, unknown>[];
 
-/** The merge-prompt script checks: every item in exactly one group, chosen text copied from a grouped item, a valid source. */
+/** The merge-prompt script checks: every item in exactly one group, chosen text copied from a grouped item, a valid source;
+ *  every micro-concept group named (at most 12 words) and typed by the merge, with exactly one base skill per concept. */
 export function mergeChecks(m: MergeFile, answers: RunInput['answers']): string[] {
   const out: string[] = [];
   const one = (kind: 'micro_concepts' | 'speed_traps', groups: (MergeGroup | MergeTrapGroup)[], fields: readonly string[], label: string) => {
@@ -147,16 +156,22 @@ export function mergeChecks(m: MergeFile, answers: RunInput['answers']): string[
       listOf(answers, m.concept_id, list, kind).forEach((_, i) => { if (!seen.has(`${list}${i}`)) out.push(`${label === 'group' ? 'micro-concept' : 'speed trap'} ${list}${i} is in no group (dropped)`); });
     }
   };
-  one('micro_concepts', m.groups ?? [], MICRO_TEXT, 'group');
+  one('micro_concepts', m.groups ?? [], MICRO_COPIED, 'group');
   one('speed_traps', m.trap_groups ?? [], TRAP_TEXT, 'trap group');
   for (const g of m.groups ?? []) {
-    const t = g.chosen?.type as string;
+    const c = groupChosen(g);
+    const t = c.type as string;
     if (!MICRO_TYPES.includes(t as never)) out.push(`group ${g.group_id}: unknown type "${t}"`);
+    if (!String(c.name ?? '').trim()) out.push(`group ${g.group_id}: no name`);
+    else if (words(c.name) > 12) out.push(`group ${g.group_id}: name has ${words(c.name)} words (at most 12)`);
     const ce = g.chosen?.ceiling as string | undefined;
     if (ce && !CEILINGS.includes(ce as never)) out.push(`group ${g.group_id}: unknown ceiling "${ce}"`);
     for (const p of g.possible_match ?? []) if (!(m.groups ?? []).some((x) => x.group_id === p.group_id)) out.push(`group ${g.group_id}: possible match ${p.group_id} does not exist`);
   }
+  const nBase = (m.groups ?? []).filter((g) => groupChosen(g).type === 'base_skill').length;
+  if ((m.groups ?? []).length && nBase !== 1) out.push(`${nBase} base_skill groups (exactly one is required)`);
   for (const g of m.trap_groups ?? []) {
+    for (const p of g.possible_match ?? []) if (!(m.trap_groups ?? []).some((x) => x.group_id === p.group_id)) out.push(`trap group ${g.group_id}: possible match ${p.group_id} does not exist`);
     if (g.link_strength && !['mapped', 'partial'].includes(g.link_strength)) out.push(`trap group ${g.group_id}: unknown link_strength "${g.link_strength}"`);
     if (g.link_strength && !g.related_micro_id) out.push(`trap group ${g.group_id}: link_strength without related_micro_id`);
   }
@@ -298,8 +313,8 @@ export async function writeRun(tx: Tx, inp: RunInput, o: { gitCommit: string | n
   const rows = newGroups.map(({ concept_id, kind, g }) => {
     const refs = g.items.map((i) => ({ list: i.list, index: i.index, model: LIST_MODEL[i.list], item_id: itemIds.get(`${concept_id}|${LIST_MODEL[i.list]}|${kind}|${i.index}`)! }));
     const mg = g as MergeGroup, tg = g as MergeTrapGroup;
-    return { concept_id, kind, group_id: g.group_id, source: g.source, chosen: g.chosen, items: refs, item_ids: refs.map((r) => r.item_id),
-      possible_match: kind === 'micro_concept' ? mg.possible_match ?? [] : [],
+    return { concept_id, kind, group_id: g.group_id, source: g.source, chosen: kind === 'micro_concept' ? groupChosen(mg) : g.chosen, items: refs, item_ids: refs.map((r) => r.item_id),
+      possible_match: (kind === 'micro_concept' ? mg.possible_match : tg.possible_match) ?? [],
       existing_match_micro_id: kind === 'micro_concept' ? mg.existing_match?.micro_id ?? null : null,
       existing_match: kind === 'micro_concept' && mg.existing_match ? { confidence: mg.existing_match.confidence, reason: mg.existing_match.reason } : null,
       related_micro_id: kind === 'speed_trap' ? tg.related_micro_id ?? null : null, link_strength: kind === 'speed_trap' ? tg.link_strength ?? null : null,

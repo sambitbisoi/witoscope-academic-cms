@@ -1310,7 +1310,13 @@ span.src { padding: 0 4px; border-radius: 4px; }
 .disc-sample.claude { border-top: 3px solid var(--proposed); }
 .disc-sample.gemini { border-top: 3px solid var(--multi); }
 .disc-stem { margin: 4px 0; font-weight: 500; }
-.disc-opts { margin: 2px 0 4px; padding-left: 22px; }
+.disc-opts { margin: 2px 0 4px; padding-left: 0; }
+.disc-opts li { padding: 1px 0; }
+.disc-opts li.correct { font-weight: 600; }
+.disc-letter { display: inline-block; width: 1.4em; color: var(--muted); }
+.disc-ok { color: var(--ok); font-weight: 600; }
+.disc-tag { font-weight: 400; }
+.disc-bymerge { font-style: italic; }
 .disc-flags { margin-top: 6px; color: var(--warn); }
 .disc-pic { margin-top: 4px; }
 .disc-outcome { margin: 6px 0 0; font-weight: 600; }

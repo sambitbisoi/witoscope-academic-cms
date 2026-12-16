@@ -32,8 +32,25 @@ export interface DiscRun { run_id: string; subject: string; scope: { chapters: s
 export interface DiscConcept { run_id: string; concept_id: string; concept_name: string; concept_class: number; n_groups: number; n_both: number; n_claude_only: number;
   n_gemini_only: number; n_pending: number; n_existing_match: number; n_possible_match: number; n_traps: number; n_traps_pending: number; n_micro_in_cms: number; review_notes: string[];
   n_dup?: number; n_traps_dup?: number }
-export interface Sample { format?: string; stem?: string; options?: (string | number)[]; correct?: string | number; accepted_answers?: (string | number)[]; solution?: string;
-  wrong_answers?: { value: string | number; from_failure: string }[]; needs_picture?: boolean; picture_description?: string }
+/** A model's sample question. v1.5 (compact): options {A: …, D: …}, correct = a letter, wrong_tags {letter: short tag}.
+ *  Earlier runs: options as a list, wrong_answers with the failure behind each value, a solution. */
+export interface Sample { format?: string; stem?: string; options?: (string | number)[] | Record<string, string | number>; correct?: string | number;
+  accepted_answers?: (string | number)[]; solution?: string; wrong_answers?: { value: string | number; from_failure: string }[]; wrong_tags?: Record<string, string>;
+  needs_picture?: boolean; picture_description?: string }
+export interface SampleOption { letter: string; text: string; correct: boolean; tag: string | null }
+/** The options of a sample in one compact shape (letter, text, correct, the tag of a wrong option), for both formats. */
+export function sampleOptions(s: Sample | null): SampleOption[] {
+  if (!s?.options) return [];
+  const pairs: [string, string][] = Array.isArray(s.options)
+    ? s.options.map((o, i) => [String.fromCharCode(65 + i), String(o).replace(/^[A-D]\)\s*/, '')])
+    : Object.entries(s.options).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, String(v)]);
+  const corr = String(s.correct ?? '').trim();
+  return pairs.map(([letter, text]) => {
+    const correct = corr === letter || corr === text;
+    const old = (s.wrong_answers ?? []).find((w) => String(w.value) === letter || String(w.value) === text);
+    return { letter, text, correct, tag: correct ? null : s.wrong_tags?.[letter] ?? old?.from_failure ?? null };
+  });
+}
 export interface DiscItem { item_id: number; concept_id: string; model: 'claude' | 'gemini'; kind: 'micro_concept' | 'speed_trap'; idx: number; payload: Record<string, unknown> & { sample?: Sample }; flags: string[] }
 export interface DiscGroup { group_pk: number; run_id: string; concept_id: string; kind: 'micro_concept' | 'speed_trap'; group_id: string; source: Source;
   chosen: Record<string, unknown>; items: { list: 'A' | 'B'; model: 'claude' | 'gemini'; index: number; item_id: number }[]; item_ids: number[];
@@ -72,6 +89,11 @@ export function samplesOf(g: DiscGroup, items: DiscItem[]): { model: 'claude' | 
   return g.item_ids.map((id) => by.get(id)).filter((x): x is DiscItem => !!x)
     .sort((a, b) => Number(a.model === 'gemini') - Number(b.model === 'gemini') || a.idx - b.idx)
     .map((i) => ({ model: i.model, idx: i.idx, sample: (i.payload.sample as Sample) ?? null, flags: i.flags ?? [] }));
+}
+/** v1.5: the discovery models wrote no name and no type, so the group's name and type come from the merge. */
+export function namedByMerge(g: DiscGroup, items: DiscItem[]): boolean {
+  const own = items.filter((i) => g.item_ids.includes(i.item_id));
+  return own.length > 0 && own.every((i) => !('name' in i.payload) && !('type' in i.payload));
 }
 export function trapItemsOf(g: DiscGroup, items: DiscItem[]) {
   const by = new Map(items.map((i) => [i.item_id, i]));

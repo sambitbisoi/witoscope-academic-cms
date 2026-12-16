@@ -1,11 +1,12 @@
 // Micro-concepts build step 5: the pure helpers of the Discovery screen (web/src/discoveryLogic.ts), its route, and the
-// loader's file checks on the fixture run (scripts/lib/discovery.ts, no database).
+// loader's file checks on the fixture run (scripts/lib/discovery.ts, no database). Step 6 design v1.5: compact samples,
+// name and type from the merge (fixture run 2 is a v1.5 run).
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { discHash, dupFlags, dupText, editsOf, groupMatches, linkText, NO_DISC_FILTERS, outcomeText, over12, parseDiscRoute, samplesOf, sortGroups, visibleRuns,
+import { discHash, dupFlags, dupText, editsOf, groupMatches, linkText, namedByMerge, NO_DISC_FILTERS, outcomeText, over12, parseDiscRoute, sampleOptions, samplesOf, sortGroups, visibleRuns,
   type DiscConcept, type DiscGroup, type DiscItem, type DiscRun } from '../web/src/discoveryLogic.ts';
 import { parseRoute } from '../web/src/logic.ts';
-import { classRange, dupChecks, dupOf, readRun } from '../scripts/lib/discovery.ts';
+import { classRange, dupChecks, dupOf, groupChosen, mergeChecks, readRun, type MergeFile } from '../scripts/lib/discovery.ts';
 
 const g = (o: Partial<DiscGroup>): DiscGroup => ({ group_pk: 1, run_id: 'R1', concept_id: 'C1', kind: 'micro_concept', group_id: 'G1', source: 'both',
   chosen: { name: 'n', statement: 's', type: 'misconception', ceiling: 'Simple' }, items: [], item_ids: [], possible_match: [], existing_match_micro_id: null,
@@ -111,5 +112,49 @@ describe('step 6: loader file checks on fixture run 2', () => {
     expect(dupChecks(bad, r.merges)).toEqual(['pair 1 (G4-FRC-C1 T1 / G4-FRC-C702 T1): G4-FRC-C702 T1 is not a speed-trap group of this run',
       'pair 1 (G4-FRC-C1 T1 / G4-FRC-C702 T1): suggested_owner G4-FRC-C9 is neither concept']);
     expect(dupOf(readRun(join(import.meta.dirname, 'fixtures/discovery-run')))).toBeNull();   // the step-5 run had no duplicate check
+  });
+});
+
+describe('step 6 v1.5: compact samples and the name and type from the merge', () => {
+  const FIX2 = join(import.meta.dirname, 'fixtures/discovery-run-2');
+  it('the v1.5 run passes: the models wrote no name or type; the merge did, and it is read from the merge', () => {
+    const r = readRun(FIX2);
+    expect(r.stops).toEqual([]);
+    const items = r.answers.claude!.concepts.flatMap((c) => c.micro_concepts);
+    expect(items.every((i) => !('name' in i) && !('type' in i) && typeof i.is_base_skill === 'boolean')).toBe(true);
+    const m = r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!;
+    const g1 = m.groups[1]!;
+    expect(groupChosen(g1)).toMatchObject({ name: 'Adds the same number to both terms', type: 'misconception', statement: expect.stringContaining('never add') });
+    // chosen without name/type: taken from the group's own (merge) fields
+    const bare = { ...g1, chosen: { ...g1.chosen, name: undefined, type: undefined } };
+    expect(groupChosen(bare)).toMatchObject({ name: 'Adds the same number to both terms', type: 'misconception' });
+  });
+  it('the loader checks the merge names and types: missing or long name, bad type, two base skills; a rewritten statement still fails', () => {
+    const r = readRun(FIX2);
+    const m = structuredClone(r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!) as MergeFile;
+    const [, g2, g3, g4, g5] = m.groups as [MergeFile['groups'][number], ...MergeFile['groups'][number][]];
+    g2!.chosen = { ...g2!.chosen, name: '' };
+    delete g2!.name;
+    g3!.chosen = { ...g3!.chosen, name: 'one two three four five six seven eight nine ten eleven twelve thirteen' };
+    g4!.chosen = { ...g4!.chosen, type: 'trick' };
+    g5!.chosen = { ...g5!.chosen, type: 'base_skill', statement: 'Rewritten by the merge.' };
+    const out = mergeChecks(m, r.answers).join('\n');
+    for (const want of ['group G2: no name', 'group G3: name has 13 words', 'group G4: unknown type "trick"', '2 base_skill groups (exactly one is required)',
+      'group G5: chosen statement is not copied from a grouped item']) expect(out).toContain(want);
+    expect(out).not.toContain('chosen name is not copied');                      // the name is the merge's own, never compared with items
+  });
+  it('compact sample options: letters, the correct one marked, the tag of each wrong option; the old format still reads', () => {
+    expect(sampleOptions({ stem: 'Which equals 2/3?', options: { B: '4/5', A: '4/6', C: '3/4', D: '2/6' }, correct: 'A', wrong_tags: { B: 'adds 2 to both', C: 'adds 1', D: 'bottom only' } }))
+      .toEqual([{ letter: 'A', text: '4/6', correct: true, tag: null }, { letter: 'B', text: '4/5', correct: false, tag: 'adds 2 to both' },
+        { letter: 'C', text: '3/4', correct: false, tag: 'adds 1' }, { letter: 'D', text: '2/6', correct: false, tag: 'bottom only' }]);
+    expect(sampleOptions({ options: ['A) 6/8', 'B) 4/5'], correct: 'A', wrong_answers: [{ value: '4/5', from_failure: 'adds 1' }] }))
+      .toEqual([{ letter: 'A', text: '6/8', correct: true, tag: null }, { letter: 'B', text: '4/5', correct: false, tag: 'adds 1' }]);
+    expect(sampleOptions(null)).toEqual([]);
+  });
+  it('the "named by the merge" marker shows only when no item of the group has a name or type', () => {
+    const it2 = (id: number, payload: Record<string, unknown>): DiscItem => ({ item_id: id, concept_id: 'C1', model: 'claude', kind: 'micro_concept', idx: 0, payload, flags: [] });
+    expect(namedByMerge(g({ item_ids: [1, 2] }), [it2(1, { statement: 's', is_base_skill: false }), it2(2, { statement: 't' })])).toBe(true);
+    expect(namedByMerge(g({ item_ids: [1] }), [it2(1, { name: 'n', type: 'slip', statement: 's' })])).toBe(false);
+    expect(namedByMerge(g({ item_ids: [] }), [])).toBe(false);
   });
 });

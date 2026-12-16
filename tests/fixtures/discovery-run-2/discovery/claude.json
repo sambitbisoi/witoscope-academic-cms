@@ -7,135 +7,105 @@
   "G4-FRC-C1": [],
   "G4-FRC-C702": []
  },
+ "quality": [],
+ "quality_flagged": false,
+ "splits": {},
  "concepts": [
   {
    "concept_id": "G4-FRC-C1",
    "micro_concepts": [
     {
-     "name": "Plain case: Equivalent fractions",
+     "is_base_skill": true,
      "statement": "Know how to make an equal fraction by multiplying both the top and the bottom by the same number.",
-     "type": "base_skill",
      "failure": "No trap: the child needs the basic skill",
      "ceiling": "Simple",
      "ceiling_reason": "One step of scaling.",
      "sample": {
-      "format": "mcq4",
       "stem": "Which fraction is equal to 2/3?",
-      "options": [
-       "A) 4/6",
-       "B) 4/5",
-       "C) 3/4",
-       "D) 2/6"
-      ],
+      "options": {
+       "A": "4/6",
+       "B": "4/5",
+       "C": "3/4",
+       "D": "2/6"
+      },
       "correct": "A",
-      "accepted_answers": [],
-      "solution": "Multiply 2 and 3 by 2: 4/6.",
-      "wrong_answers": [
-       {
-        "value": "4/5",
-        "from_failure": "adds 2 to both terms"
-       },
-       {
-        "value": "3/4",
-        "from_failure": "adds 1 to both terms"
-       },
-       {
-        "value": "2/6",
-        "from_failure": "changes only the bottom"
-       }
-      ],
+      "wrong_tags": {
+       "B": "adds 2 to both terms",
+       "C": "adds 1 to both terms",
+       "D": "changes only the bottom"
+      },
       "needs_picture": false,
       "picture_description": ""
      }
     },
     {
-     "name": "Adds the same number to both terms",
+     "is_base_skill": false,
      "statement": "Multiply or divide both terms by the same number; adding the same number to both changes the fraction.",
-     "type": "misconception",
      "failure": "Adds the same number to the top and the bottom and thinks the fraction stays equal.",
      "ceiling": "Simple",
      "ceiling_reason": "The wrong idea shows in a one-step question.",
      "sample": {
-      "format": "true_false",
-      "stem": "Riya says 1/2 = 2/3 because she added 1 to both numbers. Is she right?",
-      "options": [
-       "True",
-       "False"
-      ],
-      "correct": "False",
-      "accepted_answers": [],
-      "solution": "1/2 = 2/4, not 2/3: you must multiply both by 2.",
-      "wrong_answers": [
-       {
-        "value": "True",
-        "from_failure": "believes adding the same number keeps the fraction equal"
-       }
-      ],
+      "stem": "Riya says 1/2 = 2/3 because she added 1 to both numbers. Which fraction is really equal to 1/2?",
+      "options": {
+       "A": "2/3",
+       "B": "2/4",
+       "C": "1/3",
+       "D": "3/2"
+      },
+      "correct": "B",
+      "wrong_tags": {
+       "A": "adds 1 to both terms",
+       "C": "adds 1 to the bottom only",
+       "D": "swaps and adds"
+      },
       "needs_picture": false,
       "picture_description": ""
      }
     },
     {
-     "name": "Missing term when scaling down",
+     "is_base_skill": false,
      "statement": "When the new denominator is smaller, divide both terms by the same number to find the missing term.",
-     "type": "question_pattern",
      "failure": "Multiplies instead of dividing when the second fraction has smaller terms.",
      "ceiling": "Medium",
      "ceiling_reason": "Needs the factor found by division.",
      "sample": {
-      "format": "typed_number",
       "stem": "Fill in the box: 12/18 = ?/3",
-      "options": [],
-      "correct": "2",
-      "accepted_answers": [],
-      "solution": "18 ÷ 6 = 3, so 12 ÷ 6 = 2.",
-      "wrong_answers": [
-       {
-        "value": "72",
-        "from_failure": "multiplies 12 by 6 instead of dividing"
-       },
-       {
-        "value": "9",
-        "from_failure": "subtracts 15 from 18 and from 12... uses differences"
-       }
-      ],
+      "options": {
+       "A": "2",
+       "B": "72",
+       "C": "9",
+       "D": "4"
+      },
+      "correct": "A",
+      "wrong_tags": {
+       "B": "multiplies 12 by 6 instead of dividing",
+       "C": "subtracts the difference of the denominators",
+       "D": "divides 12 by 3"
+      },
       "needs_picture": false,
       "picture_description": ""
      }
     },
     {
-     "name": "Simplest form needs the highest common factor",
+     "is_base_skill": false,
      "statement": "Divide by the highest common factor to reach the simplest form in one step, then check no factor is left.",
-     "type": "hidden_rule",
      "failure": "Stops after dividing by a small common factor and calls it the simplest form.",
      "ceiling": "Medium",
      "ceiling_reason": "Two-step simplification.",
      "sample": {
-      "format": "mcq4",
       "stem": "What is 12/16 in its simplest form?",
-      "options": [
-       "A) 6/8",
-       "B) 3/4",
-       "C) 4/3",
-       "D) 2/4"
-      ],
+      "options": {
+       "A": "6/8",
+       "B": "3/4",
+       "C": "4/3",
+       "D": "2/4"
+      },
       "correct": "B",
-      "accepted_answers": [],
-      "solution": "12 and 16 share 4: 12 ÷ 4 = 3, 16 ÷ 4 = 4.",
-      "wrong_answers": [
-       {
-        "value": "6/8",
-        "from_failure": "divides by 2 only and stops"
-       },
-       {
-        "value": "4/3",
-        "from_failure": "swaps the terms"
-       },
-       {
-        "value": "2/4",
-        "from_failure": "divides the top by 6 and the bottom by 4"
-       }
-      ],
+      "wrong_tags": {
+       "A": "divides by 2 only and stops",
+       "C": "swaps the terms",
+       "D": "divides top and bottom by different numbers"
+      },
       "needs_picture": false,
       "picture_description": ""
      }
@@ -157,60 +127,49 @@
    "concept_id": "G4-FRC-C702",
    "micro_concepts": [
     {
-     "name": "Plain case: Comparing unit fractions",
+     "is_base_skill": true,
      "statement": "Know how to compare two unit fractions by looking at their denominators.",
-     "type": "base_skill",
      "failure": "No trap: the child needs the basic skill",
      "ceiling": "Simple",
      "ceiling_reason": "A direct comparison.",
      "sample": {
-      "format": "mcq3",
-      "stem": "Which is bigger: 1/3 or 1/5?",
-      "options": [
-       "A) 1/3",
-       "B) 1/5",
-       "C) They are equal"
-      ],
+      "stem": "Which is the biggest?",
+      "options": {
+       "A": "1/3",
+       "B": "1/5",
+       "C": "1/8",
+       "D": "1/10"
+      },
       "correct": "A",
-      "accepted_answers": [],
-      "solution": "A whole cut into 3 parts gives bigger parts than one cut into 5.",
-      "wrong_answers": [
-       {
-        "value": "1/5",
-        "from_failure": "thinks a bigger denominator means a bigger fraction"
-       },
-       {
-        "value": "They are equal",
-        "from_failure": "thinks all unit fractions are the same size"
-       }
-      ],
+      "wrong_tags": {
+       "B": "mixes up bigger and smaller",
+       "C": "picks a middle denominator",
+       "D": "thinks a bigger denominator is bigger"
+      },
       "needs_picture": false,
       "picture_description": ""
      }
     },
     {
-     "name": "Bigger denominator read as bigger fraction",
+     "is_base_skill": false,
      "statement": "With the same numerator, the bigger the denominator, the smaller each part.",
-     "type": "misconception",
      "failure": "Compares the denominators like whole numbers.",
      "ceiling": "Simple",
      "ceiling_reason": "Shows in a one-step comparison.",
      "sample": {
-      "format": "true_false",
-      "stem": "Is 1/8 greater than 1/4?",
-      "options": [
-       "True",
-       "False"
-      ],
-      "correct": "False",
-      "accepted_answers": [],
-      "solution": "Eighths are smaller pieces than quarters.",
-      "wrong_answers": [
-       {
-        "value": "True",
-        "from_failure": "compares 8 and 4 as whole numbers"
-       }
-      ],
+      "stem": "Which is greater than 1/4?",
+      "options": {
+       "A": "1/8",
+       "B": "1/6",
+       "C": "1/3",
+       "D": "1/5"
+      },
+      "correct": "C",
+      "wrong_tags": {
+       "A": "compares 8 and 4 as whole numbers",
+       "B": "compares 6 and 4 as whole numbers",
+       "D": "compares 5 and 4 as whole numbers"
+      },
       "needs_picture": false,
       "picture_description": ""
      }
@@ -219,5 +178,5 @@
    "speed_traps": []
   }
  ],
- "at": "2026-12-16T19:59:34"
+ "at": "2026-12-16T21:54:48"
 }
