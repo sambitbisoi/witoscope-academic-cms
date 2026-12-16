@@ -85,7 +85,8 @@ try {
     'cms_originality_not_applicable',  // 0063 (English Grammar: originality not applicable)
     'cms_save_passage', 'cms_set_passage_status', 'cms_save_passage_settings',  // 0064 (passage model)
     'cms_passage_recheck', 'cms_retire_passage',  // 0065 (passage questions)
-    'cms_gen_import_passage'];  // 0066 (passage import)
+    'cms_gen_import_passage',  // 0066 (passage import)
+    'cms_set_micro_concept_status', 'cms_flag_question_micro_concept'];  // 0071 (micro-concept tree)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 

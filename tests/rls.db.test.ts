@@ -151,6 +151,8 @@ describe('catalog: every table is locked the same way', () => {
       { proname: 'cms_english_state', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_english_structure_hash', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_ensure_achievers', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      // 0071 (micro-concept tree): flag a question link
+      { proname: 'cms_flag_question_micro_concept', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       // 0035 helpers of the Science review (invoker, not callable by the app user)
       // 0047 (Q38): generation pack import (admin, or a Mac import session: cms_owner / cms_gen_writer); caller + writer are helpers
       { proname: 'cms_gen_caller', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
@@ -241,6 +243,8 @@ describe('catalog: every table is locked the same way', () => {
       { proname: 'cms_set_course_status', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_set_image', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_set_image_brief', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      // 0071 (micro-concept tree): approve / reject / retire a micro-concept
+      { proname: 'cms_set_micro_concept_status', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       // 0064–0065 (passage model)
       { proname: 'cms_set_passage_status', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_set_row_misconception_status', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
