@@ -1323,3 +1323,11 @@ span.src { padding: 0 4px; border-radius: 4px; }
 table.disc-runs tr.clickable { cursor: pointer; }
 table.disc-runs tr.clickable:hover { background: var(--hover); }
 .disc dl.kv.disc-kv dd { text-align: left; }
+/* Discovery, step 6 (0073): possible duplicates across concepts, superseded runs */
+.tag.dup { background: var(--warn-bg); color: var(--warn); }
+.disc dl.kv dd.disc-dup div { display: block; border-bottom: 0; padding: 0; }
+.disc-dup .muted { font-weight: 400; }
+.disc-dup > div + div { margin-top: 6px; }
+.disc-group.jumped { outline: 2px solid var(--warn); outline-offset: 2px; transition: outline-color 0.4s; }
+.disc-superseded { background: var(--notice-bg); border: 1px solid var(--notice-line); border-radius: 6px; padding: 6px 10px; }
+.tag.rst-superseded { background: var(--line); color: var(--muted); }

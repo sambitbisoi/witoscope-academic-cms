@@ -5,11 +5,15 @@
 // Reject (optional note), edit name / statement / type before accepting, and bulk accept. A second tab does the same for
 // speed-trap groups (Accept mints SPT-####; the suggested micro-concept link is small info text only, never reviewed).
 // Every action goes through the audited 0072 functions; nothing else is written.
+// Step 6 (0073): a "Possible duplicate" badge on a group the cross-concept duplicate check flagged (the other concept and
+// group, the reason, the suggested owner, a link that jumps to the other group), a "Possible duplicate" filter, and
+// superseded runs hidden from the run list unless "Show superseded runs" is ticked. No new action.
 import { useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
-import { acceptExisting, acceptGroup, acceptTrap, conceptMicros, discConcepts, discGroups, discItems, discRuns, rejectGroup, type ConceptMicro } from './discoveryApi';
-import { anyDiscFilter, discHash, editsOf, GROUP_STATUS_LABEL, groupMatches, linkText, MAX_MICRO, NO_DISC_FILTERS, outcomeText, over12, samplesOf, sortGroups,
-  SOURCE_LABEL, trapItemsOf, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem, type DiscRoute, type DiscRun, type Sample } from './discoveryLogic';
+import { acceptExisting, acceptGroup, acceptTrap, conceptMicros, discConcepts, discGroups, discGroupsByPk, discItems, discRuns, rejectGroup, type ConceptMicro } from './discoveryApi';
+import { anyDiscFilter, discHash, dupFlags, dupText, editsOf, GROUP_STATUS_LABEL, groupMatches, linkText, MAX_MICRO, NO_DISC_FILTERS, outcomeText, over12, RUN_STATUS_LABEL,
+  samplesOf, sortGroups, SOURCE_LABEL, trapItemsOf, visibleRuns, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem,
+  type DiscRoute, type DiscRun, type DupFlag, type Sample } from './discoveryLogic';
 import { TYPE_LABEL } from './microLogic';
 
 const go = (r: Partial<DiscRoute>) => { location.hash = discHash(r); };
@@ -31,11 +35,15 @@ export function DiscoveryScreen({ route }: { route: DiscRoute }) {
   const [concepts, setConcepts] = useState<DiscConcept[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [showSuperseded, setShowSuperseded] = useState(false);
   useEffect(() => { discRuns().then(setRuns).catch((e) => setError(e.message)); }, [tick]);
   useEffect(() => { setConcepts(null); if (route.run) discConcepts(route.run).then(setConcepts).catch((e) => setError(e.message)); }, [route.run, tick]);
   const run = runs?.find((r) => r.run_id === route.run) ?? null;
   const concept = route.concept ?? concepts?.[0]?.concept_id ?? null;
   const big = over12(concepts ?? []);
+  const listed = visibleRuns(runs ?? [], showSuperseded, route.run);
+  const nSuperseded = (runs ?? []).filter((r) => r.status === 'superseded').length;
+  const nDup = (concepts ?? []).reduce((a, c) => a + (c.n_dup ?? 0) + (c.n_traps_dup ?? 0), 0);
 
   if (error) return <div className="micro"><MicroTabs on="discovery" /><p className="error">Couldn't load the discovery runs: {error}</p></div>;
   if (!runs) return <div className="micro"><MicroTabs on="discovery" /><p className="muted">Loading…</p></div>;
@@ -48,15 +56,19 @@ export function DiscoveryScreen({ route }: { route: DiscRoute }) {
       <div className="filters small">
         <label>Run <select aria-label="Run" value={route.run ?? ''} onChange={(e) => go({ run: e.target.value || null, tab: route.tab })}>
           <option value="">Choose a run…</option>
-          {runs.map((r) => <option key={r.run_id} value={r.run_id}>{r.run_id} · {r.scope.concepts.length} concepts · {new Date(r.created_at).toLocaleDateString()}</option>)}</select></label>
+          {listed.map((r) => <option key={r.run_id} value={r.run_id}>{r.run_id} · {r.scope.concepts.length} concepts · {new Date(r.created_at).toLocaleDateString()}{r.status === 'superseded' ? ' · superseded' : ''}</option>)}</select></label>
+        {nSuperseded > 0 && <label className="check"><input type="checkbox" checked={showSuperseded} onChange={(e) => setShowSuperseded(e.target.checked)} /> Show superseded runs ({nSuperseded})</label>}
         {run && <span className="muted">{run.scope.chapters.join(', ')} · Claude {run.models.claude ?? '—'} · Gemini {run.models.gemini ?? '—'} · prompt {run.prompt_versions.discovery?.version}
           {run.spend_usd != null && <> · spend ${Number(run.spend_usd).toFixed(2)}</>}</span>}
       </div>
-      {!run ? <RunList runs={runs} /> : !concepts ? <p className="muted">Loading…</p> : (
+      {run?.status === 'superseded' && <p className="small disc-superseded">This run is superseded by <a href={discHash({ run: run.superseded_by })}>{run.superseded_by}</a>
+        {run.superseded_at && <> on {new Date(run.superseded_at).toLocaleDateString()}</>}. Its groups are kept unchanged and can still be reviewed.</p>}
+      {!run ? <RunList runs={listed} hidden={showSuperseded ? 0 : nSuperseded} /> : !concepts ? <p className="muted">Loading…</p> : (
         <>
           <div className="disc-banner small">
             <strong>{concepts.reduce((a, c) => a + c.n_pending, 0)}</strong> of {concepts.reduce((a, c) => a + c.n_groups, 0)} micro-concept groups pending ·{' '}
             <strong>{concepts.reduce((a, c) => a + c.n_traps_pending, 0)}</strong> of {concepts.reduce((a, c) => a + c.n_traps, 0)} speed-trap groups pending
+            {nDup > 0 && <span> · <span className="tag dup">Possible duplicate</span> {nDup} group{nDup === 1 ? '' : 's'} flagged across concepts</span>}
             {big.length > 0 && <span className="disc-warn"> · ⚠ {big.length} concept{big.length === 1 ? ' has' : 's have'} more than {MAX_MICRO} micro-concept groups: {big.map((c) => c.concept_name).join(', ')}</span>}
           </div>
           <div className="disc-layout">
@@ -67,7 +79,7 @@ export function DiscoveryScreen({ route }: { route: DiscRoute }) {
                 <button role="tab" aria-selected={route.tab === 'traps'} className={route.tab === 'traps' ? 'on' : ''} onClick={() => go({ run: route.run, concept, tab: 'traps' })}>Speed traps</button>
               </div>
               {concept && <ConceptGroups key={`${route.run}-${concept}-${route.tab}`} run={route.run!} concept={concepts.find((c) => c.concept_id === concept)!} tab={route.tab}
-                onChanged={() => setTick((t) => t + 1)} />}
+                concepts={concepts} jump={route.group ?? null} onChanged={() => setTick((t) => t + 1)} />}
             </div>
           </div>
         </>
@@ -76,9 +88,12 @@ export function DiscoveryScreen({ route }: { route: DiscRoute }) {
   );
 }
 
-function RunList({ runs }: { runs: DiscRun[] }) {
-  if (!runs.length) return <p className="muted">No discovery run is loaded yet. Runs are made on the Mac (discover.py, merge.py) and loaded with npm run discovery:load.</p>;
+function RunList({ runs, hidden }: { runs: DiscRun[]; hidden: number }) {
+  if (!runs.length) return <p className="muted">{hidden ? `Only superseded runs are loaded (${hidden}); tick "Show superseded runs" to see them.`
+    : 'No discovery run is loaded yet. Runs are made on the Mac (discover.py, merge.py, dupcheck.py) and loaded with npm run discovery:load.'}</p>;
   return (
+    <>
+    {hidden > 0 && <p className="small muted">{hidden} superseded run{hidden === 1 ? ' is' : 's are'} hidden.</p>}
     <table className="list small disc-runs">
       <thead><tr><th>Run</th><th>Chapters</th><th>Concepts</th><th>Models</th><th>Prompts</th><th>Spend</th><th>Loaded</th><th>Status</th></tr></thead>
       <tbody>{runs.map((r) => (
@@ -86,9 +101,11 @@ function RunList({ runs }: { runs: DiscRun[] }) {
           <td><a href={discHash({ run: r.run_id })}>{r.run_id}</a></td><td>{r.scope.chapters.join(', ')}</td><td>{r.scope.concepts.length}</td>
           <td>Claude {r.models.claude ?? '—'}<br />Gemini {r.models.gemini ?? '—'}</td>
           <td>discovery {r.prompt_versions.discovery?.version} · merge {r.prompt_versions.merge?.version}</td>
-          <td>{r.spend_usd != null ? `$${Number(r.spend_usd).toFixed(2)}` : '—'}</td><td>{new Date(r.created_at).toLocaleString()}</td><td>{r.status}</td>
+          <td>{r.spend_usd != null ? `$${Number(r.spend_usd).toFixed(2)}` : '—'}</td><td>{new Date(r.created_at).toLocaleString()}</td>
+          <td><span className={`tag rst-${r.status}`}>{RUN_STATUS_LABEL[r.status] ?? r.status}</span>{r.superseded_by && <div className="muted">by {r.superseded_by}</div>}</td>
         </tr>))}</tbody>
     </table>
+    </>
   );
 }
 
@@ -100,6 +117,7 @@ function ConceptList({ concepts, sel, onPick }: { concepts: DiscConcept[]; sel: 
           <div><strong>{c.concept_name}</strong> <span className="tag level">Class {c.concept_class}</span>{c.n_groups > MAX_MICRO && <span className="tag mismatch" title={`More than ${MAX_MICRO} micro-concept groups`}>⚠ {c.n_groups}</span>}</div>
           <div className="small muted">{c.n_groups} groups: <span className="src both">{c.n_both} both</span> · <span className="src claude_only">{c.n_claude_only} Claude</span> · <span className="src gemini_only">{c.n_gemini_only} Gemini</span></div>
           <div className="small muted">{c.n_pending} pending · {c.n_traps} speed traps ({c.n_traps_pending} pending) · {c.n_micro_in_cms} in the CMS</div>
+          {((c.n_dup ?? 0) + (c.n_traps_dup ?? 0)) > 0 && <div className="small"><span className="tag dup">Possible duplicate</span> {(c.n_dup ?? 0) + (c.n_traps_dup ?? 0)} group{(c.n_dup ?? 0) + (c.n_traps_dup ?? 0) === 1 ? '' : 's'}</div>}
           <Id>{c.concept_id}</Id>
         </button>
       ))}
@@ -108,7 +126,11 @@ function ConceptList({ concepts, sel, onPick }: { concepts: DiscConcept[]; sel: 
 }
 
 // ---------------------------------------------------------------- one concept: its groups
-function ConceptGroups({ run, concept, tab, onChanged }: { run: string; concept: DiscConcept; tab: 'micro' | 'traps'; onChanged: () => void }) {
+type OtherGroup = Awaited<ReturnType<typeof discGroupsByPk>>[number];
+interface DupCtx { run: string; conceptName: (id: string) => string | undefined; other: (pk: number | null) => OtherGroup | undefined }
+
+function ConceptGroups({ run, concept, concepts, tab, jump, onChanged }: { run: string; concept: DiscConcept; concepts: DiscConcept[]; tab: 'micro' | 'traps';
+  jump: number | null; onChanged: () => void }) {
   const [groups, setGroups] = useState<DiscGroup[] | null>(null);
   const [items, setItems] = useState<DiscItem[]>([]);
   const [micros, setMicros] = useState<ConceptMicro[]>([]);
@@ -119,10 +141,25 @@ function ConceptGroups({ run, concept, tab, onChanged }: { run: string; concept:
   const [busy, setBusy] = useState(false);
   const [existingFor, setExistingFor] = useState<DiscGroup | null>(null);
   const [reload, setReload] = useState(0);
+  const [others, setOthers] = useState<OtherGroup[]>([]);
   useEffect(() => {
     Promise.all([discGroups(run, concept.concept_id), discItems(run, concept.concept_id), conceptMicros(concept.concept_id)])
-      .then(([g, i, m]) => { setGroups(sortGroups(g)); setItems(i); setMicros(m); }).catch((e) => setErr(e.message));
+      .then(async ([g, i, m]) => {
+        const pks = [...new Set(g.flatMap((x) => dupFlags(x).map((f) => f.group_pk)).filter((x): x is number => x != null))];
+        setOthers(await discGroupsByPk(pks));
+        setGroups(sortGroups(g)); setItems(i); setMicros(m);
+      }).catch((e) => setErr(e.message));
   }, [run, concept.concept_id, reload]);
+  useEffect(() => {                                   // the possible-duplicate jump: scroll to the group and mark it for a moment
+    if (!groups || !jump) return;
+    const el = document.getElementById(`grp-${jump}`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center' });
+    el.classList.add('jumped');
+    const t = setTimeout(() => el.classList.remove('jumped'), 2500);
+    return () => clearTimeout(t);
+  }, [groups, jump]);
+  const dupCtx: DupCtx = { run, conceptName: (id) => concepts.find((c) => c.concept_id === id)?.concept_name, other: (pk) => others.find((o) => o.group_pk === pk) };
   const kind = tab === 'micro' ? 'micro_concept' : 'speed_trap';
   const shown = useMemo(() => (groups ?? []).filter((g) => g.kind === kind && groupMatches(g, f)), [groups, kind, f]);
   const changed = () => { setReload((x) => x + 1); onChanged(); };
@@ -157,6 +194,7 @@ function ConceptGroups({ run, concept, tab, onChanged }: { run: string; concept:
           <label className="check"><input type="checkbox" checked={f.possible} onChange={(e) => set({ possible: e.target.checked })} /> Possible match</label>
           <label className="check"><input type="checkbox" checked={f.existing} onChange={(e) => set({ existing: e.target.checked })} /> Existing match</label>
         </>}
+        <label className="check"><input type="checkbox" checked={f.dup} onChange={(e) => set({ dup: e.target.checked })} /> Possible duplicate</label>
         <label className="check"><input type="checkbox" checked={f.pending} onChange={(e) => set({ pending: e.target.checked })} /> Pending only</label>
         {anyDiscFilter(f) && <button className="link small" onClick={() => setF(NO_DISC_FILTERS)}>Clear filters</button>}
         <span className="muted">{shown.length} group{shown.length === 1 ? '' : 's'}</span>
@@ -167,14 +205,33 @@ function ConceptGroups({ run, concept, tab, onChanged }: { run: string; concept:
       </div>
       {shown.length === 0 && <p className="muted">{groups.some((g) => g.kind === kind) ? 'Nothing matches.' : tab === 'traps' ? 'No speed traps for this concept.' : 'No groups.'}</p>}
       {shown.map((g) => kind === 'micro_concept'
-        ? <MicroGroupCard key={g.group_pk} g={g} items={items} all={groups} microName={microName} picked={picked.has(g.group_pk)}
+        ? <MicroGroupCard key={g.group_pk} g={g} items={items} all={groups} microName={microName} dup={dupCtx} picked={picked.has(g.group_pk)}
             onPick={(v) => { const n = new Set(picked); if (v) n.add(g.group_pk); else n.delete(g.group_pk); setPicked(n); }} onChanged={changed} onExisting={() => setExistingFor(g)} />
-        : <TrapGroupCard key={g.group_pk} g={g} items={items} microName={microName} picked={picked.has(g.group_pk)}
+        : <TrapGroupCard key={g.group_pk} g={g} items={items} microName={microName} dup={dupCtx} picked={picked.has(g.group_pk)}
             onPick={(v) => { const n = new Set(picked); if (v) n.add(g.group_pk); else n.delete(g.group_pk); setPicked(n); }} onChanged={changed} />)}
       {existingFor && <ExistingDialog g={existingFor} micros={micros} onClose={() => setExistingFor(null)} onDone={() => { setExistingFor(null); changed(); }} />}
       {bulk && <BulkDialog r={bulk} kind={kind} onClose={() => setBulk(null)} />}
     </div>
   );
+}
+
+/** "Possible duplicate" rows of a group: the other concept and group (a link that jumps there), the reason, the suggested owner. */
+function DupRows({ g, ctx, tab }: { g: DiscGroup; ctx: DupCtx; tab: 'micro' | 'traps' }) {
+  const flags = dupFlags(g);
+  if (!flags.length) return null;
+  const name = (pk: number | null) => { const o = ctx.other(pk); return o ? String((g.kind === 'speed_trap' ? o.chosen.scenario : o.chosen.name) ?? o.group_id) : undefined; };
+  return <><dt>Possible duplicate</dt><dd className="disc-dup">{flags.map((f: DupFlag) => {
+    const t = dupText(f, ctx.conceptName, name);
+    return <div key={`${f.concept_id}-${f.group_id}`}>
+      <a href={discHash({ run: ctx.run, concept: f.concept_id, tab, group: f.group_pk })}>{t.concept} · {t.group} <span className="mono">({f.group_id})</span></a>
+      {f.reason && <span className="muted"> — {f.reason}</span>}
+      <div className="small">Suggested owner: <strong>{t.owner}</strong> <span className="muted">({t.ownerIsOther ? 'the other concept' : 'this concept'})</span></div>
+    </div>;
+  })}</dd></>;
+}
+function DupBadge({ g }: { g: DiscGroup }) {
+  const n = dupFlags(g).length;
+  return n ? <span className="tag dup" title="The duplicate check flagged this group: it may test the same point as a group under another concept">Possible duplicate{n > 1 ? ` (${n})` : ''}</span> : null;
 }
 
 function SourceBadge({ s }: { s: DiscGroup['source'] }) { return <span className={`tag src ${s}`}>{SOURCE_LABEL[s]}</span>; }
@@ -183,8 +240,8 @@ function GroupStatus({ g }: { g: DiscGroup }) {
 }
 
 // ---------------------------------------------------------------- a micro-concept group
-function MicroGroupCard({ g, items, all, microName, picked, onPick, onChanged, onExisting }: { g: DiscGroup; items: DiscItem[]; all: DiscGroup[];
-  microName: (id: string | null) => string | undefined; picked: boolean; onPick: (v: boolean) => void; onChanged: () => void; onExisting: () => void }) {
+function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onChanged, onExisting }: { g: DiscGroup; items: DiscItem[]; all: DiscGroup[];
+  microName: (id: string | null) => string | undefined; dup: DupCtx; picked: boolean; onPick: (v: boolean) => void; onChanged: () => void; onExisting: () => void }) {
   const c = g.chosen as Record<string, string | string[] | undefined>;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ name: String(c.name ?? ''), statement: String(c.statement ?? ''), type: String(c.type ?? '') });
@@ -205,6 +262,7 @@ function MicroGroupCard({ g, items, all, microName, picked, onPick, onChanged, o
         <strong className="disc-name">{c.name}</strong>
         <span className={`tag mtype mt-${c.type}`}>{TYPE_LABEL[String(c.type)] ?? c.type}</span>
         {c.ceiling && <span className={`tag ceil ceil-${c.ceiling}`}>{c.ceiling}</span>}
+        <DupBadge g={g} />
         <GroupStatus g={g} />
         <span className="spacer" />
         <Id>{g.group_id}</Id>
@@ -223,6 +281,7 @@ function MicroGroupCard({ g, items, all, microName, picked, onPick, onChanged, o
         {g.existing_match_micro_id && <><dt>Existing match</dt><dd className="disc-existing">already in CMS as <strong className="mono">{g.existing_match_micro_id}</strong>
           {microName(g.existing_match_micro_id) && <> · {microName(g.existing_match_micro_id)}</>}
           {g.existing_match?.confidence && <span className="tag same">{g.existing_match.confidence}</span>}{g.existing_match?.reason && <span className="muted"> — {g.existing_match.reason}</span>}</dd></>}
+        <DupRows g={g} ctx={dup} tab="micro" />
       </dl>
       <div className={`disc-samples n${samples.length}`}>
         {samples.map((s) => <SampleBox key={`${s.model}${s.idx}`} model={s.model} idx={s.idx} s={s.sample} flags={s.flags} />)}
@@ -281,8 +340,8 @@ function SampleBox({ model, idx, s, flags }: { model: 'claude' | 'gemini'; idx: 
 }
 
 // ---------------------------------------------------------------- a speed-trap group
-function TrapGroupCard({ g, items, microName, picked, onPick, onChanged }: { g: DiscGroup; items: DiscItem[]; microName: (id: string | null) => string | undefined;
-  picked: boolean; onPick: (v: boolean) => void; onChanged: () => void }) {
+function TrapGroupCard({ g, items, microName, dup, picked, onPick, onChanged }: { g: DiscGroup; items: DiscItem[]; microName: (id: string | null) => string | undefined;
+  dup: DupCtx; picked: boolean; onPick: (v: boolean) => void; onChanged: () => void }) {
   const c = g.chosen as Record<string, string | undefined>;
   const init = Object.fromEntries(TRAP_FIELDS.map(([k]) => [k, String(c[k] ?? '')]));
   const [editing, setEditing] = useState(false);
@@ -296,11 +355,12 @@ function TrapGroupCard({ g, items, microName, picked, onPick, onChanged }: { g: 
   const examples = trapItemsOf(g, items).map((i) => ({ model: i.model, example: String(i.payload.example ?? '') })).filter((x) => x.example);
   const link = linkText(g);
   return (
-    <section className={`disc-group ${pending ? '' : 'decided'}`}>
+    <section id={`grp-${g.group_pk}`} className={`disc-group ${pending ? '' : 'decided'}`}>
       <div className="disc-ghead">
         {pending && <input type="checkbox" aria-label={`Select ${g.group_id}`} checked={picked} onChange={(e) => onPick(e.target.checked)} />}
         <SourceBadge s={g.source} />
         <strong className="disc-name">{c.scenario}</strong>
+        <DupBadge g={g} />
         <GroupStatus g={g} />
         <span className="spacer" />
         <Id>{g.group_id}</Id>
@@ -309,6 +369,7 @@ function TrapGroupCard({ g, items, microName, picked, onPick, onChanged }: { g: 
       <dl className="kv small disc-kv">
         {TRAP_FIELDS.filter(([k]) => k !== 'scenario' && k !== 'rule' && k !== 'example').map(([k, label]) => <span key={k} style={{ display: 'contents' }}><dt>{label}</dt><dd>{c[k] ?? '—'}</dd></span>)}
         <dt>Example{examples.length > 1 ? 's' : ''}</dt><dd>{examples.length ? examples.map((x) => <div key={x.model}><span className="muted">{x.model === 'claude' ? 'Claude' : 'Gemini'}:</span> {x.example}</div>) : c.example ?? '—'}</dd>
+        <DupRows g={g} ctx={dup} tab="traps" />
       </dl>
       {link && <p className="small muted disc-link">Suggested link: {link}{microName(g.related_micro_id) ? ` (${microName(g.related_micro_id)})` : ''} — info only, stored as given</p>}
       {err && <p className="error small">{err}</p>}

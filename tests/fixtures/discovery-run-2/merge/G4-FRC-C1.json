@@ -1,0 +1,231 @@
+{
+ "concept_id": "G4-FRC-C1",
+ "groups": [
+  {
+   "group_id": "G1",
+   "source": "both",
+   "chosen": {
+    "from": "A",
+    "name": "Plain case: Equivalent fractions",
+    "statement": "Know how to make an equal fraction by multiplying both the top and the bottom by the same number.",
+    "type": "base_skill",
+    "failure": "No trap: the child needs the basic skill",
+    "ceiling": "Simple",
+    "ceiling_reason": "One step of scaling.",
+    "combines": []
+   },
+   "items": [
+    {
+     "list": "A",
+     "index": 0
+    },
+    {
+     "list": "B",
+     "index": 0
+    }
+   ],
+   "possible_match": [],
+   "existing_match": {
+    "micro_id": "MCR-9801",
+    "confidence": "high",
+    "reason": "Both are the plain case of the concept."
+   },
+   "reason": "Both are the base skill."
+  },
+  {
+   "group_id": "G2",
+   "source": "both",
+   "chosen": {
+    "from": "B",
+    "name": "Adds the same number to both terms",
+    "statement": "To keep a fraction the same size, multiply both terms by one number; never add the same number to both.",
+    "type": "misconception",
+    "failure": "Adds the same number to the top and the bottom and thinks the fraction stays equal.",
+    "ceiling": "Simple",
+    "ceiling_reason": "The wrong idea shows in a one-step question.",
+    "combines": []
+   },
+   "items": [
+    {
+     "list": "A",
+     "index": 1
+    },
+    {
+     "list": "B",
+     "index": 1
+    }
+   ],
+   "possible_match": [],
+   "existing_match": {
+    "micro_id": "MCR-9802",
+    "confidence": "medium",
+    "reason": "Same wrong idea of adding to both terms."
+   },
+   "reason": "Same misconception."
+  },
+  {
+   "group_id": "G3",
+   "source": "claude_only",
+   "chosen": {
+    "from": "A",
+    "name": "Missing term when scaling down",
+    "statement": "When the new denominator is smaller, divide both terms by the same number to find the missing term.",
+    "type": "question_pattern",
+    "failure": "Multiplies instead of dividing when the second fraction has smaller terms.",
+    "ceiling": "Medium",
+    "ceiling_reason": "Needs the factor found by division.",
+    "combines": []
+   },
+   "items": [
+    {
+     "list": "A",
+     "index": 2
+    }
+   ],
+   "possible_match": [
+    {
+     "group_id": "G4",
+     "reason": "Both are about finding a missing term; one scales down, the other forgets a term."
+    }
+   ],
+   "existing_match": null,
+   "reason": "Only in list A."
+  },
+  {
+   "group_id": "G4",
+   "source": "gemini_only",
+   "chosen": {
+    "from": "B",
+    "name": "Scales only the denominator",
+    "statement": "Change both terms: multiply the top and the bottom by the same number, not only the bottom.",
+    "type": "slip",
+    "failure": "Multiplies only the denominator (or only the numerator) in a hurry.",
+    "ceiling": "Simple",
+    "ceiling_reason": "A one-step slip.",
+    "combines": []
+   },
+   "items": [
+    {
+     "list": "B",
+     "index": 2
+    }
+   ],
+   "possible_match": [
+    {
+     "group_id": "G3",
+     "reason": "Both are about finding a missing term."
+    }
+   ],
+   "existing_match": null,
+   "reason": "Only in list B."
+  },
+  {
+   "group_id": "G5",
+   "source": "claude_only",
+   "chosen": {
+    "from": "A",
+    "name": "Simplest form needs the highest common factor",
+    "statement": "Divide by the highest common factor to reach the simplest form in one step, then check no factor is left.",
+    "type": "hidden_rule",
+    "failure": "Stops after dividing by a small common factor and calls it the simplest form.",
+    "ceiling": "Medium",
+    "ceiling_reason": "Two-step simplification.",
+    "combines": []
+   },
+   "items": [
+    {
+     "list": "A",
+     "index": 3
+    }
+   ],
+   "possible_match": [],
+   "existing_match": null,
+   "reason": "Only in list A."
+  },
+  {
+   "group_id": "G6",
+   "source": "gemini_only",
+   "chosen": {
+    "from": "B",
+    "name": "Equal fraction with a given total of terms",
+    "statement": "Use the ratio of the terms: split the total in the same ratio as the top and the bottom.",
+    "type": "question_pattern",
+    "failure": "Tries pairs at random or adds the total to both terms.",
+    "ceiling": "Achiever",
+    "ceiling_reason": "Needs ratio reasoning beyond one scaling step.",
+    "combines": [
+     "Equivalent fractions",
+     "Sharing in a ratio"
+    ]
+   },
+   "items": [
+    {
+     "list": "B",
+     "index": 3
+    }
+   ],
+   "possible_match": [],
+   "existing_match": null,
+   "reason": "Olympiad-style point, only in B."
+  }
+ ],
+ "trap_groups": [
+  {
+   "group_id": "T1",
+   "source": "both",
+   "chosen": {
+    "scenario": "A missing numerator where the new denominator is a multiple of the old one",
+    "clue": "One denominator divides the other exactly",
+    "lengthy_way": "Lists many equal fractions until the denominator appears",
+    "quick_way": "Find the factor between the denominators and multiply the numerator by it",
+    "holds_when": "Holds when one denominator is a whole-number multiple of the other",
+    "example": "3/5 = ?/40: 40 ÷ 5 = 8, so 3 × 8 = 24",
+    "rule": "Find the factor between the denominators first, then use it on the numerator."
+   },
+   "items": [
+    {
+     "list": "A",
+     "index": 0
+    },
+    {
+     "list": "B",
+     "index": 0
+    }
+   ],
+   "related_micro_id": "MCR-9802",
+   "link_strength": "partial",
+   "reason": "Same quick way."
+  },
+  {
+   "group_id": "T2",
+   "source": "gemini_only",
+   "chosen": {
+    "scenario": "Checking whether two fractions are equal",
+    "clue": "Two fractions given, \"are they equal?\"",
+    "lengthy_way": "Simplifies both fractions fully",
+    "quick_way": "Cross-multiply: a/b = c/d when a × d = b × c",
+    "holds_when": "Holds for any two fractions; the products must be equal",
+    "example": "4/6 and 6/9: 4 × 9 = 36 and 6 × 6 = 36, so equal",
+    "rule": "Two fractions are equal when the cross products are equal."
+   },
+   "items": [
+    {
+     "list": "B",
+     "index": 1
+    }
+   ],
+   "related_micro_id": null,
+   "link_strength": null,
+   "reason": "Only in B."
+  }
+ ],
+ "review_notes": [
+  "G3 and G4 may be the same point (missing term).",
+  "Gemini found an Achiever point (G6) that Claude did not."
+ ],
+ "checks": {
+  "ok": true,
+  "failures": []
+ },
+ "at": "2026-12-16T19:59:34"
+}

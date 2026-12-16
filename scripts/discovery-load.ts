@@ -5,7 +5,9 @@
 //   --dry-run       the write in ONE transaction that is rolled back
 //   --confirm-real  needed to write to any database that is not this repo's local container
 // Stops (exit 2) on a failed check; exit 3 when a table other than the discovery tables and the grow-only audit / import rows
-// changed inside the transaction (rolled back). Re-running writes nothing.
+// changed inside the transaction, or when any group or item of ANOTHER run changed (rolled back). Re-running writes nothing.
+// Step 6 (0073): also loads the duplicate flags (dupcheck/dupcheck.json → dup_of) and, when run.json says "supersedes",
+// marks that earlier run superseded (its status only).
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -31,7 +33,10 @@ console.log(`discovery load → ${local ? 'local' : 'REAL'} (${check ? 'check on
 const nItems = (m: 'claude' | 'gemini', k: 'micro_concepts' | 'speed_traps') => (inp.answers[m]?.concepts ?? []).reduce((a, c) => a + (c[k]?.length ?? 0), 0);
 console.log(`files: ${inp.run.scope.concepts.length} concepts; claude ${nItems('claude', 'micro_concepts')} micro-concepts + ${nItems('claude', 'speed_traps')} traps; `
   + `gemini ${nItems('gemini', 'micro_concepts')} + ${nItems('gemini', 'speed_traps')}; merge ${inp.merges.reduce((a, m) => a + (m.groups?.length ?? 0), 0)} groups + `
-  + `${inp.merges.reduce((a, m) => a + (m.trap_groups?.length ?? 0), 0)} trap groups`);
+  + `${inp.merges.reduce((a, m) => a + (m.trap_groups?.length ?? 0), 0)} trap groups; `
+  + (inp.dupcheck ? `duplicate check ${inp.dupcheck.prompt?.version ?? '?'}: ${inp.dupcheck.pairs.filter((p) => p.kind === 'micro_concept').length} micro-concept + `
+    + `${inp.dupcheck.pairs.filter((p) => p.kind === 'speed_trap').length} speed-trap pair(s)` : 'no duplicate check')
+  + (inp.run.supersedes ? `; supersedes ${inp.run.supersedes}` : ''));
 for (const w of inp.warnings) console.log(`  warning: ${w}`);
 if (inp.stops.length) { console.log(`STOP: the run folder fails ${inp.stops.length} check(s):`); for (const s of inp.stops) console.log(`  ✗ ${s}`); report.stops = inp.stops; saveReport(); process.exit(2); }
 
@@ -51,17 +56,26 @@ try {
     const gitCommit = (() => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return null; } })();
     const before = await fingerprint(sql);
     const upTo = { cms_reviews: { col: 'review_id', max: await maxId(sql, 'cms_reviews', 'review_id') }, cms_imports: { col: 'import_id', max: await maxId(sql, 'cms_imports', 'import_id') } };
+    const others = (q: typeof sql) => q`select
+        (select md5(coalesce(string_agg(to_jsonb(g)::text, '|' order by g.group_pk), '')) from cms.cms_discovery_groups g where g.run_id <> ${inp.run.run_id}) groups,
+        (select md5(coalesce(string_agg(to_jsonb(i)::text, '|' order by i.item_id), '')) from cms.cms_discovery_items i where i.run_id <> ${inp.run.run_id}) items`;
+    const [othersBefore] = await others(sql);
     const runUnit = freshConnections();
     let res: LoadResult & { changed?: string[]; counts?: unknown };
     try {
       res = await runUnit('discovery load', (s) => s.begin(async (tx) => {
-        const r = await writeRun(tx, inp, { gitCommit, reason: `discovery run ${inp.run.run_id} loaded (build step 5, Sambit 16 Dec 2026)` });
+        const r = await writeRun(tx, inp, { gitCommit, reason: `discovery run ${inp.run.run_id} loaded (micro-concept discovery, Sambit 16 Dec 2026)` });
         const after = await fingerprint(tx, { upTo });
         const changed = diffFingerprints(before, after, [...tables, 'cms_work_lease']);
+        const [othersAfter] = await others(tx as never);
+        if (othersAfter!.groups !== othersBefore!.groups) changed.push('cms_discovery_groups of another run');
+        if (othersAfter!.items !== othersBefore!.items) changed.push('cms_discovery_items of another run');
         const [c] = await tx`select (select count(*)::int from cms.cms_discovery_items where run_id = ${inp.run.run_id}) items,
           (select count(*)::int from cms.cms_discovery_groups where run_id = ${inp.run.run_id}) groups,
           (select count(*)::int from cms.cms_discovery_groups where run_id = ${inp.run.run_id} and status <> 'pending') decided,
-          (select count(*)::int from cms.cms_micro_concepts) micro, (select count(*)::int from cms.cms_speed_traps) traps`;
+          (select count(*)::int from cms.cms_discovery_groups where run_id = ${inp.run.run_id} and jsonb_array_length(coalesce(dup_of, '[]')) > 0) flagged,
+          (select count(*)::int from cms.cms_micro_concepts) micro, (select count(*)::int from cms.cms_speed_traps) traps,
+          (select coalesce(jsonb_object_agg(run_id, status), '{}') from cms.cms_discovery_runs) run_status`;
         const out = { ...r, changed, counts: c };
         if (dryRun || changed.length) throw new Rollback(out);
         return out;
@@ -70,6 +84,8 @@ try {
     console.log(`${dryRun ? 'would insert (rolled back)' : 'inserted'}: ${res.inserted.runs} run, ${res.inserted.items} items, ${res.inserted.groups} groups, `
       + `${res.inserted.reviews} audit rows, ${res.inserted.imports} cms_imports row`);
     console.log(`skipped (already there): ${res.skipped.items} items, ${res.skipped.groups} groups`);
+    console.log(`duplicate flags: dup_of set on ${res.dup.set} group(s), ${res.dup.flagged} flagged (${res.dup.pairs} pair(s) in the file)`
+      + `; superseded: ${res.superseded ?? 'none'}`);
     console.log(`inside the transaction: ${JSON.stringify(res.counts)}`);
     console.log(`other tables changed: ${res.changed?.length ? res.changed.join('; ') : 'none'}`);
     report.result = res;

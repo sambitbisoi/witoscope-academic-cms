@@ -1,7 +1,7 @@
 // Micro-concepts build step 5 (0072): the discovery loader and the audited review actions. Local DB; every test is ONE
 // rolled-back transaction. Fixture run (tests/fixtures/discovery-run, our own made-up text, made by the pipeline's --fake
 // mode): two concepts, a "both", a Claude-only, a Gemini-only, a possible-match pair, existing matches and speed traps.
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import postgres from 'postgres';
@@ -254,6 +254,125 @@ describe('review actions', () => {
       await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${g.group_pk}, ${sp.json({ ceiling: 'Achiever' } as never)})`, /Field "ceiling" can't be edited here/);
       await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${g.group_pk}, ${sp.json({ type: 'trick' } as never)})`, /Unknown micro-concept type/);
       await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${g.group_pk}, ${sp.json({ statement: '  ' } as never)})`, /needs a statement/);
+    });
+  });
+});
+
+// ---------------------------------------------------------------- step 6 (0073): duplicate flags and superseded runs
+// Fixture run 2 (tests/fixtures/discovery-run-2, made by the pipeline's one-command --fake run): the same two concepts,
+// a duplicate check with one kept pair (EQ G6 ~ CU G3, suggested owner CU) and three pairs the script rejected (not
+// loaded), and run.json "supersedes": "FIXTURE-DR-1".
+const FIX2 = join(import.meta.dirname, 'fixtures/discovery-run-2');
+const R2 = 'FIXTURE-DR-2';
+const runRows = async (tx: Tx, run: string) => ({
+  groups: (await tx`select md5(coalesce(string_agg(to_jsonb(g)::text, '|' order by g.group_pk), '')) h from cms.cms_discovery_groups g where run_id = ${run}`)[0]!.h,
+  items: (await tx`select md5(coalesce(string_agg(to_jsonb(i)::text, '|' order by i.item_id), '')) h from cms.cms_discovery_items i where run_id = ${run}`)[0]!.h });
+const copyRun = (src: string, edit: (dir: string) => void) => { const d = mkdtempSync(join(tmpdir(), 'disc2-')); cpSync(src, d, { recursive: true }); edit(d); return d; };
+const editJson2 = (p: string, f: (x: any) => void) => { const x = JSON.parse(readFileSync(p, 'utf8')); f(x); writeFileSync(p, JSON.stringify(x)); };   // eslint-disable-line @typescript-eslint/no-explicit-any
+
+describe('step 6: duplicate flags and superseded runs', () => {
+  it('loads dup_of on both groups of a pair (other concept, group, reason, owner, group_pk); unflagged groups get []; rejected pairs are not loaded', async () => {
+    await rolledBack(async (tx) => {
+      await setup(tx);
+      const inp = readRun(FIX2);
+      expect(inp.stops).toEqual([]);
+      expect(inp.warnings).toContain('dupcheck/dupcheck.json: 3 pair(s) rejected by the script checks (not loaded)');
+      expect((await checkRunAgainstDb(tx, inp)).stops).toEqual([]);
+      const res = await writeRun(tx, inp, { gitCommit: null, reason: 'test' });
+      expect(res.inserted).toMatchObject({ runs: 1, items: 16, groups: 11, imports: 1 });
+      expect(res.dup).toEqual({ set: 11, flagged: 2, pairs: 1 });
+      const [eq6, cu3] = [await tx`select * from cms.cms_discovery_groups where run_id = ${R2} and concept_id = ${EQ} and group_id = 'G6'`,
+        await tx`select * from cms.cms_discovery_groups where run_id = ${R2} and concept_id = ${CU} and group_id = 'G3'`].map((r) => r[0]!) as Awaited<ReturnType<typeof group>>[];
+      const reason = 'Both check that the two fractions are parts of the same whole before they are compared.';
+      expect(eq6!.dup_of).toEqual([{ group_pk: Number(cu3!.group_pk), group_id: 'G3', concept_id: CU, reason, suggested_owner: CU }]);
+      expect(cu3!.dup_of).toEqual([{ group_pk: Number(eq6!.group_pk), group_id: 'G6', concept_id: EQ, reason, suggested_owner: CU }]);
+      const rest = await tx`select count(*)::int n from cms.cms_discovery_groups where run_id = ${R2} and dup_of = '[]'::jsonb`;
+      expect(rest[0]!.n).toBe(9);
+      expect((await tx`select count(*)::int n from cms.cms_discovery_groups where run_id = 'FIXTURE-DR-1' and dup_of is not null`)[0]!.n).toBe(0);   // no check: NULL
+      const v = await tx`select concept_id, n_dup, n_traps_dup from cms.cms_discovery_concepts where run_id = ${R2} order by concept_id`;
+      expect(v).toEqual([{ concept_id: EQ, n_dup: 1, n_traps_dup: 0 }, { concept_id: CU, n_dup: 1, n_traps_dup: 0 }]);
+    });
+  });
+
+  it('marks the earlier run superseded (status, by, at; one audit row) and changes none of its groups or items; re-running writes nothing', async () => {
+    await rolledBack(async (tx) => {
+      await setup(tx);
+      const before = await runRows(tx, 'FIXTURE-DR-1');
+      const r0 = await maxReview(tx);
+      const res = await writeRun(tx, readRun(FIX2), { gitCommit: null, reason: 'test' });
+      expect(res.superseded).toBe('FIXTURE-DR-1');
+      expect(await runRows(tx, 'FIXTURE-DR-1')).toEqual(before);
+      const [old] = await tx`select status, superseded_by, superseded_at from cms.cms_discovery_runs where run_id = 'FIXTURE-DR-1'`;
+      expect(old).toMatchObject({ status: 'superseded', superseded_by: R2 });
+      expect(old!.superseded_at).toBeTruthy();
+      const audit = await tx`select target_table, target_id, action, field_diff from cms.cms_reviews where review_id > ${r0} and target_table = 'cms_discovery_runs' order by review_id`;
+      expect(audit.map((a) => [a.target_id, a.action])).toEqual([[R2, 'create'], ['FIXTURE-DR-1', 'edit_catalogue']]);
+      expect(audit[1]!.field_diff).toEqual({ status: { before: 'loaded', after: 'superseded' }, superseded_by: R2 });
+      expect(res.inserted.reviews).toBe(1 + 11 + 1);
+      const after1 = { r2: await runRows(tx, R2), max: await maxReview(tx), imp: Number((await tx`select max(import_id) n from cms.cms_imports`)[0]!.n) };
+      const again = await writeRun(tx, readRun(FIX2), { gitCommit: null, reason: 'test' });
+      expect(again).toMatchObject({ inserted: { runs: 0, items: 0, groups: 0, reviews: 0, imports: 0 }, dup: { set: 0, flagged: 0 }, superseded: null });
+      expect({ r2: await runRows(tx, R2), max: await maxReview(tx), imp: Number((await tx`select max(import_id) n from cms.cms_imports`)[0]!.n) }).toEqual(after1);
+    });
+  });
+
+  it('groups of a superseded run and flagged groups are still decided with the same actions', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      await writeRun(tx, readRun(FIX2), { gitCommit: null, reason: 'test' });
+      const oldG = await group(tx, EQ, 'micro_concept', 'G3');                   // FIXTURE-DR-1, now superseded
+      const [flagged] = await tx`select group_pk from cms.cms_discovery_groups where run_id = ${R2} and concept_id = ${CU} and group_id = 'G3'`;
+      await h.as();
+      const [a] = await tx`select cms.cms_reject_discovery_group(${oldG.group_pk}, 'superseded run') as r`;
+      const [b] = await tx`select cms.cms_reject_discovery_group(${flagged!.group_pk}, 'duplicate of F16') as r`;
+      await h.owner();
+      expect([a!.r.status, b!.r.status]).toEqual(['rejected', 'rejected']);
+      const [g] = await tx`select dup_of, note from cms.cms_discovery_groups where group_pk = ${flagged!.group_pk}`;
+      expect(g!.note).toBe('duplicate of F16');
+      expect(g!.dup_of).toHaveLength(1);                                          // the flag stays; the decision is separate
+    });
+  });
+
+  it('a run loaded before its duplicate check gets dup_of filled later (NULL only, audited), then nothing more', async () => {
+    await rolledBack(async (tx) => {
+      await setup(tx);
+      const noDup = copyRun(FIX2, (d) => { rmSync(join(d, 'dupcheck'), { recursive: true }); editJson2(join(d, 'run.json'), (x) => { delete x.prompt_versions.dupcheck; delete x.supersedes; }); });
+      const a = readRun(noDup);
+      expect(a.warnings).toContain('no duplicate check in this run: dup_of stays empty (NULL)');
+      await writeRun(tx, a, { gitCommit: null, reason: 'test' });
+      expect((await tx`select count(*)::int n from cms.cms_discovery_groups where run_id = ${R2} and dup_of is null`)[0]!.n).toBe(11);
+      const r0 = await maxReview(tx);
+      const full = copyRun(FIX2, (d) => editJson2(join(d, 'run.json'), (x) => { delete x.supersedes; }));
+      const b = await writeRun(tx, readRun(full), { gitCommit: null, reason: 'test' });
+      expect(b.inserted).toMatchObject({ runs: 0, items: 0, groups: 0, imports: 1, reviews: 11 });
+      expect(b.dup).toEqual({ set: 11, flagged: 2, pairs: 1 });
+      const audit = await tx`select field_diff from cms.cms_reviews where review_id > ${r0} and target_id = ${`${R2} · ${EQ} · G6`}`;
+      expect(audit[0]!.field_diff.dup_of.before).toBeNull();
+      expect(audit[0]!.field_diff.dup_of.after).toHaveLength(1);
+      const c = await writeRun(tx, readRun(full), { gitCommit: null, reason: 'test' });
+      expect(c.inserted).toEqual({ runs: 0, items: 0, groups: 0, reviews: 0, imports: 0 });
+    });
+  });
+
+  it('stops: supersedes a run that does not exist; a bad or failed dup flag file; the table checks hold', async () => {
+    await rolledBack(async (tx) => {
+      await setup(tx);
+      const bad = readRun(copyRun(FIX2, (d) => editJson2(join(d, 'run.json'), (x) => { x.supersedes = 'DR-NOPE'; })));
+      expect((await checkRunAgainstDb(tx, bad)).stops).toEqual(['supersedes DR-NOPE: no such run in the CMS']);
+      const f = readRun(copyRun(FIX2, (d) => editJson2(join(d, 'dupcheck/dupcheck.json'), (x) => {
+        x.pairs.push({ kind: 'micro_concept', a: { concept_id: EQ, group_id: 'G2' }, b: { concept_id: EQ, group_id: 'G4' }, reason: 'x', suggested_owner: EQ });
+        x.pairs.push({ kind: 'micro_concept', a: { concept_id: EQ, group_id: 'G99' }, b: { concept_id: CU, group_id: 'G1' }, reason: 'x', suggested_owner: CU });
+      })));
+      expect(f.stops).toEqual(expect.arrayContaining([
+        `dupcheck/dupcheck.json: pair 2 (${EQ} G2 / ${EQ} G4): both groups are under the same concept`,
+        `dupcheck/dupcheck.json: pair 3 (${EQ} G99 / ${CU} G1): ${EQ} G99 is not a micro-concept group of this run`]));
+      const failed = readRun(copyRun(FIX2, (d) => editJson2(join(d, 'dupcheck/dupcheck.json'), (x) => { x.status = 'failed'; })));
+      expect(failed.stops).toContain('dupcheck/dupcheck.json: status failed (redo the duplicate check first)');
+      const missing = readRun(copyRun(FIX2, (d) => rmSync(join(d, 'dupcheck'), { recursive: true })));
+      expect(missing.stops).toContain('dupcheck/dupcheck.json is missing (the run has a duplicate-check step; run dupcheck.py first)');
+      await fails(tx, (sp) => sp`update cms.cms_discovery_groups set dup_of = '{}'::jsonb where run_id = 'FIXTURE-DR-1'`, /dup_of_array/);
+      await fails(tx, (sp) => sp`update cms.cms_discovery_runs set status = 'superseded' where run_id = 'FIXTURE-DR-1'`, /cms_discovery_runs_superseded/);
+      await fails(tx, (sp) => sp`update cms.cms_discovery_runs set status = 'gone' where run_id = 'FIXTURE-DR-1'`, /status_check/);
     });
   });
 });

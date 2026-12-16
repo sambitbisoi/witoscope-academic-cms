@@ -6,6 +6,9 @@
 //   export.json                    the concept export the run used
 //   discovery/claude.json, gemini.json   {model, model_id, status, concepts: [{concept_id, micro_concepts, speed_traps}], flags}
 //   merge/<concept_id>.json        {concept_id, groups, trap_groups, review_notes, checks: {ok, failures}}
+//   dupcheck/dupcheck.json         (step 6) {status, prompt, pairs: [{kind, a, b, reason, suggested_owner}], rejected, checks}
+// Step 6 (0073): the duplicate flags go into cms_discovery_groups.dup_of (both groups of a pair get one entry each; NULL when
+// the run had no duplicate check), and run.json "supersedes" marks that earlier run superseded (no group of it changes).
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -47,7 +50,8 @@ export function buildExport(o: { subject: string; chapters: string[]; requested:
 
 // ---------------------------------------------------------------- run folder
 export interface RunFile { run_id: string; subject: string; scope: { chapters: string[]; concepts: string[] }; models: Record<string, string>;
-  prompt_versions: Record<string, { version: string; sha256: string }>; spend?: Record<string, number>; created_at?: string; created_by?: string }
+  prompt_versions: Record<string, { version: string; sha256: string }>; spend?: Record<string, number>; created_at?: string; created_by?: string;
+  supersedes?: string | null }
 export interface ModelAnswer { model: 'claude' | 'gemini'; model_id?: string; status: string;
   concepts: { concept_id: string; micro_concepts: Record<string, unknown>[]; speed_traps: Record<string, unknown>[] }[];
   flags?: Record<string, { kind: string; index: number | null; flag: string }[]> }
@@ -56,7 +60,13 @@ export interface MergeGroup { group_id: string; source: string; chosen: Record<s
   existing_match?: { micro_id: string; confidence: string; reason: string } | null; reason?: string }
 export interface MergeTrapGroup { group_id: string; source: string; chosen: Record<string, unknown>; items: GroupRef[]; related_micro_id: string | null; link_strength: string | null; reason?: string }
 export interface MergeFile { concept_id: string; groups: MergeGroup[]; trap_groups: MergeTrapGroup[]; review_notes?: string[]; checks?: { ok: boolean; failures: string[] } }
-export interface RunInput { dir: string; run: RunFile; answers: Partial<Record<'claude' | 'gemini', ModelAnswer>>; merges: MergeFile[]; hash: string; stops: string[]; warnings: string[] }
+export type GroupKind = 'micro_concept' | 'speed_trap';
+export interface DupRef { concept_id: string; group_id: string }
+export interface DupPair { kind: GroupKind; a: DupRef; b: DupRef; reason: string; suggested_owner: string }
+export interface DupFile { run_id?: string; status: string; prompt?: { version: string; sha256: string }; pairs: DupPair[]; rejected?: unknown[]; checks?: { ok: boolean; failures: string[] } }
+export interface DupEntry { group_id: string; concept_id: string; reason: string; suggested_owner: string; group_pk?: number }
+export interface RunInput { dir: string; run: RunFile; answers: Partial<Record<'claude' | 'gemini', ModelAnswer>>; merges: MergeFile[]; dupcheck: DupFile | null;
+  hash: string; stops: string[]; warnings: string[] }
 
 const readJson = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
 const LIST_MODEL = { A: 'claude', B: 'gemini' } as const;
@@ -89,7 +99,17 @@ export function readRun(dir: string): RunInput {
     for (const s of mergeChecks(m, answers)) stops.push(`merge/${c}.json: ${s}`);
   }
   for (const m of merges) if (!(run.scope?.concepts ?? []).includes(m.concept_id)) warnings.push(`merge/${m.concept_id}.json is not in the run's scope (ignored)`);
-  return { dir, run, answers, merges: merges.filter((m) => (run.scope?.concepts ?? []).includes(m.concept_id)), hash: h.digest('hex'), stops, warnings };
+  const inScope = merges.filter((m) => (run.scope?.concepts ?? []).includes(m.concept_id));
+  let dupcheck: DupFile | null = null;
+  if (existsSync(join(dir, 'dupcheck/dupcheck.json'))) {
+    dupcheck = rd('dupcheck/dupcheck.json') as DupFile;
+    if (dupcheck.status !== 'ok') stops.push(`dupcheck/dupcheck.json: status ${dupcheck.status} (redo the duplicate check first)`);
+    for (const s of dupChecks(dupcheck, inScope)) stops.push(`dupcheck/dupcheck.json: ${s}`);
+    if (dupcheck.rejected?.length) warnings.push(`dupcheck/dupcheck.json: ${dupcheck.rejected.length} pair(s) rejected by the script checks (not loaded)`);
+  } else if (run.prompt_versions?.dupcheck) stops.push('dupcheck/dupcheck.json is missing (the run has a duplicate-check step; run dupcheck.py first)');
+  else warnings.push('no duplicate check in this run: dup_of stays empty (NULL)');
+  if (run.supersedes != null && (typeof run.supersedes !== 'string' || run.supersedes === run.run_id)) stops.push(`run.json: bad "supersedes" ${JSON.stringify(run.supersedes)}`);
+  return { dir, run, answers, merges: inScope, dupcheck, hash: h.digest('hex'), stops, warnings };
 }
 
 const listOf = (answers: RunInput['answers'], conceptId: string, list: 'A' | 'B', kind: 'micro_concepts' | 'speed_traps') =>
@@ -143,6 +163,44 @@ export function mergeChecks(m: MergeFile, answers: RunInput['answers']): string[
   return out;
 }
 
+/** The duplicate-check script checks again: each pair's groups exist in the merge files of the run (same kind), are under
+ *  different concepts, the suggested owner is one of the two, and a reason is given. */
+export function dupChecks(d: DupFile, merges: MergeFile[]): string[] {
+  const out: string[] = [];
+  const has = (kind: GroupKind, r: DupRef | undefined) => {
+    const m = merges.find((x) => x.concept_id === r?.concept_id);
+    return !!m && (kind === 'micro_concept' ? m.groups ?? [] : m.trap_groups ?? []).some((g) => g.group_id === r?.group_id);
+  };
+  if (!Array.isArray(d.pairs)) return ['pairs is not a list'];
+  d.pairs.forEach((p, i) => {
+    const tag = `pair ${i + 1} (${p.a?.concept_id} ${p.a?.group_id} / ${p.b?.concept_id} ${p.b?.group_id})`;
+    if (p.kind !== 'micro_concept' && p.kind !== 'speed_trap') { out.push(`${tag}: unknown kind "${p.kind}"`); return; }
+    for (const r of [p.a, p.b]) if (!has(p.kind, r)) out.push(`${tag}: ${r?.concept_id} ${r?.group_id} is not a ${p.kind.replace('_', '-')} group of this run`);
+    if (p.a?.concept_id === p.b?.concept_id) out.push(`${tag}: both groups are under the same concept`);
+    if (p.suggested_owner !== p.a?.concept_id && p.suggested_owner !== p.b?.concept_id) out.push(`${tag}: suggested_owner ${p.suggested_owner} is neither concept`);
+    if (!p.reason?.trim()) out.push(`${tag}: no reason`);
+  });
+  return out;
+}
+
+/** Per group (concept|kind|group_id): the other groups it may duplicate. Every group of the run gets a list (maybe empty). */
+export function dupOf(inp: RunInput): Map<string, DupEntry[]> | null {
+  if (!inp.dupcheck) return null;
+  const out = new Map<string, DupEntry[]>();
+  for (const m of inp.merges) {
+    for (const g of m.groups ?? []) out.set(`${m.concept_id}|micro_concept|${g.group_id}`, []);
+    for (const g of m.trap_groups ?? []) out.set(`${m.concept_id}|speed_trap|${g.group_id}`, []);
+  }
+  for (const p of inp.dupcheck.pairs) {
+    for (const [x, y] of [[p.a, p.b], [p.b, p.a]] as const) {
+      const list = out.get(`${x.concept_id}|${p.kind}|${x.group_id}`);
+      if (list && !list.some((e) => e.concept_id === y.concept_id && e.group_id === y.group_id))
+        list.push({ group_id: y.group_id, concept_id: y.concept_id, reason: p.reason.trim(), suggested_owner: p.suggested_owner });
+    }
+  }
+  return out;
+}
+
 /** Checks against the CMS: concepts exist; existing_match and related ids are micro-concepts of that concept. */
 export async function checkRunAgainstDb(tx: Tx, inp: RunInput): Promise<{ stops: string[]; skipped: boolean }> {
   const stops: string[] = [];
@@ -167,14 +225,25 @@ export async function checkRunAgainstDb(tx: Tx, inp: RunInput): Promise<{ stops:
     }
   }
   const [r] = await tx`select run_id from cms.cms_discovery_runs where run_id = ${inp.run.run_id}`;
+  const old = inp.run.supersedes;
+  if (old) {
+    const [o] = await tx`select run_id, status, superseded_by from cms.cms_discovery_runs where run_id = ${old}`;
+    if (!o) stops.push(`supersedes ${old}: no such run in the CMS`);
+    else if (o.status === 'superseded' && o.superseded_by !== inp.run.run_id) stops.push(`supersedes ${old}: already superseded by ${o.superseded_by}`);
+    else if (o.status === 'closed') stops.push(`supersedes ${old}: that run is closed`);
+  }
   return { stops, skipped: !!r };
 }
 
-export interface LoadResult { inserted: { runs: number; items: number; groups: number; reviews: number; imports: number }; skipped: { items: number; groups: number }; importId: number | null }
+export interface LoadResult { inserted: { runs: number; items: number; groups: number; reviews: number; imports: number };
+  skipped: { items: number; groups: number }; importId: number | null;
+  /** dup_of set (groups of this run, flagged ones = non-empty list); superseded = the earlier run marked superseded */
+  dup: { set: number; flagged: number; pairs: number }; superseded: string | null }
 
 /** The add-only write inside the caller's transaction. Re-running writes nothing (no audit rows either). */
 export async function writeRun(tx: Tx, inp: RunInput, o: { gitCommit: string | null; reason: string }): Promise<LoadResult> {
-  const res: LoadResult = { inserted: { runs: 0, items: 0, groups: 0, reviews: 0, imports: 0 }, skipped: { items: 0, groups: 0 }, importId: null };
+  const res: LoadResult = { inserted: { runs: 0, items: 0, groups: 0, reviews: 0, imports: 0 }, skipped: { items: 0, groups: 0 }, importId: null,
+    dup: { set: 0, flagged: 0, pairs: inp.dupcheck?.pairs.length ?? 0 }, superseded: null };
   const runId = inp.run.run_id;
   const items: { concept_id: string; model: string; kind: string; idx: number; payload: unknown; flags: unknown }[] = [];
   for (const m of ['claude', 'gemini'] as const) {
@@ -197,11 +266,15 @@ export async function writeRun(tx: Tx, inp: RunInput, o: { gitCommit: string | n
   ]);
   const newGroups = allGroups.filter((x) => !exGroups.has(`${x.concept_id}|${x.kind}|${x.g.group_id}`));
   res.skipped = { items: items.length - newItems.length, groups: allGroups.length - newGroups.length };
-  if (exRun && !newItems.length && !newGroups.length) return res;
+  const dups = dupOf(inp);
+  const dupPending = !!dups && exRun && (await tx`select count(*)::int n from cms.cms_discovery_groups where run_id = ${runId} and dup_of is null`)[0]!.n > 0;
+  const old = inp.run.supersedes ?? null;
+  const supPending = !!old && (await tx`select 1 from cms.cms_discovery_runs where run_id = ${old} and status = 'loaded'`).length > 0;
+  if (exRun && !newItems.length && !newGroups.length && !dupPending && !supPending) return res;
 
   const counts = { concepts: inp.run.scope.concepts.length, items: newItems.length, groups: newGroups.length, skipped: res.skipped,
     by_source: Object.fromEntries(SOURCES.map((s) => [s, newGroups.filter((x) => x.kind === 'micro_concept' && x.g.source === s).length])),
-    traps: newGroups.filter((x) => x.kind === 'speed_trap').length };
+    traps: newGroups.filter((x) => x.kind === 'speed_trap').length, dup_pairs: res.dup.pairs, supersedes: old };
   const [imp] = await tx`insert into cms.cms_imports (kind, file_path, git_commit, file_hash, options, finished_at, result, counts)
     values ('discovery', ${inp.dir}, ${o.gitCommit}, ${inp.hash}, ${tx.json({ run_id: runId, what: o.reason } as never)}, now(), 'ok', ${tx.json(counts as never)}) returning import_id`;
   res.importId = Number(imp!.import_id); res.inserted.imports = 1;
@@ -249,6 +322,48 @@ export async function writeRun(tx: Tx, inp: RunInput, o: { gitCommit: string | n
     select 'catalogue', x.t, x.id, 'create', ${o.reason}, x.d, ${BY_LABEL}, ${res.importId}
       from jsonb_to_recordset(${tx.json(audit as never)}) as x(t text, id text, d jsonb) returning review_id` : [];
   res.inserted.reviews = insA.length;
+
+  // duplicate flags (0073): only where dup_of is still NULL, so a re-run changes nothing; the other group's pk is added for the screen
+  if (dups) {
+    const pk = new Map((await tx`select group_pk, concept_id, kind, group_id, dup_of is null as open from cms.cms_discovery_groups where run_id = ${runId}`)
+      .map((r) => [`${r.concept_id}|${r.kind}|${r.group_id}`, { pk: Number(r.group_pk), open: r.open as boolean }]));
+    const newKeys = new Set(newGroups.map((x) => `${x.concept_id}|${x.kind}|${x.g.group_id}`));
+    const upd = [...dups].filter(([k]) => pk.get(k)?.open).map(([k, list]) => {
+      const kind = k.split('|')[1]!;
+      return { group_pk: pk.get(k)!.pk, key: k, fresh: newKeys.has(k),
+        dup_of: list.map((e) => ({ group_pk: pk.get(`${e.concept_id}|${kind}|${e.group_id}`)?.pk ?? null, ...e })) };
+    });
+    if (upd.some((u) => u.dup_of.some((e) => e.group_pk == null))) throw new Error('a duplicate flag refers to a group that was not stored');
+    if (upd.length) {
+      await tx`update cms.cms_discovery_groups g set dup_of = x.dup_of
+        from jsonb_to_recordset(${tx.json(upd.map(({ group_pk, dup_of }) => ({ group_pk, dup_of })) as never)}) as x(group_pk bigint, dup_of jsonb)
+        where g.group_pk = x.group_pk and g.dup_of is null`;
+      // groups loaded earlier get their own audit row; new groups were just audited as created
+      const late = upd.filter((u) => !u.fresh);
+      if (late.length) {
+        const a = await tx`insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_label, import_id)
+          select 'catalogue', 'cms_discovery_groups', x.id, 'edit_catalogue', ${o.reason}, x.d, ${BY_LABEL}, ${res.importId}
+            from jsonb_to_recordset(${tx.json(late.map((u) => ({ id: `${runId} · ${u.key.split('|')[0]} · ${u.key.split('|')[2]}`,
+              d: { dup_of: { before: null, after: u.dup_of } } })) as never)}) as x(id text, d jsonb) returning review_id`;
+        res.inserted.reviews += a.length;
+      }
+    }
+    res.dup.set = upd.length;
+    res.dup.flagged = upd.filter((u) => u.dup_of.length > 0).length;
+  }
+
+  // the earlier run this one replaces (0073): status only; none of its groups or items is touched
+  if (supPending) {
+    const s = await tx`update cms.cms_discovery_runs set status = 'superseded', superseded_by = ${runId}, superseded_at = now()
+      where run_id = ${old} and status = 'loaded' returning run_id`;
+    if (s.length) {
+      await tx`insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_label, import_id)
+        values ('catalogue', 'cms_discovery_runs', ${old}, 'edit_catalogue', ${o.reason},
+                ${tx.json({ status: { before: 'loaded', after: 'superseded' }, superseded_by: runId } as never)}, ${BY_LABEL}, ${res.importId})`;
+      res.inserted.reviews += 1;
+      res.superseded = old;
+    }
+  }
   return res;
 }
 

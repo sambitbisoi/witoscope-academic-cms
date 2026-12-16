@@ -1,16 +1,22 @@
 // Micro-concepts build step 5 (16 Dec 2026): pure logic of the Discovery review screen (filters, labels, route, samples).
+// Step 6 (0073): the possible-duplicate flags (dup_of), their filter and jump link, and superseded runs hidden by default.
 
 export type DiscTab = 'micro' | 'traps';
-export interface DiscRoute { run: string | null; concept: string | null; tab: DiscTab }
+/** group: the group_pk to scroll to (the possible-duplicate jump link); only in the hash when set. */
+export interface DiscRoute { run: string | null; concept: string | null; tab: DiscTab; group?: number | null }
 export function parseDiscRoute(qs: URLSearchParams): DiscRoute {
   const ok = (x: string | null, re: RegExp) => (x && re.test(x) ? x : null);
-  return { run: ok(qs.get('run'), /^[A-Za-z0-9][A-Za-z0-9._-]{2,80}$/), concept: ok(qs.get('concept'), /^[A-Za-z0-9-]{2,40}$/), tab: qs.get('tab') === 'traps' ? 'traps' : 'micro' };
+  const r: DiscRoute = { run: ok(qs.get('run'), /^[A-Za-z0-9][A-Za-z0-9._-]{2,80}$/), concept: ok(qs.get('concept'), /^[A-Za-z0-9-]{2,40}$/), tab: qs.get('tab') === 'traps' ? 'traps' : 'micro' };
+  const g = ok(qs.get('group'), /^[1-9][0-9]{0,15}$/);
+  if (g) r.group = Number(g);
+  return r;
 }
 export function discHash(r: Partial<DiscRoute>) {
   const p = new URLSearchParams();
   if (r.run) p.set('run', r.run);
   if (r.concept) p.set('concept', r.concept);
   if (r.tab === 'traps') p.set('tab', 'traps');
+  if (r.group) p.set('group', String(r.group));
   const s = p.toString();
   return `#/micro-concepts/discovery${s ? `?${s}` : ''}`;
 }
@@ -21,9 +27,11 @@ export const GROUP_STATUS_LABEL: Record<string, string> = { pending: 'Pending', 
 export const MAX_MICRO = 12;
 
 export interface DiscRun { run_id: string; subject: string; scope: { chapters: string[]; concepts: string[] }; models: Record<string, string | null>;
-  prompt_versions: Record<string, { version: string; sha256: string }>; status: string; spend_usd: number | null; created_at: string; created_by: string }
+  prompt_versions: Record<string, { version: string; sha256: string }>; status: string; spend_usd: number | null; created_at: string; created_by: string;
+  superseded_by?: string | null; superseded_at?: string | null }
 export interface DiscConcept { run_id: string; concept_id: string; concept_name: string; concept_class: number; n_groups: number; n_both: number; n_claude_only: number;
-  n_gemini_only: number; n_pending: number; n_existing_match: number; n_possible_match: number; n_traps: number; n_traps_pending: number; n_micro_in_cms: number; review_notes: string[] }
+  n_gemini_only: number; n_pending: number; n_existing_match: number; n_possible_match: number; n_traps: number; n_traps_pending: number; n_micro_in_cms: number; review_notes: string[];
+  n_dup?: number; n_traps_dup?: number }
 export interface Sample { format?: string; stem?: string; options?: (string | number)[]; correct?: string | number; accepted_answers?: (string | number)[]; solution?: string;
   wrong_answers?: { value: string | number; from_failure: string }[]; needs_picture?: boolean; picture_description?: string }
 export interface DiscItem { item_id: number; concept_id: string; model: 'claude' | 'gemini'; kind: 'micro_concept' | 'speed_trap'; idx: number; payload: Record<string, unknown> & { sample?: Sample }; flags: string[] }
@@ -31,14 +39,19 @@ export interface DiscGroup { group_pk: number; run_id: string; concept_id: strin
   chosen: Record<string, unknown>; items: { list: 'A' | 'B'; model: 'claude' | 'gemini'; index: number; item_id: number }[]; item_ids: number[];
   possible_match: { group_id: string; reason?: string }[]; existing_match_micro_id: string | null; existing_match: { confidence?: string; reason?: string } | null;
   related_micro_id: string | null; link_strength: 'mapped' | 'partial' | null; reason: string | null; status: string; edited: Record<string, unknown> | null;
-  decided_at: string | null; note: string | null; result_micro_id: string | null; result_spt_id: string | null }
+  decided_at: string | null; note: string | null; result_micro_id: string | null; result_spt_id: string | null;
+  /** 0073: NULL = the run had no duplicate check; [] = checked, no flag */
+  dup_of?: DupFlag[] | null }
+export interface DupFlag { group_pk: number | null; group_id: string; concept_id: string; reason: string; suggested_owner: string }
 
-export interface DiscFilters { source: string; type: string; ceiling: string; pending: boolean; possible: boolean; existing: boolean }
-export const NO_DISC_FILTERS: DiscFilters = { source: '', type: '', ceiling: '', pending: false, possible: false, existing: false };
-export const anyDiscFilter = (f: DiscFilters) => !!(f.source || f.type || f.ceiling || f.pending || f.possible || f.existing);
+export interface DiscFilters { source: string; type: string; ceiling: string; pending: boolean; possible: boolean; existing: boolean; dup: boolean }
+export const NO_DISC_FILTERS: DiscFilters = { source: '', type: '', ceiling: '', pending: false, possible: false, existing: false, dup: false };
+export const anyDiscFilter = (f: DiscFilters) => !!(f.source || f.type || f.ceiling || f.pending || f.possible || f.existing || f.dup);
+export const dupFlags = (g: Pick<DiscGroup, 'dup_of'>): DupFlag[] => (Array.isArray(g.dup_of) ? g.dup_of : []);
 export function groupMatches(g: DiscGroup, f: DiscFilters): boolean {
   if (f.source && g.source !== f.source) return false;
   if (f.pending && g.status !== 'pending') return false;
+  if (f.dup && dupFlags(g).length === 0) return false;     // possible duplicate: micro-concept and speed-trap groups alike
   if (g.kind === 'speed_trap') return true;   // type, ceiling, possible / existing match are micro-concept filters only (the trap link is never a filter)
   if (f.type && g.chosen.type !== f.type) return false;
   if (f.ceiling && g.chosen.ceiling !== f.ceiling) return false;
@@ -81,3 +94,15 @@ export function editsOf(chosen: Record<string, unknown>, draft: Record<string, s
 }
 export const wordCount = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
 export interface BulkResult { ok: { group_id: string; id: string }[]; failed: { group_id: string; error: string }[] }
+
+/** The runs shown in the run picker and list: superseded runs only when asked for (the open run is always kept). */
+export function visibleRuns(runs: DiscRun[], showSuperseded: boolean, current: string | null): DiscRun[] {
+  return runs.filter((r) => showSuperseded || r.status !== 'superseded' || r.run_id === current);
+}
+export const RUN_STATUS_LABEL: Record<string, string> = { loaded: 'Loaded', closed: 'Closed', superseded: 'Superseded' };
+/** "Possible duplicate of <concept> · <group name> (G3). Suggested owner: <concept>" pieces, with the names looked up. */
+export function dupText(f: DupFlag, conceptName: (id: string) => string | undefined, groupName: (pk: number | null) => string | undefined) {
+  const concept = conceptName(f.concept_id) ?? f.concept_id;
+  return { concept, group: groupName(f.group_pk) ?? f.group_id, owner: conceptName(f.suggested_owner) ?? f.suggested_owner,
+    ownerIsOther: f.suggested_owner === f.concept_id };
+}

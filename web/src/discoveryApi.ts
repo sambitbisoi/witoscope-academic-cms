@@ -1,5 +1,5 @@
 // Micro-concepts build step 5 (16 Dec 2026): reads for the Discovery review screen (0072 tables and view, RLS: admin only)
-// and the four audited actions. Nothing else is written from here.
+// and the four audited actions. Nothing else is written from here. Step 6 (0073): superseded runs, duplicate flags (read only).
 import { supabase } from './supabase';
 import { all } from './api';
 import type { DiscConcept, DiscGroup, DiscItem, DiscRun } from './discoveryLogic';
@@ -10,13 +10,17 @@ const must = <T>(r: { data: T | null; error: { message: string } | null }): T =>
 };
 
 export const discRuns = async () =>
-  must<DiscRun[]>(await supabase.from('cms_discovery_runs').select('run_id, subject, scope, models, prompt_versions, status, spend_usd, created_at, created_by').order('created_at', { ascending: false }));
+  must<DiscRun[]>(await supabase.from('cms_discovery_runs').select('run_id, subject, scope, models, prompt_versions, status, spend_usd, created_at, created_by, superseded_by, superseded_at').order('created_at', { ascending: false }));
 export const discConcepts = async (run: string) =>
   must<DiscConcept[]>(await supabase.from('cms_discovery_concepts').select('*').eq('run_id', run).order('concept_class').order('concept_id'));
 export const discGroups = async (run: string, concept: string) =>
   all<DiscGroup>((a, b) => supabase.from('cms_discovery_groups').select('*').eq('run_id', run).eq('concept_id', concept).order('group_pk').range(a, b));
 export const discItems = async (run: string, concept: string) =>
   all<DiscItem>((a, b) => supabase.from('cms_discovery_items').select('item_id, concept_id, model, kind, idx, payload, flags').eq('run_id', run).eq('concept_id', concept).order('item_id').range(a, b));
+/** The other groups a group's dup_of points to (names for the badge, concept for the jump link). */
+export const discGroupsByPk = async (pks: number[]) =>
+  pks.length ? must<Pick<DiscGroup, 'group_pk' | 'concept_id' | 'kind' | 'group_id' | 'chosen' | 'status'>[]>(
+    await supabase.from('cms_discovery_groups').select('group_pk, concept_id, kind, group_id, chosen, status').in('group_pk', pks)) : [];
 export interface ConceptMicro { micro_id: string; name: string; statement: string | null; type: string; status: string }
 export const conceptMicros = async (concept: string) =>
   must<ConceptMicro[]>(await supabase.from('cms_micro_concepts').select('micro_id, name, statement, type, status').eq('concept_id', concept).neq('status', 'retired').order('micro_id'));

@@ -323,6 +323,19 @@ try {
     check('info: published courses with an open ✗ check (e.g. a CMS topic retired since)', true, pub.length ? pub.map((p) => `${p.course_id} ${p.n}`).join(', ') : 'none');
     const [rb] = await sql`select count(*)::int as n from cms.cms_ref_book_chapters`;
     check('info: book chapter reference loaded (npm run import:book-chapters)', true, `${rb!.n} chapters`);
+    const [has73] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_discovery_groups' and column_name = 'dup_of'`;
+    if (has73!.n) {
+      const [dx] = await sql`select
+          (select count(*)::int from cms.cms_discovery_groups g cross join lateral jsonb_array_elements(coalesce(g.dup_of, '[]')) e
+            where not exists (select 1 from cms.cms_discovery_groups o where o.group_pk = (e ->> 'group_pk')::bigint and o.run_id = g.run_id
+                                and o.kind = g.kind and o.concept_id = e ->> 'concept_id' and o.group_id = e ->> 'group_id' and o.concept_id <> g.concept_id)
+               or e ->> 'suggested_owner' not in (g.concept_id, e ->> 'concept_id')) as bad_flags,
+          (select count(*)::int from cms.cms_discovery_runs r where r.status = 'superseded'
+             and not exists (select 1 from cms.cms_discovery_runs n where n.run_id = r.superseded_by and n.status <> 'superseded')) as bad_superseded,
+          (select count(*)::int from cms.cms_discovery_groups where jsonb_array_length(coalesce(dup_of, '[]')) > 0) as flagged`;
+      check('discovery duplicate flags (0073): each points to a group of the same run and kind under another concept; the owner is one of the two; superseded runs name a live run',
+        dx!.bad_flags === 0 && dx!.bad_superseded === 0, `${dx!.flagged} flagged groups, ${dx!.bad_flags} bad flags, ${dx!.bad_superseded} bad superseded runs`);
+    }
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;
