@@ -45,10 +45,18 @@ export interface MicroQuestion {
   math_difficulty: string | null; load: number | null; tier: string | null; band: string | null; primary_micro_id: string | null; primary_concept_id: string | null;
   main_concepts: string[]; cross_concept: boolean; question_flagged: boolean; blockers: string[];
 }
+/** Approval blockers (cms_approval_blockers) of the questions shown, in one query. */
+async function withBlockers(rows: Omit<MicroQuestion, 'blockers'>[]): Promise<MicroQuestion[]> {
+  const ids = [...new Set(rows.map((r) => r.question_id))];
+  const bs = ids.length ? must<{ question_id: string; reason: string }[]>(await supabase.from('cms_approval_blockers').select('question_id, reason').in('question_id', ids)) : [];
+  const by = new Map<string, string[]>();
+  for (const b of bs) by.set(b.question_id, [...(by.get(b.question_id) ?? []), b.reason].sort());
+  return rows.map((r) => ({ ...r, blockers: by.get(r.question_id) ?? [] }));
+}
 export const microQuestions = async (microId: string) =>
-  must<MicroQuestion[]>(await supabase.from('cms_micro_concept_question_rows').select('*').eq('micro_id', microId).order('role').order('question_id'));
+  withBlockers(must(await supabase.from('cms_micro_concept_question_rows').select('*').eq('micro_id', microId).order('role').order('question_id')));
 export const linksOfQuestion = async (questionId: string) =>
-  must<MicroQuestion[]>(await supabase.from('cms_micro_concept_question_rows').select('*').eq('question_id', questionId).order('role'));
+  withBlockers(must(await supabase.from('cms_micro_concept_question_rows').select('*').eq('question_id', questionId).order('role')));
 
 export interface LinkedMisconception { misconception_id: string; description: string; status: string; concept_id: string }
 export async function microMisconceptions(microId: string): Promise<LinkedMisconception[]> {

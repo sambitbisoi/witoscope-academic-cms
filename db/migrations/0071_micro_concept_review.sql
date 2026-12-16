@@ -9,7 +9,8 @@
 --           cms_micro_concept_stats (one row per micro-concept: counts, gap-strip bands, flags, cross-concept) and
 --           cms_micro_concept_concepts (one row per concept that has micro-concepts). security_invoker: RLS applies.
 --           Band of a question = 'Achiever' when its tier is Achiever or Super Achiever, else its math_difficulty
---           (Simple / Medium / Complex). Gap strip: the school bands count PRIMARY links only; Achiever counts primary
+--           (Simple / Medium / Complex). Approval blockers are not a column here (one cms_approval_blockers lookup per row is
+--           slow); the screen reads them from cms_approval_blockers for the questions it shows, in one query. Gap strip: the school bands count PRIMARY links only; Achiever counts primary
 --           and secondary. Cross-concept (as in step 3): the question's primary micro-concept is not of one of the
 --           question's main concepts (involvement 1.0 on its current version).
 --  cms_set_micro_concept_status(micro_id, status, note)
@@ -55,8 +56,7 @@ select k.question_id, k.micro_id, k.concept_id, k.role, k.confidence, k.source, 
        p.micro_id as primary_micro_id, p.concept_id as primary_concept_id,
        mc.main_concepts,
        (p.concept_id is not null and not (p.concept_id = any (mc.main_concepts))) as cross_concept,
-       exists (select 1 from cms.cms_question_micro_concepts f where f.question_id = k.question_id and f.flagged) as question_flagged,
-       (select coalesce(array_agg(b.reason order by b.reason), '{}') from cms.cms_approval_blockers b where b.question_id = k.question_id) as blockers
+       exists (select 1 from cms.cms_question_micro_concepts f where f.question_id = k.question_id and f.flagged) as question_flagged
   from links k
   join cms.cms_questions q on q.question_id = k.question_id
   join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version

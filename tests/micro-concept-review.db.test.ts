@@ -232,9 +232,9 @@ describe('tree views (0071)', () => {
       expect(s1).toMatchObject({ n_primary: 4, n_secondary: 1, n_simple: 3, n_medium: 0, n_complex: 0, n_achiever: 1, n_band_total: 4, n_flagged: 1, n_cross: 1, n_misconceptions: 3, concept_id: A });
       const [s3] = await tx`select * from cms.cms_micro_concept_stats where micro_id = ${M3}`;
       expect(s3).toMatchObject({ n_primary: 1, n_secondary: 0, n_simple: 1, n_cross: 1 });
-      const rows = await tx`select question_id, role, band, cross_concept, question_flagged, blockers, primary_micro_id from cms.cms_micro_concept_question_rows where micro_id = ${M1} order by question_id`;
+      const rows = await tx`select question_id, role, band, cross_concept, question_flagged, primary_micro_id from cms.cms_micro_concept_question_rows where micro_id = ${M1} order by question_id`;
       expect(rows.find((r) => r.question_id === q.q2)!.band).toBe('Achiever');
-      expect(rows.find((r) => r.question_id === q.q3)!.blockers).toEqual(['originality_pending']);
+      expect((await tx`select reason from cms.cms_approval_blockers where question_id = ${q.q3}`).map((x) => x.reason)).toEqual(['originality_pending']);
       expect(rows.find((r) => r.question_id === q.q4)!.question_flagged).toBe(true);
       expect(rows.find((r) => r.question_id === q.q5)).toMatchObject({ role: 'secondary', cross_concept: true, primary_micro_id: M3 });
       const [c] = await tx`select * from cms.cms_micro_concept_concepts where concept_id = ${A}`;
