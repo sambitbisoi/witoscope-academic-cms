@@ -2,6 +2,17 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 16 Dec 2026: Micro-concepts step 4, micro-concept tree and its audited actions (migration 0071)
+
+**Request (Sambit, 16 Dec 2026):** the Micro-concepts screen (concept → micro-concepts → questions) with approve / reject / retire of a micro-concept (approving approves its primary questions) and question flags; "go real" typed after the dry run. Branch `micro-concepts-tree` (local only, not pushed or merged: a merge into `main` deploys). Report: `~/WitoScope/ContentResearch/Math/micro-concepts/STEP4-REPORT.md`.
+
+| Where | What changed | Audit trail |
+|---|---|---|
+| **Real project** | 0071 applied (`migrate-guarded`): `cms_micro_concepts.approved_at / approved_by`; `cms_question_micro_concepts.flagged / flag_note / flagged_at / flagged_by`; views `cms_micro_concept_question_rows`, `cms_micro_concept_stats`, `cms_micro_concept_concepts`; functions `cms_set_micro_concept_status`, `cms_flag_question_micro_concept` (authenticated only). Fingerprint of every cms table unchanged (new columns left out); rows changed only in `cms_schema_migrations` (70 → 71). db:verify 53 ✓ before and after | `cms_schema_migrations`; no `cms_reviews` row (no data written) |
+| Real project | **Nothing approved, rejected or flagged.** 201 micro-concepts still proposed, 0 flags | — |
+
+**Backups:** `CMS-backups/real-cms-2026-12-16-before-0071.dump` (13.8 MB) and `…-after-0071.dump` (used only for the screenshots, restored into a local database that was dropped afterwards).
+
 ## 16 Dec 2026: Micro-concepts step 3, Fractions pilot import (migration 0070)
 
 **Request (Sambit, 16 Dec 2026):** add-only import of the Fractions micro-concept pilot; "go real" typed after the dry run. Branch `micro-concepts-import` (local only, not pushed or merged: a merge into `main` deploys). Inputs: `micro_concepts.csv`, `question_links.csv`, `catalogue_links.csv` in `~/WitoScope/ContentResearch/Math/micro-concepts/` (our own wording).
