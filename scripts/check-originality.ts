@@ -13,6 +13,11 @@
 //       pulls their text, checks every field against the local book PDFs and book files, records
 //       each result (citations and scores only), clears "originality pending" and logs it. Nothing
 //       from a book is uploaded.
+//   npm run check:originality -- --question-pack <generation-pack.json> [--write]
+//       Math generation packs (0069): the chapter-file check (every field, the chapter's book PDFs and book files on this
+//       Mac) on each question of the pack, as the CMS will store it (shared/math-pack.ts). Prints the results; with
+//       --write, puts each question's result (score and citation only) and the run-level block (tool, thresholds, what
+//       was read) into the pack, which Route B requires before gen:import. A near-copy is never imported.
 //   npm run check:originality -- --passage-pack <pack.json> [--readers <folder>] [--write]
 //   npm run check:originality -- --passages --pending [--readers <folder>] [--dry-run]
 //       Reading passages (0066): scripts/lib/passage-originality-run.ts.
@@ -41,6 +46,7 @@ import { questionFromDb } from '../shared/fromDb.ts';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChapterFile, Question } from '../shared/types.ts';
+import { mathQuestion, type MathItem } from '../shared/math-pack.ts';
 
 type Sql = ReturnType<typeof connect>;
 export const reportPathFor = (chapterFile: string) => reportPath(resolve(chapterFile));
@@ -83,6 +89,42 @@ export async function checkChapterFile(sql: Sql, path: string): Promise<Original
     chapter_id: file.chapter_id, checked_at: new Date().toISOString(), threshold: th, near_copy_threshold: near, checked, missing,
     questions: file.questions.map((q) => ({ key: q.key, ...checkQuestion(q, c, th, near) })),
   };
+}
+
+/** --question-pack (0069): the chapter-file check on each Math question of a generation pack, against the book sources of
+ *  its topic's chapter. Returns the per-question results; with write, records them in the pack (scores and citations only). */
+export async function checkQuestionPack(sql: Sql, path: string, o: { write?: boolean; log?: (s: string) => void } = {}) {
+  const log = o.log ?? console.log;
+  const pack = JSON.parse(readFileSync(path, 'utf8')) as { run: { subject: string }; originality?: unknown;
+    questions: (MathItem & { local_id: string; subject: string; originality: unknown })[] };
+  if (pack.run?.subject !== 'math') throw new Error(`--question-pack checks Math packs; this pack is ${pack.run?.subject ?? 'unknown'}`);
+  const { th, near } = await thresholds(sql);
+  const topics = [...new Set(pack.questions.map((q) => q.topic_id))];
+  const chapterOf = new Map((await sql<{ topic_id: string; chapter_id: string }[]>`select topic_id, chapter_id from cms.cms_topics where topic_id = any(${topics})`).map((t) => [t.topic_id, t.chapter_id]));
+  const pdfs = indexPdfs(), books = localBookItems();
+  const corpora = new Map<string, Awaited<ReturnType<typeof chapterCorpus>>>();
+  for (const ch of [...new Set(chapterOf.values())].sort()) corpora.set(ch, await chapterCorpus(sql, ch, pdfs, books));
+  const read = [...new Set([...corpora.values()].flatMap((c) => c.checked.map((x) => `${x.source_id} (${x.pages})`)))];
+  const missing = [...new Set([...corpora.values()].flatMap((c) => c.missing)), ...topics.filter((t) => !chapterOf.has(t)).map((t) => `topic ${t} (not in the CMS)`)];
+  const results = pack.questions.map((q) => {
+    const ch = chapterOf.get(q.topic_id);
+    const r = ch ? checkQuestion(mathQuestion(q), corpora.get(ch)!.corpus, th, near)
+      : { result: 'no_sources' as const, similarity: null, same_numbers: false, closest_ref: null, field: undefined as string | undefined, fields: [] };
+    return { local_id: q.local_id, chapter: ch ?? '?', ...r };
+  });
+  log(`Originality check of ${path} (${pack.questions.length} Math question(s); warning from ${th}, near-copy from ${near})`);
+  log(`  read on this Mac: ${read.join(', ') || 'nothing'}${missing.length ? `\n  no file on this Mac: ${missing.join(', ')}` : ''}`);
+  print(results.map((r) => ({ ...r, label: `${r.chapter} ${r.local_id}` })));
+  if (o.write) {
+    pack.originality = { tool: ORIGINALITY_TOOL, checked_at: new Date().toISOString(), threshold: th, near_copy_threshold: near, read, missing };
+    for (const [i, q] of pack.questions.entries()) {
+      const r = results[i]!;
+      q.originality = { result: r.result, similarity: r.similarity ?? 0, same_numbers: r.same_numbers, closest_ref: r.closest_ref, field: r.field ?? null };
+    }
+    writeFileSync(path, JSON.stringify(pack, null, 1) + '\n');
+    log(`Written into ${path} (scores and citations only).`);
+  }
+  return results;
 }
 
 /** The every-field check of one stored version (corpus cached per chapter by the caller). */
@@ -252,6 +294,17 @@ if (import.meta.filename === process.argv[1]) {
       else if (args.includes('--pending')) { await assertCmsOwner(sql); await checkPendingPassages(sql, { readers: opt2(args, '--readers'), dryRun: args.includes('--dry-run') }); }
       else { console.error('usage: npm run check:originality -- --passage-pack <pack.json> [--readers <folder>] [--write]\n       npm run check:originality -- --passages --pending [--readers <folder>] [--dry-run]'); process.exitCode = 1; }
     } finally { await sql.end(); }
+    process.exit(process.exitCode ?? 0);
+  }
+  // 0069: Math generation packs (Route B needs a result per question before gen:import)
+  if (args.includes('--question-pack')) {
+    const path = opt2(args, '--question-pack');
+    if (!path) { console.error('usage: npm run check:originality -- --question-pack <generation-pack.json> [--write]'); process.exit(1); }
+    if (!hasPdftotext()) { console.error('pdftotext is needed (brew install poppler).'); process.exit(1); }
+    const sql = connect();
+    try { await checkQuestionPack(sql, resolve(path), { write: args.includes('--write') }); }
+    catch (e) { console.error(`check:originality --question-pack failed: ${(e as Error).message}`); process.exitCode = 1; }
+    finally { await sql.end(); }
     process.exit(process.exitCode ?? 0);
   }
   if (args.includes('--science')) {

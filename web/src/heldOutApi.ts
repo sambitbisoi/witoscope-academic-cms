@@ -24,7 +24,8 @@ export const REASON_LABEL: Record<string, string> = {
   topic_missing: 'Topic not in the CMS', achievers_missing: 'Achievers row missing', topic_retired: 'Topic retired', topic_class: 'Topic in another class',
   topic_chapter: 'Topic in another chapter', typical_set_missing: 'Typical set missing', typical_set_class: 'Typical set in another class',
   pattern_missing: 'Pattern missing', concept_missing: 'Concept missing', misconception_missing: 'Misconception missing', row_missing: 'Content row missing', other_placement: 'Other placement',
-  setting_missing: 'Setting missing', class_not_linked: 'Topic not linked to the class',
+  setting_missing: 'Setting missing', class_not_linked: 'Topic not linked to the class', item_type_missing: 'Item type missing',
+  micro_concept_missing: 'Micro-concept missing',
 };
 
 export const heldItems = () => all<HeldItem>((a, b) => supabase.from('cms_held_out').select('*').order('created_at', { ascending: false }).order('held_id').range(a, b));
@@ -94,9 +95,10 @@ export async function discardHeld(heldId: number, reason: string) {
   const { error } = await supabase.rpc('cms_discard_held_out', { p_held_id: heldId, p_reason: reason });
   if (error) throw new Error(error.message);
 }
-/** Q38: a held item from a generation run is placed with the same writer as the pack import (same checks, audit). */
-export async function placeGenerated(heldId: number, topicId: string | null, note: string | null) {
-  const { data, error } = await supabase.rpc('cms_gen_place_held', { p: { held_id: heldId, ...(topicId ? { topic_id: topicId } : {}), note } });
+/** Q38: a held item from a generation run is placed with the same writer as the pack import (same checks, audit).
+ *  0069: a Math item placed on another topic sends the version fingerprint for that topic (shared/math-pack.ts). */
+export async function placeGenerated(heldId: number, topicId: string | null, note: string | null, structureHash: string | null = null) {
+  const { data, error } = await supabase.rpc('cms_gen_place_held', { p: { held_id: heldId, ...(topicId ? { topic_id: topicId } : {}), ...(structureHash ? { structure_hash: structureHash } : {}), note } });
   if (error) throw new Error(error.message);
   return data as { question_id: string; import_id: number };
 }

@@ -219,7 +219,22 @@
           "$ref": "#/$defs/english_question"
         },
         "else": {
-          "$ref": "#/$defs/question"
+          "if": {
+            "properties": {
+              "subject": {
+                "const": "math"
+              }
+            },
+            "required": [
+              "subject"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/math_question"
+          },
+          "else": {
+            "$ref": "#/$defs/question"
+          }
         }
       }
     },
@@ -1357,6 +1372,791 @@
             null
           ],
           "description": "P8; a passage question only"
+        }
+      }
+    },
+    "math_question": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Math (0069, Q38 PR 5 minimal scope): single part; existing concepts, typical sets, patterns and misconceptions only. Lands as Needs review. The derived values (band, load, load driver, style, tier, trap level, isolating, points) are computed by gen:import with shared/derive.ts, never carried.",
+      "required": [
+        "local_id",
+        "subject",
+        "topic_id",
+        "class",
+        "format",
+        "text",
+        "typical_set_id",
+        "concepts",
+        "drivers",
+        "working_memory",
+        "math_difficulty",
+        "is_pure_fact",
+        "strategy",
+        "hints",
+        "solution_1",
+        "passed",
+        "originality"
+      ],
+      "properties": {
+        "local_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+        },
+        "subject": {
+          "const": "math"
+        },
+        "topic_id": {
+          "type": "string",
+          "pattern": "^MT[0-9]{4}$"
+        },
+        "class": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6,
+          "description": "The class the question is for (never derived from an ID). The CMS stores the topic's home class on the question; a missing topic-class link is proposed"
+        },
+        "level": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 6,
+          "description": "The Level the question is pitched at (default: class). Tier is judged against it"
+        },
+        "format": {
+          "enum": [
+            "MCQ-4",
+            "MCQ-3",
+            "True/False",
+            "Typed-number",
+            "Typed-decimal",
+            "Typed-fraction",
+            "Typed-time"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "options": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Option formats only (True/False: \"True\", \"False\")"
+        },
+        "answer": {
+          "enum": [
+            "A",
+            "B",
+            "C",
+            "D",
+            null
+          ],
+          "description": "Option formats: the correct option"
+        },
+        "correct": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Typed formats: the answer (Typed-time: h:mm, e.g. 7:30)"
+        },
+        "accepted": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Typed formats: other accepted forms (e.g. 0.5 for 1/2)"
+        },
+        "typical_set_id": {
+          "type": "string",
+          "pattern": "^TS-G[1-6]-[A-Z0-9-]+$"
+        },
+        "pattern_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^MP[0-9]{4}$"
+        },
+        "clone_batch_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "concepts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "concept_id",
+              "involvement"
+            ],
+            "properties": {
+              "concept_id": {
+                "type": "string",
+                "pattern": "^G[1-6]-[A-Z]{2,4}-[CA][0-9]+$"
+              },
+              "involvement": {
+                "enum": [
+                  1,
+                  0.5,
+                  0.2
+                ]
+              }
+            }
+          }
+        },
+        "wrong_option_tags": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Option formats: tagged wrong options (where confident)",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "option",
+              "tag"
+            ],
+            "properties": {
+              "option": {
+                "enum": [
+                  "A",
+                  "B",
+                  "C",
+                  "D"
+                ]
+              },
+              "tag": {
+                "enum": [
+                  "misconception",
+                  "concept_error",
+                  "shortcut",
+                  "partial",
+                  "lost_step",
+                  "used_irrelevant",
+                  "misread",
+                  "unit_slip",
+                  "implausible"
+                ]
+              },
+              "misconception_id": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^G[1-6]-M-[A-Z]{2,4}[0-9]+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "misconception tag: the misconception (cms_misconceptions), required"
+              },
+              "target_concept_id": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^G[1-6]-[A-Z]{2,4}-[CA][0-9]+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "concept_error tag: the concept the child used instead, required"
+              },
+              "why": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "tag": {
+                      "const": "misconception"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "misconception_id"
+                  ],
+                  "properties": {
+                    "misconception_id": {
+                      "type": "string",
+                      "pattern": "^G[1-6]-M-[A-Z]{2,4}[0-9]+$"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "tag": {
+                      "const": "concept_error"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "target_concept_id"
+                  ],
+                  "properties": {
+                    "target_concept_id": {
+                      "type": "string",
+                      "pattern": "^G[1-6]-[A-Z]{2,4}-[CA][0-9]+$"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "wrong_answers": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Typed formats: anticipated wrong typed values",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "tag"
+            ],
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tag": {
+                "enum": [
+                  "misconception",
+                  "concept_error",
+                  "shortcut",
+                  "partial",
+                  "lost_step",
+                  "used_irrelevant",
+                  "misread",
+                  "unit_slip",
+                  "implausible"
+                ]
+              },
+              "misconception_id": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^G[1-6]-M-[A-Z]{2,4}[0-9]+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "misconception tag: the misconception (cms_misconceptions), required"
+              },
+              "target_concept_id": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^G[1-6]-[A-Z]{2,4}-[CA][0-9]+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "concept_error tag: the concept the child used instead, required"
+              },
+              "why": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "tag": {
+                      "const": "misconception"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "misconception_id"
+                  ],
+                  "properties": {
+                    "misconception_id": {
+                      "type": "string",
+                      "pattern": "^G[1-6]-M-[A-Z]{2,4}[0-9]+$"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "tag": {
+                      "const": "concept_error"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "target_concept_id"
+                  ],
+                  "properties": {
+                    "target_concept_id": {
+                      "type": "string",
+                      "pattern": "^G[1-6]-[A-Z]{2,4}-[CA][0-9]+$"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "drivers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reading",
+            "steps",
+            "inhibition",
+            "visual",
+            "irrelevant_info"
+          ],
+          "properties": {
+            "reading": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "inhibition": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "visual": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "irrelevant_info": {
+              "type": "boolean"
+            }
+          }
+        },
+        "working_memory": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "math_difficulty": {
+          "enum": [
+            "Simple",
+            "Medium",
+            "Complex"
+          ]
+        },
+        "is_pure_fact": {
+          "type": "boolean"
+        },
+        "strategy": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "strategy_type": {
+          "enum": [
+            "Pattern",
+            "Work backwards",
+            "Table / list",
+            "Cases",
+            "Guess and check",
+            "Draw / bar model",
+            "Eliminate",
+            "Logic / clues",
+            "Simplify",
+            "Smart calculation",
+            "Unitary method",
+            "Odd / even (parity)",
+            "Act it out / model",
+            "Other",
+            null
+          ]
+        },
+        "strategy_type_2": {
+          "enum": [
+            "Pattern",
+            "Work backwards",
+            "Table / list",
+            "Cases",
+            "Guess and check",
+            "Draw / bar model",
+            "Eliminate",
+            "Logic / clues",
+            "Simplify",
+            "Smart calculation",
+            "Unitary method",
+            "Odd / even (parity)",
+            "Act it out / model",
+            "Other",
+            null
+          ]
+        },
+        "strategy_other_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "insight_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^INS-[A-Z0-9-]+$"
+        },
+        "trick_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hints": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "solution_1": {
+          "type": "string",
+          "minLength": 1
+        },
+        "solution_2": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "solution_2_type": {
+          "enum": [
+            "Smarter way",
+            "Another way",
+            null
+          ],
+          "description": "Default: Another way"
+        },
+        "duration_s": {
+          "enum": [
+            30,
+            60,
+            90,
+            120,
+            null
+          ]
+        },
+        "figure_needed": {
+          "type": "boolean"
+        },
+        "figure_description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "figure": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "file",
+            "sha256"
+          ],
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "PNG, relative to the pack"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "width": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "svg": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "alt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "figure_brief": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "shown"
+          ],
+          "description": "Images PR (DL-040): the structured image brief. The picture is made WITHOUT letters; the CMS draws A-D at the labels' panels (row4 / grid2x2) or placed points (single).",
+          "properties": {
+            "shown": {
+              "type": "string",
+              "minLength": 1
+            },
+            "style": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "must_not_show": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layout": {
+              "enum": [
+                "row4",
+                "grid2x2",
+                "single",
+                null
+              ]
+            },
+            "labels": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "label",
+                  "points_to"
+                ],
+                "properties": {
+                  "label": {
+                    "enum": [
+                      "A",
+                      "B",
+                      "C",
+                      "D"
+                    ]
+                  },
+                  "points_to": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "x": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "micro_concepts": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "primary"
+          ],
+          "description": "Micro-concepts (0068) this question practises: exactly one primary, any secondary. Each must exist and not be retired (proposed is fine), else the question is held out (micro_concept_missing). One that belongs to another concept than the question's own is stored with a review warning.",
+          "properties": {
+            "primary": {
+              "type": "string",
+              "pattern": "^MCR-[0-9]{4,}$"
+            },
+            "secondary": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^MCR-[0-9]{4,}$"
+              }
+            },
+            "confidence": {
+              "enum": [
+                "high",
+                "medium",
+                null
+              ]
+            }
+          }
+        },
+        "sample": {
+          "type": "boolean",
+          "description": "A sample question of its primary micro-concept (cms_question_micro_concepts.is_sample)"
+        },
+        "author_notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "passed": {
+          "type": "boolean",
+          "description": "Passed the engine's checks (after repair)"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "reason"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "warning_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checks": {
+          "type": "object",
+          "description": "Check summary shown in review (blind solve, quality, rule checks, derived values the CMS recomputes)"
+        },
+        "originality": {
+          "oneOf": [
+            {
+              "const": "not_checked"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "result",
+                "similarity"
+              ],
+              "properties": {
+                "result": {
+                  "enum": [
+                    "clear",
+                    "flagged",
+                    "near_copy",
+                    "no_sources"
+                  ]
+                },
+                "similarity": {
+                  "type": "number"
+                },
+                "same_numbers": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "closest_ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "field": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "review": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "decision": {
+              "enum": [
+                "approve",
+                "fix",
+                "drop",
+                "rescue",
+                null
+              ]
+            },
+            "comment": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
         }
       }
     },

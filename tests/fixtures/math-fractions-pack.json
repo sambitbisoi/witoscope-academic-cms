@@ -1,0 +1,452 @@
+{
+ "file_schema": "generation-pack/1",
+ "run": {
+  "source_run": "ZZMATH-FRAC-TEST",
+  "subject": "math",
+  "route": "B",
+  "engine": "synthetic test pack (never imported to real)",
+  "engine_version": "0",
+  "rule_version": "v11",
+  "topics": [
+   "MT0332"
+  ]
+ },
+ "originality": {
+  "tool": "fixture: synthetic results, not a real check",
+  "checked_at": "2026-12-16T00:00:00Z",
+  "threshold": 0.6,
+  "near_copy_threshold": 0.85,
+  "read": [],
+  "missing": []
+ },
+ "questions": [
+  {
+   "local_id": "FRAC-01",
+   "subject": "math",
+   "topic_id": "MT0332",
+   "class": 4,
+   "level": 4,
+   "typical_set_id": "TS-G4-EQUIV-FRAC",
+   "pattern_id": null,
+   "clone_batch_id": null,
+   "concepts": [
+    {
+     "concept_id": "G4-FRC-C1",
+     "involvement": 1
+    }
+   ],
+   "drivers": {
+    "reading": 1,
+    "steps": 1,
+    "inhibition": 0,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "working_memory": 1,
+   "math_difficulty": "Simple",
+   "is_pure_fact": false,
+   "strategy": 0,
+   "strategy_type": null,
+   "strategy_type_2": null,
+   "insight_id": null,
+   "trick_ref": null,
+   "duration_s": 30,
+   "passed": true,
+   "warnings": [],
+   "warning_reason": null,
+   "checks": {
+    "blind_solve": "matches the key"
+   },
+   "originality": {
+    "result": "clear",
+    "similarity": 0.12,
+    "same_numbers": false,
+    "closest_ref": null,
+    "field": "text"
+   },
+   "review": {
+    "decision": "approve",
+    "comment": null
+   },
+   "format": "MCQ-4",
+   "text": "Which fraction is equal to 2/3?",
+   "options": [
+    "4/6",
+    "2/6",
+    "3/4",
+    "4/9"
+   ],
+   "answer": "A",
+   "wrong_option_tags": [
+    {
+     "option": "B",
+     "tag": "misconception",
+     "misconception_id": "G4-M-FRC1",
+     "why": "Changed only the bottom number."
+    },
+    {
+     "option": "C",
+     "tag": "concept_error",
+     "target_concept_id": "G4-FRC-C1201",
+     "why": "Added one to the top and the bottom."
+    },
+    {
+     "option": "D",
+     "tag": "partial",
+     "why": "Multiplied the top by 2 and the bottom by 3."
+    }
+   ],
+   "hints": [
+    "Multiply the top and the bottom by the same number."
+   ],
+   "solution_1": "2/3 = (2 × 2)/(3 × 2) = 4/6, so A.",
+   "solution_2": "Draw 3 equal parts and shade 2; split each part in two: 4 of 6 parts are shaded.",
+   "solution_2_type": "Another way",
+   "micro_concepts": {
+    "primary": "MCR-9901",
+    "secondary": [
+     "MCR-9902"
+    ],
+    "confidence": "high"
+   },
+   "sample": true,
+   "figure_needed": true,
+   "figure_brief": {
+    "shown": "A bar cut into 3 equal parts with 2 shaded, above a bar of the same length cut into 6 equal parts with 4 shaded.",
+    "layout": "single"
+   }
+  },
+  {
+   "local_id": "FRAC-02",
+   "subject": "math",
+   "topic_id": "MT0332",
+   "class": 4,
+   "level": 4,
+   "typical_set_id": "TS-G4-EQUIV-FRAC",
+   "pattern_id": "MP0376",
+   "clone_batch_id": null,
+   "concepts": [
+    {
+     "concept_id": "G4-FRC-C1",
+     "involvement": 1
+    }
+   ],
+   "drivers": {
+    "reading": 2,
+    "steps": 2,
+    "inhibition": 1,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "working_memory": 1,
+   "math_difficulty": "Simple",
+   "is_pure_fact": false,
+   "strategy": 1,
+   "strategy_type": null,
+   "strategy_type_2": null,
+   "insight_id": null,
+   "trick_ref": null,
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "warning_reason": null,
+   "checks": {
+    "blind_solve": "matches the key"
+   },
+   "originality": {
+    "result": "clear",
+    "similarity": 0.12,
+    "same_numbers": false,
+    "closest_ref": null,
+    "field": "text"
+   },
+   "review": {
+    "decision": "approve",
+    "comment": null
+   },
+   "format": "MCQ-3",
+   "text": "Riya cuts a roti into 4 equal pieces and eats 2 of them. Which fraction of the roti did she eat, in its simplest form?",
+   "options": [
+    "1/2",
+    "2/4",
+    "1/4"
+   ],
+   "answer": "A",
+   "wrong_option_tags": [
+    {
+     "option": "B",
+     "tag": "partial",
+     "why": "Right amount, not in simplest form."
+    }
+   ],
+   "hints": [
+    "How many pieces did she eat out of 4?",
+    "Divide the top and the bottom by 2."
+   ],
+   "solution_1": "She ate 2/4 of the roti; 2/4 = 1/2.",
+   "micro_concepts": {
+    "primary": "MCR-9903",
+    "secondary": []
+   }
+  },
+  {
+   "local_id": "FRAC-03",
+   "subject": "math",
+   "topic_id": "MT0332",
+   "class": 4,
+   "level": 4,
+   "typical_set_id": "TS-G4-EQUIV-FRAC",
+   "pattern_id": null,
+   "clone_batch_id": null,
+   "concepts": [
+    {
+     "concept_id": "G4-FRC-C1",
+     "involvement": 1
+    }
+   ],
+   "drivers": {
+    "reading": 1,
+    "steps": 1,
+    "inhibition": 0,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "working_memory": 1,
+   "math_difficulty": "Simple",
+   "is_pure_fact": false,
+   "strategy": 0,
+   "strategy_type": null,
+   "strategy_type_2": null,
+   "insight_id": null,
+   "trick_ref": null,
+   "duration_s": 30,
+   "passed": true,
+   "warnings": [],
+   "warning_reason": null,
+   "checks": {
+    "blind_solve": "matches the key"
+   },
+   "originality": {
+    "result": "clear",
+    "similarity": 0.12,
+    "same_numbers": false,
+    "closest_ref": null,
+    "field": "text"
+   },
+   "review": {
+    "decision": "approve",
+    "comment": null
+   },
+   "format": "True/False",
+   "text": "3/5 and 6/10 name the same amount.",
+   "options": [
+    "True",
+    "False"
+   ],
+   "answer": "A",
+   "wrong_option_tags": [
+    {
+     "option": "B",
+     "tag": "misconception",
+     "misconception_id": "G4-M-FRC1"
+    }
+   ],
+   "hints": [
+    "Multiply the top and the bottom of 3/5 by 2."
+   ],
+   "solution_1": "3/5 = 6/10, so it is true."
+  },
+  {
+   "local_id": "FRAC-04",
+   "subject": "math",
+   "topic_id": "MT0332",
+   "class": 4,
+   "level": 4,
+   "typical_set_id": "TS-G4-EQUIV-FRAC",
+   "pattern_id": null,
+   "clone_batch_id": "CB-ZZ-FRAC-1",
+   "concepts": [
+    {
+     "concept_id": "G4-FRC-C1",
+     "involvement": 1
+    }
+   ],
+   "drivers": {
+    "reading": 1,
+    "steps": 1,
+    "inhibition": 0,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "working_memory": 1,
+   "math_difficulty": "Simple",
+   "is_pure_fact": false,
+   "strategy": 0,
+   "strategy_type": null,
+   "strategy_type_2": null,
+   "insight_id": null,
+   "trick_ref": null,
+   "duration_s": 30,
+   "passed": true,
+   "warnings": [],
+   "warning_reason": null,
+   "checks": {
+    "blind_solve": "matches the key"
+   },
+   "originality": {
+    "result": "clear",
+    "similarity": 0.12,
+    "same_numbers": false,
+    "closest_ref": null,
+    "field": "text"
+   },
+   "review": {
+    "decision": "approve",
+    "comment": null
+   },
+   "format": "Typed-fraction",
+   "text": "Write a fraction with 10 as its bottom number that is equal to 1/2.",
+   "correct": "5/10",
+   "accepted": [],
+   "wrong_answers": [
+    {
+     "value": "1/10",
+     "tag": "misconception",
+     "misconception_id": "G4-M-FRC1",
+     "why": "Changed only the bottom number."
+    }
+   ],
+   "hints": [
+    "What do you multiply 2 by to get 10?"
+   ],
+   "solution_1": "2 × 5 = 10, so 1 × 5 = 5: the fraction is 5/10."
+  },
+  {
+   "local_id": "FRAC-05",
+   "subject": "math",
+   "topic_id": "MT0332",
+   "class": 4,
+   "level": 4,
+   "typical_set_id": "TS-G4-EQUIV-FRAC",
+   "pattern_id": null,
+   "clone_batch_id": null,
+   "concepts": [
+    {
+     "concept_id": "G4-FRC-C1",
+     "involvement": 1
+    }
+   ],
+   "drivers": {
+    "reading": 1,
+    "steps": 2,
+    "inhibition": 0,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "working_memory": 2,
+   "math_difficulty": "Medium",
+   "is_pure_fact": false,
+   "strategy": 2,
+   "strategy_type": "Pattern",
+   "strategy_type_2": null,
+   "insight_id": null,
+   "trick_ref": null,
+   "duration_s": 30,
+   "passed": true,
+   "warnings": [],
+   "warning_reason": null,
+   "checks": {
+    "blind_solve": "matches the key"
+   },
+   "originality": {
+    "result": "clear",
+    "similarity": 0.12,
+    "same_numbers": false,
+    "closest_ref": null,
+    "field": "text"
+   },
+   "review": {
+    "decision": "approve",
+    "comment": null
+   },
+   "format": "Typed-number",
+   "text": "1/3 = ?/9. Which number goes in the box?",
+   "correct": "3",
+   "accepted": [
+    "3.0"
+   ],
+   "wrong_answers": [
+    {
+     "value": "1",
+     "tag": "shortcut",
+     "why": "Kept the top number."
+    },
+    {
+     "value": "7",
+     "tag": "lost_step",
+     "why": "Took the 2 from 9 away from 9."
+    }
+   ],
+   "hints": [
+    "3 × 3 = 9."
+   ],
+   "solution_1": "The bottom number was multiplied by 3, so the top is 1 × 3 = 3."
+  },
+  {
+   "local_id": "FRAC-06",
+   "subject": "math",
+   "topic_id": "MT0332",
+   "class": 4,
+   "level": 4,
+   "typical_set_id": "TS-G4-EQUIV-FRAC",
+   "pattern_id": null,
+   "clone_batch_id": null,
+   "concepts": [
+    {
+     "concept_id": "G4-FRC-C1",
+     "involvement": 1
+    }
+   ],
+   "drivers": {
+    "reading": 2,
+    "steps": 2,
+    "inhibition": 0,
+    "visual": 0,
+    "irrelevant_info": false
+   },
+   "working_memory": 1,
+   "math_difficulty": "Simple",
+   "is_pure_fact": false,
+   "strategy": 0,
+   "strategy_type": null,
+   "strategy_type_2": null,
+   "insight_id": null,
+   "trick_ref": null,
+   "duration_s": 60,
+   "passed": true,
+   "warnings": [],
+   "warning_reason": null,
+   "checks": {
+    "blind_solve": "matches the key"
+   },
+   "originality": {
+    "result": "clear",
+    "similarity": 0.12,
+    "same_numbers": false,
+    "closest_ref": null,
+    "field": "text"
+   },
+   "review": {
+    "decision": "approve",
+    "comment": null
+   },
+   "format": "Typed-time",
+   "text": "A class starts at 9:00 and lasts 3/4 of an hour. At what time does it end?",
+   "correct": "9:45",
+   "hints": [
+    "1/4 of an hour is 15 minutes."
+   ],
+   "solution_1": "3/4 of 60 minutes = 45 minutes; 9:00 + 45 minutes = 9:45."
+  }
+ ]
+}
