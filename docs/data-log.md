@@ -2,6 +2,21 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 16 Dec 2026: Micro-concepts step 5, discovery runs and review screen (migration 0072)
+
+**Request (Sambit, 16 Dec 2026):** blind discovery of micro-concepts and speed traps by Gemini and Claude, a Claude merge, an add-only loader and a Discovery review screen. "go real" (migration), "go calls" (model calls, cap USD 3), "re-call Gemini once" and "go load" were each typed after the step before them. Branch `micro-concepts-discovery` is local only: it is not pushed or merged, because a merge into `main` deploys. Report: `~/WitoScope/ContentResearch/Math/micro-concepts/STEP5-REPORT.md`.
+
+| Where | What changed | Audit trail |
+|---|---|---|
+| **Real project** | 0072 applied with `migrate-guarded`. New tables: `cms_discovery_runs`, `cms_discovery_items`, `cms_discovery_groups`, `cms_speed_traps`. New view: `cms_discovery_concepts`. New functions: `cms_mint_speed_trap` and four audited actions (accept, accept as existing, reject, accept trap; authenticated only). Key registry kind `speed_trap` (prefix SPT) and `cms_imports.kind` `discovery` added. The fingerprint of every existing table was unchanged; only `cms_schema_migrations` changed (71 → 72). db:verify passed before and after | `cms_schema_migrations` |
+| Real project | `discovery:load --confirm-real` of run DR-2026-12-16-F07-F16 (concepts G4-FRC-C8901 and G4-FRC-C1): 1 run, 38 items, 26 groups (21 micro-concept, 5 speed trap), all pending. A re-run would insert nothing. No other table changed. db:verify passed | 1 `cms_imports` row (#1497, kind discovery); 27 `cms_reviews` rows (1 for the run, 1 per group) |
+| Real project | **Nothing accepted or rejected.** 201 micro-concepts unchanged; 0 speed traps | — |
+| Model calls (Mac) | Gemini 3.8 Flash (2 calls: the first failed the 12-word name check, re-called once with approval) and Claude Sonnet 5.5 (batch), then the merge (2 Claude calls). USD 0.35 in all. Prompts: discovery v1.2, merge draft v1. Input: CMS export only (our own text, no book material) | `runs/DR-2026-12-16-F07-F16/calls.jsonl` and the Vertex ledger |
+
+**Backups:** `CMS-backups/real-cms-2026-12-16-before-0072.dump` (13.8 MB, 75 tables) and `…-after-discovery-load.dump` (79 tables). The second was restored into a local database only for the screenshots, and that database was dropped afterwards.
+
+**Note:** a script run under a session lease (`CMS_LEASE_HOLDER`) renews that lease for only 15 minutes. The loader dry run therefore cut the session lease short. The load then took the lease back under the same holder, and nothing else wrote in the gap: the fingerprint since 0072 shows only the load.
+
 ## 16 Dec 2026: Micro-concepts step 4, micro-concept tree and its audited actions (migration 0071)
 
 **Request (Sambit, 16 Dec 2026):** the Micro-concepts screen (concept → micro-concepts → questions) with approve / reject / retire of a micro-concept (approving approves its primary questions) and question flags; "go real" typed after the dry run. Branch `micro-concepts-tree` (local only, not pushed or merged: a merge into `main` deploys). Report: `~/WitoScope/ContentResearch/Math/micro-concepts/STEP4-REPORT.md`.
