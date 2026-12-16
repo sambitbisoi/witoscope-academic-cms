@@ -1322,3 +1322,4 @@ span.src { padding: 0 4px; border-radius: 4px; }
 .disc-compare p { margin: 4px 0; }
 table.disc-runs tr.clickable { cursor: pointer; }
 table.disc-runs tr.clickable:hover { background: var(--hover); }
+.disc dl.kv.disc-kv dd { text-align: left; }
