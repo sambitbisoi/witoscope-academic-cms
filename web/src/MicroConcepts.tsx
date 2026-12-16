@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
 import { QuestionDetail } from './QuestionDetail';
+import { MicroTabs } from './Discovery';
 import { STATUS_LABEL } from './logic';
 import { flagQuestion, linksOfQuestion, matchingMicros, microConcepts, microMisconceptions, microOne, microQuestions, microsOf, setMicroStatus,
   type LinkedMisconception, type MicroConceptRow, type MicroQuestion } from './microApi';
@@ -79,6 +80,7 @@ export function MicroConceptsScreen({ sel }: { sel: MicroSel }) {
   if (!concepts) return <p className="muted">Loading…</p>;
   return (
     <div className="micro">
+      <MicroTabs on="tree" />
       <div className="topic-head"><h1>Micro-concepts</h1>
         <div className="muted small">Concept → micro-concepts → questions. Approving a micro-concept also approves its primary questions that can be approved
           (flagged or blocked ones are skipped and listed) and its proposed misconceptions. Reject and Retire never change questions. Every change is logged.</div></div>

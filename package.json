@@ -50,7 +50,9 @@
     "import:english-gold": "tsx scripts/import-english-gold.ts",
     "originality:na": "tsx scripts/originality-na.ts",
     "grammar:concepts": "tsx scripts/grammar-concepts.ts",
-    "import:micro-concepts": "tsx scripts/import-micro-concepts.ts"
+    "import:micro-concepts": "tsx scripts/import-micro-concepts.ts",
+    "discovery:export-concepts": "tsx scripts/discovery-export.ts",
+    "discovery:load": "tsx scripts/discovery-load.ts"
   },
   "devDependencies": {
     "@types/node": "22.9.0",

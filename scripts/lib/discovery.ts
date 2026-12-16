@@ -1,0 +1,255 @@
+// Micro-concept discovery (build step 5, Sambit 16 Dec 2026): the export for the Mac scripts, the run folder they write,
+// the loader's checks (the merge-prompt script checks again, plus the database checks) and the add-only write into
+// cms_discovery_runs / cms_discovery_items / cms_discovery_groups. The samples stay in the items' jsonb: no question is
+// imported. The run folder layout (written by ~/WitoScope/ContentResearch/Math/micro-concepts/pipeline):
+//   run.json                       run_id, subject, scope {chapters, concepts}, models, prompt_versions, spend, created_*
+//   export.json                    the concept export the run used
+//   discovery/claude.json, gemini.json   {model, model_id, status, concepts: [{concept_id, micro_concepts, speed_traps}], flags}
+//   merge/<concept_id>.json        {concept_id, groups, trap_groups, review_notes, checks: {ok, failures}}
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type postgres from 'postgres';
+
+type Tx = postgres.Sql | postgres.TransactionSql;
+export const BY_LABEL = 'discovery:load';
+export const MICRO_TYPES = ['base_skill', 'misconception', 'hidden_rule', 'question_pattern', 'slip', 'shortcut'] as const;
+export const CEILINGS = ['Simple', 'Medium', 'Complex', 'Achiever'] as const;
+export const SOURCES = ['both', 'claude_only', 'gemini_only'] as const;
+const MICRO_TEXT = ['name', 'statement', 'type', 'failure', 'ceiling', 'ceiling_reason'] as const;
+const TRAP_TEXT = ['scenario', 'clue', 'lengthy_way', 'quick_way', 'holds_when', 'example', 'rule'] as const;
+
+// ---------------------------------------------------------------- export
+export interface ExportConcept { concept_id: string; name: string; class: number; description: string | null; includes: string | null; excludes: string | null;
+  topic_id: string; chapter_id: string; chapter_name: string; strand: string | null; topic_max_class: number | null; code: string | null }
+export interface ExistingMicro { concept_id: string; micro_id: string; name: string; statement: string | null; type: string; status: string }
+export function classRange(c: { class: number; topic_max_class: number | null }) {
+  const low = c.class;
+  return { low, high: Math.min(6, Math.max(low, c.topic_max_class ?? low)) };
+}
+export function buildExport(o: { subject: string; chapters: string[]; requested: string[]; concepts: ExportConcept[]; existing: ExistingMicro[]; host: string }) {
+  const local = o.host === '127.0.0.1' || o.host === 'localhost';
+  const existing: Record<string, { micro_id: string; name: string; statement: string | null; type: string; status: string }[]> = {};
+  for (const c of o.concepts) existing[c.concept_id] = [];
+  for (const m of o.existing) existing[m.concept_id]!.push({ micro_id: m.micro_id, name: m.name, statement: m.statement, type: m.type, status: m.status });
+  return {
+    kind: 'discovery_export', version: 1, exported_at: new Date().toISOString(), source: local ? 'local' : 'real', subject: o.subject,
+    chapters: o.chapters, requested: o.requested,
+    class_range_basis: 'low = concept class; high = highest class linked to its topic (cms_topic_classes), capped at 6 (inferred)',
+    concepts: o.concepts.map((c) => {
+      const r = classRange(c);
+      return { concept_id: c.concept_id, code: c.code, name: c.name, class: c.class, class_low: r.low, class_high: r.high, description: c.description,
+        includes: c.includes, excludes: c.excludes, topic_id: c.topic_id, chapter_id: c.chapter_id, chapter_name: c.chapter_name, strand: c.strand };
+    }),
+    existing,
+  };
+}
+
+// ---------------------------------------------------------------- run folder
+export interface RunFile { run_id: string; subject: string; scope: { chapters: string[]; concepts: string[] }; models: Record<string, string>;
+  prompt_versions: Record<string, { version: string; sha256: string }>; spend?: Record<string, number>; created_at?: string; created_by?: string }
+export interface ModelAnswer { model: 'claude' | 'gemini'; model_id?: string; status: string;
+  concepts: { concept_id: string; micro_concepts: Record<string, unknown>[]; speed_traps: Record<string, unknown>[] }[];
+  flags?: Record<string, { kind: string; index: number | null; flag: string }[]> }
+export interface GroupRef { list: 'A' | 'B'; index: number }
+export interface MergeGroup { group_id: string; source: string; chosen: Record<string, unknown>; items: GroupRef[]; possible_match?: { group_id: string; reason: string }[];
+  existing_match?: { micro_id: string; confidence: string; reason: string } | null; reason?: string }
+export interface MergeTrapGroup { group_id: string; source: string; chosen: Record<string, unknown>; items: GroupRef[]; related_micro_id: string | null; link_strength: string | null; reason?: string }
+export interface MergeFile { concept_id: string; groups: MergeGroup[]; trap_groups: MergeTrapGroup[]; review_notes?: string[]; checks?: { ok: boolean; failures: string[] } }
+export interface RunInput { dir: string; run: RunFile; answers: Partial<Record<'claude' | 'gemini', ModelAnswer>>; merges: MergeFile[]; hash: string; stops: string[]; warnings: string[] }
+
+const readJson = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+const LIST_MODEL = { A: 'claude', B: 'gemini' } as const;
+
+/** Reads a run folder and runs every check that needs no database. stops = reasons not to load. */
+export function readRun(dir: string): RunInput {
+  const stops: string[] = [], warnings: string[] = [];
+  const h = createHash('sha256');
+  const rd = (p: string) => { const t = readFileSync(join(dir, p), 'utf8'); h.update(p).update(t); return JSON.parse(t); };
+  if (!existsSync(join(dir, 'run.json'))) throw new Error(`${dir}: no run.json`);
+  const run = rd('run.json') as RunFile;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,80}$/.test(run.run_id ?? '')) stops.push(`run.json: bad run_id "${run.run_id}"`);
+  if (!run.scope?.concepts?.length) stops.push('run.json: scope.concepts is empty');
+  const answers: RunInput['answers'] = {};
+  for (const m of ['claude', 'gemini'] as const) {
+    const p = `discovery/${m}.json`;
+    if (!existsSync(join(dir, p))) { stops.push(`${p} is missing`); continue; }
+    const a = rd(p) as ModelAnswer;
+    if (a.status !== 'ok') stops.push(`${p}: status ${a.status} (only a run whose answers passed the checks is loaded)`);
+    answers[m] = a;
+  }
+  const merges: MergeFile[] = [];
+  const mdir = join(dir, 'merge');
+  const files = existsSync(mdir) ? readdirSync(mdir).filter((f) => f.endsWith('.json')).sort() : [];
+  for (const f of files) merges.push(rd(`merge/${f}`) as MergeFile);
+  for (const c of run.scope?.concepts ?? []) {
+    const m = merges.find((x) => x.concept_id === c);
+    if (!m) { stops.push(`merge/${c}.json is missing`); continue; }
+    if (m.checks && !m.checks.ok) stops.push(`merge/${c}.json failed its script checks: ${m.checks.failures.join('; ')}`);
+    for (const s of mergeChecks(m, answers)) stops.push(`merge/${c}.json: ${s}`);
+  }
+  for (const m of merges) if (!(run.scope?.concepts ?? []).includes(m.concept_id)) warnings.push(`merge/${m.concept_id}.json is not in the run's scope (ignored)`);
+  return { dir, run, answers, merges: merges.filter((m) => (run.scope?.concepts ?? []).includes(m.concept_id)), hash: h.digest('hex'), stops, warnings };
+}
+
+const listOf = (answers: RunInput['answers'], conceptId: string, list: 'A' | 'B', kind: 'micro_concepts' | 'speed_traps') =>
+  (answers[LIST_MODEL[list]]?.concepts.find((c) => c.concept_id === conceptId)?.[kind] ?? []) as Record<string, unknown>[];
+
+/** The merge-prompt script checks: every item in exactly one group, chosen text copied from a grouped item, a valid source. */
+export function mergeChecks(m: MergeFile, answers: RunInput['answers']): string[] {
+  const out: string[] = [];
+  const one = (kind: 'micro_concepts' | 'speed_traps', groups: (MergeGroup | MergeTrapGroup)[], fields: readonly string[], label: string) => {
+    const seen = new Map<string, string>();
+    const ids = new Set<string>();
+    for (const g of groups) {
+      if (ids.has(g.group_id)) out.push(`${label} ${g.group_id} appears twice`);
+      ids.add(g.group_id);
+      if (!SOURCES.includes(g.source as never)) out.push(`${label} ${g.group_id}: unknown source "${g.source}"`);
+      if (!Array.isArray(g.items) || !g.items.length) { out.push(`${label} ${g.group_id} has no items`); continue; }
+      const lists = new Set(g.items.map((i) => i.list));
+      const want = lists.size === 2 ? 'both' : lists.has('A') ? 'claude_only' : 'gemini_only';
+      if (g.source !== want) out.push(`${label} ${g.group_id}: source ${g.source} but items from ${[...lists].join('+')}`);
+      for (const i of g.items) {
+        const items = listOf(answers, m.concept_id, i.list, kind);
+        if (!(i.list in LIST_MODEL) || !Number.isInteger(i.index) || i.index < 0 || i.index >= items.length) { out.push(`${label} ${g.group_id}: item ${i.list}${i.index} does not exist (invented)`); continue; }
+        const k = `${i.list}${i.index}`;
+        if (seen.has(k)) out.push(`item ${k} is in ${seen.get(k)} and ${g.group_id}`);
+        seen.set(k, g.group_id);
+      }
+      const grouped = g.items.map((i) => listOf(answers, m.concept_id, i.list, kind)[i.index]).filter(Boolean) as Record<string, unknown>[];
+      for (const f of fields) {
+        const v = g.chosen?.[f];
+        if (v === undefined || v === null || v === '') continue;
+        if (!grouped.some((it) => JSON.stringify(it[f]) === JSON.stringify(v))) out.push(`${label} ${g.group_id}: chosen ${f} is not copied from a grouped item`);
+      }
+    }
+    for (const list of ['A', 'B'] as const) {
+      listOf(answers, m.concept_id, list, kind).forEach((_, i) => { if (!seen.has(`${list}${i}`)) out.push(`${label === 'group' ? 'micro-concept' : 'speed trap'} ${list}${i} is in no group (dropped)`); });
+    }
+  };
+  one('micro_concepts', m.groups ?? [], MICRO_TEXT, 'group');
+  one('speed_traps', m.trap_groups ?? [], TRAP_TEXT, 'trap group');
+  for (const g of m.groups ?? []) {
+    const t = g.chosen?.type as string;
+    if (!MICRO_TYPES.includes(t as never)) out.push(`group ${g.group_id}: unknown type "${t}"`);
+    const ce = g.chosen?.ceiling as string | undefined;
+    if (ce && !CEILINGS.includes(ce as never)) out.push(`group ${g.group_id}: unknown ceiling "${ce}"`);
+    for (const p of g.possible_match ?? []) if (!(m.groups ?? []).some((x) => x.group_id === p.group_id)) out.push(`group ${g.group_id}: possible match ${p.group_id} does not exist`);
+  }
+  for (const g of m.trap_groups ?? []) {
+    if (g.link_strength && !['mapped', 'partial'].includes(g.link_strength)) out.push(`trap group ${g.group_id}: unknown link_strength "${g.link_strength}"`);
+    if (g.link_strength && !g.related_micro_id) out.push(`trap group ${g.group_id}: link_strength without related_micro_id`);
+  }
+  return out;
+}
+
+/** Checks against the CMS: concepts exist; existing_match and related ids are micro-concepts of that concept. */
+export async function checkRunAgainstDb(tx: Tx, inp: RunInput): Promise<{ stops: string[]; skipped: boolean }> {
+  const stops: string[] = [];
+  const concepts = inp.run.scope.concepts;
+  const found = new Set((await tx`select concept_id from cms.cms_concepts where concept_id = any(${concepts})`).map((r) => r.concept_id as string));
+  for (const c of concepts) if (!found.has(c)) stops.push(`concept ${c} is not in the CMS`);
+  const ids = [...new Set(inp.merges.flatMap((m) => [...(m.groups ?? []).map((g) => g.existing_match?.micro_id), ...(m.trap_groups ?? []).map((g) => g.related_micro_id)]).filter(Boolean) as string[])];
+  const micro = new Map((ids.length ? await tx`select micro_id, concept_id, status from cms.cms_micro_concepts where micro_id = any(${ids})` : [])
+    .map((r) => [r.micro_id as string, r as unknown as { concept_id: string; status: string }]));
+  for (const m of inp.merges) {
+    for (const g of m.groups ?? []) {
+      const id = g.existing_match?.micro_id;
+      if (!id) continue;
+      const x = micro.get(id);
+      if (!x) stops.push(`${m.concept_id} ${g.group_id}: existing_match ${id} is not in the CMS`);
+      else if (x.concept_id !== m.concept_id) stops.push(`${m.concept_id} ${g.group_id}: existing_match ${id} belongs to ${x.concept_id}`);
+    }
+    for (const g of m.trap_groups ?? []) {
+      if (!g.related_micro_id) continue;
+      const x = micro.get(g.related_micro_id);
+      if (!x) stops.push(`${m.concept_id} ${g.group_id}: related_micro_id ${g.related_micro_id} is not in the CMS`);
+    }
+  }
+  const [r] = await tx`select run_id from cms.cms_discovery_runs where run_id = ${inp.run.run_id}`;
+  return { stops, skipped: !!r };
+}
+
+export interface LoadResult { inserted: { runs: number; items: number; groups: number; reviews: number; imports: number }; skipped: { items: number; groups: number }; importId: number | null }
+
+/** The add-only write inside the caller's transaction. Re-running writes nothing (no audit rows either). */
+export async function writeRun(tx: Tx, inp: RunInput, o: { gitCommit: string | null; reason: string }): Promise<LoadResult> {
+  const res: LoadResult = { inserted: { runs: 0, items: 0, groups: 0, reviews: 0, imports: 0 }, skipped: { items: 0, groups: 0 }, importId: null };
+  const runId = inp.run.run_id;
+  const items: { concept_id: string; model: string; kind: string; idx: number; payload: unknown; flags: unknown }[] = [];
+  for (const m of ['claude', 'gemini'] as const) {
+    const a = inp.answers[m]!;
+    for (const c of a.concepts.filter((x) => inp.run.scope.concepts.includes(x.concept_id))) {
+      const fl = a.flags?.[c.concept_id] ?? [];
+      c.micro_concepts.forEach((p, i) => items.push({ concept_id: c.concept_id, model: m, kind: 'micro_concept', idx: i, payload: p,
+        flags: fl.filter((f) => (f.kind === 'micro' && f.index === i) || f.kind === 'concept').map((f) => f.flag) }));
+      c.speed_traps.forEach((p, i) => items.push({ concept_id: c.concept_id, model: m, kind: 'speed_trap', idx: i, payload: p,
+        flags: fl.filter((f) => f.kind === 'trap' && f.index === i).map((f) => f.flag) }));
+    }
+  }
+  const exRun = (await tx`select run_id from cms.cms_discovery_runs where run_id = ${runId}`).length > 0;
+  const exItems = new Set((await tx`select concept_id || '|' || model || '|' || kind || '|' || idx as k from cms.cms_discovery_items where run_id = ${runId}`).map((r) => r.k as string));
+  const exGroups = new Set((await tx`select concept_id || '|' || kind || '|' || group_id as k from cms.cms_discovery_groups where run_id = ${runId}`).map((r) => r.k as string));
+  const newItems = items.filter((i) => !exItems.has(`${i.concept_id}|${i.model}|${i.kind}|${i.idx}`));
+  const allGroups = inp.merges.flatMap((m) => [
+    ...(m.groups ?? []).map((g) => ({ concept_id: m.concept_id, kind: 'micro_concept', g })),
+    ...(m.trap_groups ?? []).map((g) => ({ concept_id: m.concept_id, kind: 'speed_trap', g })),
+  ]);
+  const newGroups = allGroups.filter((x) => !exGroups.has(`${x.concept_id}|${x.kind}|${x.g.group_id}`));
+  res.skipped = { items: items.length - newItems.length, groups: allGroups.length - newGroups.length };
+  if (exRun && !newItems.length && !newGroups.length) return res;
+
+  const counts = { concepts: inp.run.scope.concepts.length, items: newItems.length, groups: newGroups.length, skipped: res.skipped,
+    by_source: Object.fromEntries(SOURCES.map((s) => [s, newGroups.filter((x) => x.kind === 'micro_concept' && x.g.source === s).length])),
+    traps: newGroups.filter((x) => x.kind === 'speed_trap').length };
+  const [imp] = await tx`insert into cms.cms_imports (kind, file_path, git_commit, file_hash, options, finished_at, result, counts)
+    values ('discovery', ${inp.dir}, ${o.gitCommit}, ${inp.hash}, ${tx.json({ run_id: runId, what: o.reason } as never)}, now(), 'ok', ${tx.json(counts as never)}) returning import_id`;
+  res.importId = Number(imp!.import_id); res.inserted.imports = 1;
+  if (!exRun) {
+    const notes = Object.fromEntries(inp.merges.map((m) => [m.concept_id, m.review_notes ?? []]));
+    const spend = inp.run.spend ?? null;
+    await tx`insert into cms.cms_discovery_runs (run_id, subject, scope, models, prompt_versions, spend_usd, spend, review_notes, import_id, created_by)
+      values (${runId}, ${inp.run.subject}, ${tx.json(inp.run.scope as never)}, ${tx.json(inp.run.models as never)}, ${tx.json(inp.run.prompt_versions as never)},
+              ${spend?.total ?? null}, ${spend ? tx.json(spend as never) : null}, ${tx.json(notes as never)}, ${res.importId}, ${inp.run.created_by ?? BY_LABEL})`;
+    res.inserted.runs = 1;
+  }
+  if (newItems.length) {
+    const ins = await tx`insert into cms.cms_discovery_items (run_id, concept_id, model, kind, idx, payload, flags)
+      select ${runId}, x.concept_id, x.model, x.kind, x.idx, x.payload, x.flags
+        from jsonb_to_recordset(${tx.json(newItems as never)}) as x(concept_id text, model text, kind text, idx int, payload jsonb, flags jsonb)
+      on conflict (run_id, concept_id, model, kind, idx) do nothing returning item_id`;
+    res.inserted.items = ins.length;
+  }
+  const itemIds = new Map((await tx`select item_id, concept_id, model, kind, idx from cms.cms_discovery_items where run_id = ${runId}`)
+    .map((r) => [`${r.concept_id}|${r.model}|${r.kind}|${r.idx}`, Number(r.item_id)]));
+  const rows = newGroups.map(({ concept_id, kind, g }) => {
+    const refs = g.items.map((i) => ({ list: i.list, index: i.index, model: LIST_MODEL[i.list], item_id: itemIds.get(`${concept_id}|${LIST_MODEL[i.list]}|${kind}|${i.index}`)! }));
+    const mg = g as MergeGroup, tg = g as MergeTrapGroup;
+    return { concept_id, kind, group_id: g.group_id, source: g.source, chosen: g.chosen, items: refs, item_ids: refs.map((r) => r.item_id),
+      possible_match: kind === 'micro_concept' ? mg.possible_match ?? [] : [],
+      existing_match_micro_id: kind === 'micro_concept' ? mg.existing_match?.micro_id ?? null : null,
+      existing_match: kind === 'micro_concept' && mg.existing_match ? { confidence: mg.existing_match.confidence, reason: mg.existing_match.reason } : null,
+      related_micro_id: kind === 'speed_trap' ? tg.related_micro_id ?? null : null, link_strength: kind === 'speed_trap' ? tg.link_strength ?? null : null,
+      reason: g.reason ?? null };
+  });
+  if (rows.some((r) => r.item_ids.some((x) => !x))) throw new Error('a group refers to an item that was not stored');
+  const insG = rows.length ? await tx`insert into cms.cms_discovery_groups (run_id, concept_id, kind, group_id, source, chosen, items, item_ids, possible_match,
+        existing_match_micro_id, existing_match, related_micro_id, link_strength, reason)
+      select ${runId}, x.concept_id, x.kind, x.group_id, x.source, x.chosen, x.items, array(select jsonb_array_elements_text(x.item_ids)::bigint), x.possible_match,
+             x.existing_match_micro_id, x.existing_match, x.related_micro_id, x.link_strength, x.reason
+        from jsonb_to_recordset(${tx.json(rows as never)}) as x(concept_id text, kind text, group_id text, source text, chosen jsonb, items jsonb, item_ids jsonb,
+             possible_match jsonb, existing_match_micro_id text, existing_match jsonb, related_micro_id text, link_strength text, reason text)
+      on conflict (run_id, concept_id, kind, group_id) do nothing returning group_pk, concept_id, kind, group_id, source` : [];
+  res.inserted.groups = insG.length;
+  const audit = [
+    ...(res.inserted.runs ? [{ t: 'cms_discovery_runs', id: runId, d: { after: { run_id: runId, scope: inp.run.scope, models: inp.run.models, prompt_versions: inp.run.prompt_versions } } }] : []),
+    ...insG.map((g) => ({ t: 'cms_discovery_groups', id: `${runId} · ${g.concept_id} · ${g.group_id}`, d: { after: { kind: g.kind, source: g.source, status: 'pending' } } })),
+  ];
+  const insA = audit.length ? await tx`insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_label, import_id)
+    select 'catalogue', x.t, x.id, 'create', ${o.reason}, x.d, ${BY_LABEL}, ${res.importId}
+      from jsonb_to_recordset(${tx.json(audit as never)}) as x(t text, id text, d jsonb) returning review_id` : [];
+  res.inserted.reviews = insA.length;
+  return res;
+}
+
+export const readRunJson = readJson;

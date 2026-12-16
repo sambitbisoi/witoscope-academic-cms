@@ -1,6 +1,7 @@
 // Pure helpers for Browse (no React, no network): unit-tested in tests/browse-logic.test.ts.
 import { parsePassageFilter, type PassageFilter } from './passageLogic';
 import { parseMicroSel, type MicroSel } from './microLogic';
+import { parseDiscRoute, type DiscRoute } from './discoveryLogic';
 import { formatTime, parseTime, typedTimeProblems } from '../../shared/typed-time.ts';
 
 export type Subject = 'math' | 'science' | 'grammar';
@@ -44,6 +45,8 @@ export type Route =
   | { name: 'course-compare'; a: string | null; b: string | null }
   /** Micro-concepts step 4 (16 Dec 2026): the micro-concept tree; sel = the item open in the side pane */
   | { name: 'micro'; sel: MicroSel }
+  /** Micro-concepts step 5 (16 Dec 2026): the Discovery review screen */
+  | ({ name: 'discovery' } & DiscRoute)
   | { name: 'notfound' };
 
 export function parseRoute(hash: string): Route {
@@ -70,6 +73,7 @@ export function parseRoute(hash: string): Route {
     const step = (['details', 'chapters', 'topics', 'review'] as const).find((x) => x === p[2]) ?? 'chapters';
     return { name: 'course', id: p[1], step, ch: /^DCH[0-9]{4,5}$/.test(qs.get('ch') ?? '') ? qs.get('ch') : null };
   }
+  if (p[0] === 'micro-concepts' && p[1] === 'discovery') return { name: 'discovery', ...parseDiscRoute(qs) };
   if (p[0] === 'micro-concepts') return { name: 'micro', sel: parseMicroSel(qs.get('sel')) };
   if (p[0] === 'held-out') return { name: 'held', id: /^\d+$/.test(qs.get('id') ?? '') ? Number(qs.get('id')) : null, status: ['held', 'placed', 'discarded', 'all'].includes(qs.get('status') ?? '') ? qs.get('status')! : 'held' };
   if (p[0] === 'proposed') return { name: 'proposed', kind: qs.get('kind'), item: itemParamOk(qs.get('item')) };

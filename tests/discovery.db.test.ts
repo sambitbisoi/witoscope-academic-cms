@@ -1,0 +1,259 @@
+// Micro-concepts build step 5 (0072): the discovery loader and the audited review actions. Local DB; every test is ONE
+// rolled-back transaction. Fixture run (tests/fixtures/discovery-run, our own made-up text, made by the pipeline's --fake
+// mode): two concepts, a "both", a Claude-only, a Gemini-only, a possible-match pair, existing matches and speed traps.
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import postgres from 'postgres';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { connect } from '../scripts/lib/db.ts';
+import { checkRunAgainstDb, mergeChecks, readRun, writeRun } from '../scripts/lib/discovery.ts';
+import { assertLocal, LOCAL_CMS_READER_URL, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
+
+assertLocal(LOCAL_SUPERUSER_URL);
+const su = postgres(LOCAL_SUPERUSER_URL, { max: 1, onnotice: () => {} });
+const reader = connect(LOCAL_CMS_READER_URL);
+const FIX = join(import.meta.dirname, 'fixtures/discovery-run');
+const EQ = 'G4-FRC-C1', CU = 'G4-FRC-C702';
+let adminId = '';
+beforeAll(async () => { adminId = (await su`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`)[0]!.id; });
+afterAll(async () => { await Promise.all([su.end(), reader.end()]); });
+
+class Done extends Error {}
+type Tx = postgres.TransactionSql;
+type H = { as: (uid?: string) => Promise<void>; owner: () => Promise<void> };
+async function rolledBack(fn: (tx: Tx, h: H) => Promise<void>) {
+  await su.begin(async (tx) => {
+    const as = async (uid = adminId) => { await tx.unsafe('set local role authenticated'); await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: uid, role: 'authenticated' })}, true)`; };
+    const owner = async () => { await tx.unsafe('reset role'); };
+    await fn(tx, { as, owner });
+    throw new Done();
+  }).catch((e) => { if (!(e instanceof Done)) throw e; });
+}
+const fails = (tx: Tx, fn: (sp: Tx) => Promise<unknown>, re: RegExp) => expect(tx.savepoint((sp) => fn(sp as unknown as Tx))).rejects.toThrow(re);
+
+/** The existing micro-concepts the fixture's merge refers to (MCR-9801/9802 of EQ, MCR-9811 of CU), then the fixture loaded. */
+async function setup(tx: Tx) {
+  await tx`insert into cms.cms_micro_concepts (micro_id, concept_id, name, statement, type) values
+    ('MCR-9801', ${EQ}, 'Plain case: Equivalent fractions', 'Find equivalent fractions.', 'base_skill'),
+    ('MCR-9802', ${EQ}, 'Scale both terms by the same factor', 'Multiply or divide both terms by the same number; do not add.', 'misconception'),
+    ('MCR-9811', ${CU}, 'Plain case: Comparing unit fractions', 'Compare two unit fractions.', 'base_skill')`;
+  const inp = readRun(FIX);
+  expect(inp.stops).toEqual([]);
+  const res = await writeRun(tx, inp, { gitCommit: null, reason: 'test' });
+  return { inp, res };
+}
+const group = async (tx: Tx, concept: string, kind: string, gid: string) =>
+  (await tx`select * from cms.cms_discovery_groups where run_id = 'FIXTURE-DR-1' and concept_id = ${concept} and kind = ${kind} and group_id = ${gid}`)[0]!;
+const maxReview = async (tx: Tx) => Number((await tx`select coalesce(max(review_id), 0) n from cms.cms_reviews`)[0]!.n);
+const nMicro = async (tx: Tx) => Number((await tx`select count(*)::int n from cms.cms_micro_concepts`)[0]!.n);
+
+describe('discovery loader', () => {
+  it('loads the fixture run: run, raw items per model, groups; samples stay in jsonb; re-running writes nothing', async () => {
+    await rolledBack(async (tx) => {
+      const before = { micro: await nMicro(tx), q: Number((await tx`select count(*)::int n from cms.cms_questions`)[0]!.n) };
+      const { res } = await setup(tx);
+      expect(res.inserted).toEqual({ runs: 1, items: 16, groups: 11, reviews: 12, imports: 1 });
+      const items = await tx`select model, kind, count(*)::int n from cms.cms_discovery_items where run_id = 'FIXTURE-DR-1' group by 1, 2 order by 1, 2`;
+      expect(items).toEqual([{ model: 'claude', kind: 'micro_concept', n: 6 }, { model: 'claude', kind: 'speed_trap', n: 1 },
+        { model: 'gemini', kind: 'micro_concept', n: 7 }, { model: 'gemini', kind: 'speed_trap', n: 2 }]);
+      const [s] = await tx`select payload -> 'sample' ->> 'stem' as stem from cms.cms_discovery_items where run_id = 'FIXTURE-DR-1' and model = 'claude' and concept_id = ${EQ} and idx = 0`;
+      expect(s!.stem).toBe('Which fraction is equal to 2/3?');
+      const g1 = await group(tx, EQ, 'micro_concept', 'G1');
+      expect(g1).toMatchObject({ source: 'both', status: 'pending', existing_match_micro_id: 'MCR-9801' });
+      expect(g1.item_ids).toHaveLength(2);
+      expect((await group(tx, EQ, 'micro_concept', 'G3')).possible_match).toEqual([{ group_id: 'G4', reason: expect.any(String) }]);
+      expect(await group(tx, EQ, 'speed_trap', 'T1')).toMatchObject({ source: 'both', related_micro_id: 'MCR-9802', link_strength: 'partial' });
+      const [c] = await tx`select * from cms.cms_discovery_concepts where run_id = 'FIXTURE-DR-1' and concept_id = ${EQ}`;
+      expect(c).toMatchObject({ n_groups: 6, n_both: 2, n_claude_only: 2, n_gemini_only: 2, n_pending: 6, n_existing_match: 2, n_possible_match: 2, n_traps: 2 });
+      expect(await nMicro(tx)).toBe(before.micro + 3);   // only the three made-up existing ones; the loader creates no micro-concept
+      expect(Number((await tx`select count(*)::int n from cms.cms_questions`)[0]!.n)).toBe(before.q);   // no question imported
+      const again = await writeRun(tx, readRun(FIX), { gitCommit: null, reason: 'test' });
+      expect(again.inserted).toEqual({ runs: 0, items: 0, groups: 0, reviews: 0, imports: 0 });
+      expect(again.skipped).toEqual({ items: 16, groups: 11 });
+    });
+  });
+
+  it('the CMS checks stop an existing_match that is not a micro-concept of the concept', async () => {
+    await rolledBack(async (tx) => {
+      const inp = readRun(FIX);
+      const r = await checkRunAgainstDb(tx, inp);   // MCR-98xx are not there in this transaction
+      expect(r.stops.some((s) => /existing_match MCR-9801 is not in the CMS/.test(s))).toBe(true);
+      await tx`insert into cms.cms_micro_concepts (micro_id, concept_id, name, statement, type) values ('MCR-9801', ${CU}, 'x', 'y', 'slip'),
+        ('MCR-9802', ${EQ}, 'x', 'y', 'slip'), ('MCR-9811', ${CU}, 'x', 'y', 'base_skill')`;
+      const r2 = await checkRunAgainstDb(tx, inp);
+      expect(r2.stops).toEqual([`${EQ} G1: existing_match MCR-9801 belongs to ${CU}`]);
+    });
+  });
+});
+
+describe('loader file checks (no database)', () => {
+  const tmpRun = (edit: (dir: string) => void) => { const d = mkdtempSync(join(tmpdir(), 'disc-')); cpSync(FIX, d, { recursive: true }); edit(d); return readRun(d); };
+  const editJson = (p: string, f: (x: any) => void) => { const x = JSON.parse(readFileSync(p, 'utf8')); f(x); writeFileSync(p, JSON.stringify(x)); };   // eslint-disable-line @typescript-eslint/no-explicit-any
+  it('a dropped item, an invented item, rewritten chosen text and a wrong source are stopped', async () => {
+    const inp = readRun(FIX);
+    const m = structuredClone(inp.merges.find((x) => x.concept_id === EQ)!);
+    m.groups = m.groups.filter((g) => g.group_id !== 'G5');                         // drops A3
+    m.groups[0]!.items.push({ list: 'B', index: 9 });                               // invents B9
+    m.groups[1]!.chosen = { ...m.groups[1]!.chosen, statement: 'A new sentence nobody wrote.' };
+    m.groups[2]!.source = 'both';
+    const out = mergeChecks(m, inp.answers);
+    expect(out).toEqual(expect.arrayContaining([
+      'micro-concept A3 is in no group (dropped)', 'group G1: item B9 does not exist (invented)',
+      'group G2: chosen statement is not copied from a grouped item', 'group G3: source both but items from A']));
+  });
+  it('a model answer that failed its checks, or a merge that failed its own, is not loaded', async () => {
+    const a = tmpRun((d) => editJson(join(d, 'discovery/gemini.json'), (x) => { x.status = 'failed'; }));
+    expect(a.stops).toContain('discovery/gemini.json: status failed (only a run whose answers passed the checks is loaded)');
+    const b = tmpRun((d) => editJson(join(d, 'merge/G4-FRC-C702.json'), (x) => { x.checks = { ok: false, failures: ['item B2 is in no group (dropped)'] }; }));
+    expect(b.stops[0]).toMatch(/merge\/G4-FRC-C702.json failed its script checks/);
+    const c = tmpRun((d) => editJson(join(d, 'merge/G4-FRC-C1.json'), (x) => { x.groups[0].chosen.type = 'trick'; }));
+    expect(c.stops).toEqual(expect.arrayContaining(['merge/G4-FRC-C1.json: group G1: unknown type "trick"']));
+  });
+});
+
+describe('review actions', () => {
+  it('accept creates exactly one MCR (proposed) with the edited text and one audit row; accepting again is a no-op', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      const g = await group(tx, EQ, 'micro_concept', 'G3');
+      const n0 = await nMicro(tx), r0 = await maxReview(tx);
+      await h.as();
+      const [r] = await tx`select cms.cms_accept_discovery_group(${g.group_pk}, ${tx.json({ name: 'Missing term when the terms get smaller', type: 'question_pattern' } as never)}) as r`;
+      await h.owner();
+      expect(r!.r).toMatchObject({ changed: true, status: 'accepted', edited: { name: { before: 'Missing term when scaling down', after: 'Missing term when the terms get smaller' } } });
+      const id = r!.r.micro_id as string;
+      expect(await nMicro(tx)).toBe(n0 + 1);
+      const [m] = await tx`select * from cms.cms_micro_concepts where micro_id = ${id}`;
+      expect(m).toMatchObject({ concept_id: EQ, name: 'Missing term when the terms get smaller', type: 'question_pattern', status: 'proposed', origin: 'discovery claude',
+        statement: 'When the new denominator is smaller, divide both terms by the same number to find the missing term.', ceiling_complexity: 'Medium',
+        failure_description: 'Multiplies instead of dividing when the second fraction has smaller terms.' });
+      const aud = await tx`select target_table, target_id, action, by_label from cms.cms_reviews where review_id > ${r0}`;
+      expect(aud).toEqual([{ target_table: 'cms_micro_concepts', target_id: id, action: 'create', by_label: 'Sambit' }]);
+      expect(await group(tx, EQ, 'micro_concept', 'G3')).toMatchObject({ status: 'accepted', result_micro_id: id });
+      expect(Number((await tx`select count(*)::int n from cms.cms_key_reservations where kind = 'micro_concept' and note = ${id}`)[0]!.n)).toBe(1);
+      await h.as();
+      const [again] = await tx`select cms.cms_accept_discovery_group(${g.group_pk}, null) as r`;
+      await h.owner();
+      expect(again!.r).toMatchObject({ changed: false, micro_id: id });
+      expect(await nMicro(tx)).toBe(n0 + 1);
+      expect(await maxReview(tx)).toBe(r0 + 1);
+    });
+  });
+
+  it('origin follows the source: both / gemini', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      const g2 = await group(tx, CU, 'micro_concept', 'G2'), g3 = await group(tx, CU, 'micro_concept', 'G3');
+      await h.as();
+      const [a] = await tx`select cms.cms_accept_discovery_group(${g2.group_pk}, null) as r`;
+      const [b] = await tx`select cms.cms_accept_discovery_group(${g3.group_pk}, null) as r`;
+      await h.owner();
+      const o = await tx`select micro_id, origin from cms.cms_micro_concepts where micro_id in (${a!.r.micro_id}, ${b!.r.micro_id}) order by micro_id`;
+      expect(o.map((x) => x.origin)).toEqual(['discovery both', 'discovery gemini']);
+    });
+  });
+
+  it('a second base skill is refused with a clear error; nothing is written', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      const g1 = await group(tx, EQ, 'micro_concept', 'G1');
+      const n0 = await nMicro(tx), r0 = await maxReview(tx);
+      await h.as();
+      await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${g1.group_pk}, null)`, /already has a base skill \(MCR-9801\)/);
+      // the same group with its type changed is accepted
+      const [r] = await tx`select cms.cms_accept_discovery_group(${g1.group_pk}, ${tx.json({ type: 'hidden_rule' } as never)}) as r`;
+      await h.owner();
+      expect(r!.r.changed).toBe(true);
+      expect(await nMicro(tx)).toBe(n0 + 1);
+      expect(await maxReview(tx)).toBe(r0 + 1);
+    });
+  });
+
+  it('accept as existing links to the MCR and creates nothing; reject keeps the note; decided groups are not re-decided', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      const g1 = await group(tx, EQ, 'micro_concept', 'G1'), g6 = await group(tx, EQ, 'micro_concept', 'G6'), g3 = await group(tx, EQ, 'micro_concept', 'G3');
+      const n0 = await nMicro(tx), r0 = await maxReview(tx);
+      await h.as();
+      const [x] = await tx`select cms.cms_accept_discovery_group_existing(${g1.group_pk}, null, 'same as the plain case') as r`;
+      const [y] = await tx`select cms.cms_reject_discovery_group(${g6.group_pk}, 'Olympiad, later') as r`;
+      await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${g6.group_pk}, null)`, /already decided \(rejected\)/);
+      await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group_existing(${g3.group_pk}, 'MCR-9811', null)`, /belongs to concept G4-FRC-C702/);
+      const [again] = await tx`select cms.cms_reject_discovery_group(${g6.group_pk}, null) as r`;
+      await h.owner();
+      expect(x!.r).toMatchObject({ changed: true, micro_id: 'MCR-9801', status: 'accepted_existing' });
+      expect(y!.r).toMatchObject({ changed: true, status: 'rejected' });
+      expect(again!.r.changed).toBe(false);
+      expect(await nMicro(tx)).toBe(n0);
+      expect(await group(tx, EQ, 'micro_concept', 'G1')).toMatchObject({ status: 'accepted_existing', result_micro_id: 'MCR-9801', note: 'same as the plain case' });
+      expect(await group(tx, EQ, 'micro_concept', 'G6')).toMatchObject({ status: 'rejected', note: 'Olympiad, later', result_micro_id: null });
+      const aud = await tx`select target_table, action, field_diff ->> 'decision' d from cms.cms_reviews where review_id > ${r0} order by review_id`;
+      expect(aud).toEqual([{ target_table: 'cms_discovery_groups', action: 'edit_catalogue', d: 'accept_existing' }, { target_table: 'cms_discovery_groups', action: 'edit_catalogue', d: 'reject' }]);
+    });
+  });
+
+  it('trap accept mints SPT-#### with the link as given; edits apply; micro-concept accept refuses a trap group', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      const t1 = await group(tx, EQ, 'speed_trap', 'T1'), t2 = await group(tx, EQ, 'speed_trap', 'T2');
+      await h.as();
+      const [a] = await tx`select cms.cms_accept_trap_group(${t1.group_pk}, ${tx.json({ rule: 'Find the multiplier from the denominators first.' } as never)}) as r`;
+      const [b] = await tx`select cms.cms_accept_trap_group(${t2.group_pk}, null) as r`;
+      await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${t1.group_pk}, null)`, /speed-trap group/);
+      await h.owner();
+      expect(a!.r.spt_id).toMatch(/^SPT-[0-9]{4}$/);
+      const traps = await tx`select spt_id, concept_id, rule, micro_id, link_strength, status, source, origin from cms.cms_speed_traps where spt_id in (${a!.r.spt_id}, ${b!.r.spt_id}) order by spt_id`;
+      expect(traps).toEqual([
+        { spt_id: a!.r.spt_id, concept_id: EQ, rule: 'Find the multiplier from the denominators first.', micro_id: 'MCR-9802', link_strength: 'partial', status: 'proposed', source: 'both', origin: 'discovery both' },
+        { spt_id: b!.r.spt_id, concept_id: EQ, rule: expect.any(String), micro_id: null, link_strength: null, status: 'proposed', source: 'gemini_only', origin: 'discovery gemini' }]);
+      expect(Number((await tx`select count(*)::int n from cms.cms_key_reservations where kind = 'speed_trap' and prefix = 'SPT'`)[0]!.n)).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it('cms_reader can read the discovery tables but cannot run any action; another user is refused', async () => {
+    for (const t of ['cms_discovery_runs', 'cms_discovery_items', 'cms_discovery_groups', 'cms_speed_traps', 'cms_discovery_concepts'])
+      await expect(reader.unsafe(`select count(*) from cms.${t}`)).resolves.toBeDefined();
+    await expect(reader`select cms.cms_accept_discovery_group(1, null)`).rejects.toThrow(/permission denied/);
+    await expect(reader`select cms.cms_accept_discovery_group_existing(1, null, null)`).rejects.toThrow(/permission denied/);
+    await expect(reader`select cms.cms_reject_discovery_group(1, null)`).rejects.toThrow(/permission denied/);
+    await expect(reader`select cms.cms_accept_trap_group(1, null)`).rejects.toThrow(/permission denied/);
+    await expect(reader`insert into cms.cms_discovery_groups (run_id) values ('x')`).rejects.toThrow(/permission denied|read-only transaction/);
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      const g = await group(tx, EQ, 'micro_concept', 'G3');
+      await h.as('00000000-0000-0000-0000-000000000123');
+      await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${g.group_pk}, null)`, /Only the CMS admin/);
+      await fails(tx, (sp) => sp`select cms.cms_reject_discovery_group(${g.group_pk}, null)`, /Only the CMS admin/);
+    });
+  });
+
+  it('rollback: an accept inside a transaction that then fails leaves no micro-concept, no audit row, the group pending', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      const g = await group(tx, EQ, 'micro_concept', 'G5');
+      const n0 = await nMicro(tx), r0 = await maxReview(tx);
+      await expect(tx.savepoint(async (sp) => {
+        await sp.unsafe('set local role authenticated');
+        await sp`select set_config('request.jwt.claims', ${JSON.stringify({ sub: adminId, role: 'authenticated' })}, true)`;
+        await sp`select cms.cms_accept_discovery_group(${g.group_pk}, null)`;
+        throw new Error('later step failed');
+      })).rejects.toThrow('later step failed');
+      await h.owner();
+      expect(await nMicro(tx)).toBe(n0);
+      expect(await maxReview(tx)).toBe(r0);
+      expect((await group(tx, EQ, 'micro_concept', 'G5')).status).toBe('pending');
+    });
+  });
+
+  it('edits are limited to name / statement / type, and a group needs a valid type', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      const g = await group(tx, EQ, 'micro_concept', 'G5');
+      await h.as();
+      await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${g.group_pk}, ${sp.json({ ceiling: 'Achiever' } as never)})`, /Field "ceiling" can't be edited here/);
+      await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${g.group_pk}, ${sp.json({ type: 'trick' } as never)})`, /Unknown micro-concept type/);
+      await fails(tx, (sp) => sp`select cms.cms_accept_discovery_group(${g.group_pk}, ${sp.json({ statement: '  ' } as never)})`, /needs a statement/);
+    });
+  });
+});
