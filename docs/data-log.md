@@ -2,6 +2,21 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 16 Dec 2026: Micro-concepts step 3, Fractions pilot import (migration 0070)
+
+**Request (Sambit, 16 Dec 2026):** add-only import of the Fractions micro-concept pilot; "go real" typed after the dry run. Branch `micro-concepts-import` (local only, not pushed or merged: a merge into `main` deploys). Inputs: `micro_concepts.csv`, `question_links.csv`, `catalogue_links.csv` in `~/WitoScope/ContentResearch/Math/micro-concepts/` (our own wording).
+
+| Step | Result |
+|---|---|
+| Check | Work lease free, taken for the run and released at the end; real at 0069; every check against real passed (41 concepts with equal names, 397 questions, 23 misconceptions, one primary per question, one base skill per concept, no empty statement, counts as expected) |
+| Backup | `~/WitoScope/CMS-backups/real-cms-2026-12-16-before-micro-import.dump` (13,763,788 bytes, 75 tables, read-only file) |
+| Dry run on real | 0070 + the import in one rolled-back transaction: same counts as the real run; real unchanged afterwards |
+| db:verify before / after | 53 ✓ / 53 ✓ |
+| Migrate | 0070 (`cms_micro_concepts.statement`, `cms_imports.kind` + `micro_concepts`) with the fingerprint guard: unchanged |
+| Import | `import:micro-concepts --confirm-real`: 201 micro-concepts MCR-0001…0201 (proposed, all with a statement), 507 question links (397 primary, 110 secondary, unreviewed), 31 misconception links, 201 registry rows, 1 `cms_imports` row (kind micro_concepts), 739 `cms_reviews` rows (catalogue / create) |
+| Counts | Every other table unchanged (old rows of reviews, imports and registry identical); migrations 69 → 70; re-run inserted nothing; cms_reader reads the new rows |
+| Warnings | 15 questions whose primary micro-concept is not of the question's main concept (5 not of any of its concepts); kept, for review |
+
 ## 10 Dec 2026: Passage model PR 3, review views (migration 0067)
 
 **Request (Sambit, 10 Dec 2026):** "Go for real: passage model PR 3, migration 0067 (two read-only views)." PR #80 (not merged yet: a merge into `main` deploys to production through the Pages Git integration). No pack imported.
