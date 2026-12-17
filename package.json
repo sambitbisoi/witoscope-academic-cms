@@ -56,7 +56,8 @@
     "discovery:export-accepted": "tsx scripts/discovery-export-accepted.ts",
     "discovery:load-questions": "tsx scripts/discovery-load-questions.ts",
     "discovery:export-open": "tsx scripts/discovery-export-open.ts",
-    "discovery:load-records": "tsx scripts/discovery-load-records.ts"
+    "discovery:load-records": "tsx scripts/discovery-load-records.ts",
+    "discovery:batch-info": "tsx scripts/discovery-batch-info.ts"
   },
   "devDependencies": {
     "@types/node": "22.9.0",

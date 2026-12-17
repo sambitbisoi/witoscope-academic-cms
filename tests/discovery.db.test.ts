@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect } from '../scripts/lib/db.ts';
-import { checkRunAgainstDb, mergeChecks, readQuestions, readRun, writeQuestions, writeRun } from '../scripts/lib/discovery.ts';
+import { batchInfo, checkRunAgainstDb, mergeChecks, readQuestions, readRun, writeQuestions, writeRun } from '../scripts/lib/discovery.ts';
 import { exportOpenGroups, readRecords, writeRecords } from '../scripts/lib/discovery-records.ts';
 import { assertLocal, LOCAL_CMS_READER_URL, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
 
@@ -84,6 +84,28 @@ describe('discovery loader', () => {
         ('MCR-9802', ${EQ}, 'x', 'y', 'slip'), ('MCR-9811', ${CU}, 'x', 'y', 'base_skill')`;
       const r2 = await checkRunAgainstDb(tx, inp);
       expect(r2.stops).toEqual([`${EQ} G1: existing_match MCR-9801 belongs to ${CU}`]);
+    });
+  });
+});
+
+describe('batch info (step 9, read-only)', () => {
+  it('lists each math chapter with its concepts and class range, and the runs that are not superseded', async () => {
+    await rolledBack(async (tx) => {
+      await setup(tx);
+      const info = await batchInfo(tx, 'math');
+      expect(info.chapters.every((c) => c.chapter_id.startsWith('MC'))).toBe(true);
+      const ch = info.chapters.find((c) => c.concepts.some((x) => x.concept_id === EQ))!;
+      const n = Number((await tx`select count(*)::int n from cms.cms_concepts c join cms.cms_topics t on t.topic_id = c.topic_id
+        where t.chapter_id = ${ch.chapter_id} and c.subject = 'math' and c.status <> 'retired'`)[0]!.n);
+      expect(ch.n_concepts).toBe(n);
+      expect(ch.class_low).toBe(Math.min(...ch.concepts.map((c) => c.class_low)));
+      const eq = ch.concepts.find((c) => c.concept_id === EQ)!;
+      expect(eq.runs).toEqual([{ run_id: 'FIXTURE-DR-1', status: 'loaded' }]);
+      expect(ch.runs.map((r) => r.run_id)).toContain('FIXTURE-DR-1');
+      await tx`insert into cms.cms_discovery_runs (run_id, subject, scope, models, prompt_versions) values ('OTHER-RUN', 'math', '{"chapters": [], "concepts": []}', '{}', '{}')`;
+      await tx`update cms.cms_discovery_runs set status = 'superseded', superseded_by = 'OTHER-RUN', superseded_at = now() where run_id = 'FIXTURE-DR-1'`;
+      const after = await batchInfo(tx, 'math');
+      expect(after.chapters.find((c) => c.chapter_id === ch.chapter_id)!.concepts.find((c) => c.concept_id === EQ)!.runs).toEqual([]);
     });
   });
 });
