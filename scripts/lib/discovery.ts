@@ -32,6 +32,7 @@ export const CEILINGS = ['Simple', 'Medium', 'Complex', 'Achiever'] as const;
 export const SOURCES = ['both', 'claude_only', 'gemini_only'] as const;
 const MICRO_COPIED = ['statement', 'failure', 'ceiling'] as const;   // merge v3 (no "use"): copied exactly from a grouped item (name and type are the merge's own)
 const MICRO_COPIED_V4 = ['statement', 'example', 'ceiling', 'ceiling_reason', 'combines', 'needs_picture'] as const;   // merge v4: copied by the script from the "use" item
+const NAME_HARD_MAX = 16;   // Sambit 17 Dec: a merge name over 12 words is only a flag; the load stops above 16 words
 const TRAP_TEXT = ['scenario', 'clue', 'lengthy_way', 'quick_way', 'holds_when', 'example', 'rule'] as const;
 
 // ---------------------------------------------------------------- export
@@ -62,6 +63,7 @@ export function buildExport(o: { subject: string; chapters: string[]; requested:
 
 // ---------------------------------------------------------------- run folder
 export interface RunFile { run_id: string; subject: string; scope: { chapters: string[]; concepts: string[] }; models: Record<string, string>;
+  allow_multi_base?: string[];   // concepts that may keep more than one base-skill group (Sambit 17 Dec)
   prompt_versions: Record<string, { version: string; sha256: string }>; spend?: Record<string, number>; created_at?: string; created_by?: string;
   supersedes?: string | null }
 export interface ModelAnswer { model: 'claude' | 'gemini'; model_id?: string; status: string;
@@ -104,15 +106,15 @@ export function readRun(dir: string): RunInput {
     if (a.status !== 'ok') stops.push(`${p}: status ${a.status} (only a run whose answers passed the checks is loaded)`);
     answers[m] = a;
   }
-  const merges: MergeFile[] = [];
+  const merges: MergeFile[] = [];   // merge/<concept_id>.json only; set-aside copies (*.superseded-…, *.failed-…) are not read
   const mdir = join(dir, 'merge');
-  const files = existsSync(mdir) ? readdirSync(mdir).filter((f) => f.endsWith('.json')).sort() : [];
+  const files = existsSync(mdir) ? readdirSync(mdir).filter((f) => /^[^.]+\.json$/.test(f)).sort() : [];
   for (const f of files) merges.push(rd(`merge/${f}`) as MergeFile);
   for (const c of run.scope?.concepts ?? []) {
     const m = merges.find((x) => x.concept_id === c);
     if (!m) { stops.push(`merge/${c}.json is missing`); continue; }
     if (m.checks && !m.checks.ok) stops.push(`merge/${c}.json failed its script checks: ${m.checks.failures.join('; ')}`);
-    for (const s of mergeChecks(m, answers)) stops.push(`merge/${c}.json: ${s}`);
+    for (const s of mergeChecks(m, answers, { multiBaseOk: (run.allow_multi_base ?? []).includes(c) })) stops.push(`merge/${c}.json: ${s}`);
   }
   for (const m of merges) if (!(run.scope?.concepts ?? []).includes(m.concept_id)) warnings.push(`merge/${m.concept_id}.json is not in the run's scope (ignored)`);
   const inScope = merges.filter((m) => (run.scope?.concepts ?? []).includes(m.concept_id));
@@ -133,7 +135,7 @@ const listOf = (answers: RunInput['answers'], conceptId: string, list: 'A' | 'B'
 
 /** The merge-prompt script checks: every item in exactly one group, chosen text copied from a grouped item, a valid source;
  *  every micro-concept group named (at most 12 words) and typed by the merge, with exactly one base skill per concept. */
-export function mergeChecks(m: MergeFile, answers: RunInput['answers']): string[] {
+export function mergeChecks(m: MergeFile, answers: RunInput['answers'], o: { multiBaseOk?: boolean } = {}): string[] {
   const out: string[] = [];
   const one = (kind: 'micro_concepts' | 'speed_traps', groups: (MergeGroup | MergeTrapGroup)[], fields: readonly string[], label: string) => {
     const seen = new Map<string, string>();
@@ -176,13 +178,15 @@ export function mergeChecks(m: MergeFile, answers: RunInput['answers']): string[
     const t = c.type as string;
     if (!MICRO_TYPES.includes(t as never)) out.push(`group ${g.group_id}: unknown type "${t}"`);
     if (!String(c.name ?? '').trim()) out.push(`group ${g.group_id}: no name`);
-    else if (words(c.name) > 12) out.push(`group ${g.group_id}: name has ${words(c.name)} words (at most 12)`);
+    else if (words(c.name) > NAME_HARD_MAX) out.push(`group ${g.group_id}: name has ${words(c.name)} words (more than ${NAME_HARD_MAX})`);   // 13–16 words: a flag on the Mac, editable before Accept (Sambit 17 Dec)
     const ce = g.chosen?.ceiling as string | undefined;
     if (ce && !CEILINGS.includes(ce as never)) out.push(`group ${g.group_id}: unknown ceiling "${ce}"`);
     for (const p of g.possible_match ?? []) if (!(m.groups ?? []).some((x) => x.group_id === p.group_id)) out.push(`group ${g.group_id}: possible match ${p.group_id} does not exist`);
   }
   const nBase = (m.groups ?? []).filter((g) => groupChosen(g).type === 'base_skill').length;
-  if ((m.groups ?? []).length && nBase !== 1) out.push(`${nBase} base_skill groups (exactly one is required)`);
+  // run.json allow_multi_base (Sambit 17 Dec, F32/F36): more than one base-skill group is allowed there (he picks one at Accept;
+  // the accept function refuses a second base skill per concept); zero always stops
+  if ((m.groups ?? []).length && (nBase === 0 || (nBase > 1 && !o.multiBaseOk))) out.push(`${nBase} base_skill groups (exactly one is required)`);
   for (const g of m.trap_groups ?? []) {
     for (const p of g.possible_match ?? []) if (!(m.trap_groups ?? []).some((x) => x.group_id === p.group_id)) out.push(`trap group ${g.group_id}: possible match ${p.group_id} does not exist`);
     if (g.link_strength && !['mapped', 'partial'].includes(g.link_strength)) out.push(`trap group ${g.group_id}: unknown link_strength "${g.link_strength}"`);

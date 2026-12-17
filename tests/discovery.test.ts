@@ -7,7 +7,7 @@ import { discHash, dupFlags, dupText, editsOf, examplesOf, groupMatches, questio
   type DiscConcept, type DiscGroup, type DiscItem, type DiscRun } from '../web/src/discoveryLogic.ts';
 import { parseRoute } from '../web/src/logic.ts';
 import { classRange, dupChecks, dupOf, groupChosen, mergeChecks, questionShape, readQuestions, readRun, type MergeFile } from '../scripts/lib/discovery.ts';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 const g = (o: Partial<DiscGroup>): DiscGroup => ({ group_pk: 1, run_id: 'R1', concept_id: 'C1', kind: 'micro_concept', group_id: 'G1', source: 'both',
@@ -137,11 +137,11 @@ describe('step 6 v1.5: compact samples and the name and type from the merge', ()
     const [, g2, g3, g4, g5] = m.groups as [MergeFile['groups'][number], ...MergeFile['groups'][number][]];
     g2!.chosen = { ...g2!.chosen, name: '' };
     delete g2!.name;
-    g3!.chosen = { ...g3!.chosen, name: 'one two three four five six seven eight nine ten eleven twelve thirteen' };
+    g3!.chosen = { ...g3!.chosen, name: 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen' };
     g4!.chosen = { ...g4!.chosen, type: 'trick' };
     g5!.chosen = { ...g5!.chosen, type: 'base_skill', statement: 'Rewritten by the merge.' };
     const out = mergeChecks(m, r.answers).join('\n');
-    for (const want of ['group G2: no name', 'group G3: name has 13 words', 'group G4: unknown type "trick"', '2 base_skill groups (exactly one is required)',
+    for (const want of ['group G2: no name', 'group G3: name has 17 words (more than 16)', 'group G4: unknown type "trick"', '2 base_skill groups (exactly one is required)',
       'group G5: chosen statement is not copied from a grouped item']) expect(out).toContain(want);
     expect(out).not.toContain('chosen name is not copied');                      // the name is the merge's own, never compared with items
   });
@@ -182,6 +182,21 @@ describe('step 6 v1.6 / merge v4: examples, "use", the written question', () => 
     const out = mergeChecks(m, r.answers).join('\n');
     expect(out).toContain('group G2: chosen example is not copied from the "use" item B1');
     expect(out).toContain('group G3: "use" B0 is not one of the group\'s items');
+  });
+  it('set-aside merge files (*.superseded-*.json, *.failed-*.json) are not read', () => {
+    const d = mkdtempSync(join(tmpdir(), 'r3-'));
+    cpSync(FIX3, d, { recursive: true });
+    writeFileSync(join(d, 'merge/G4-FRC-C1.failed-2026-12-17T105642.json'), JSON.stringify({ concept_id: 'G4-FRC-C1', groups: [], trap_groups: [], checks: { ok: false, failures: ['old'] } }));
+    expect(readRun(d).stops).toEqual([]);
+  });
+  it('two base-skill groups stop the load unless run.json allows them for that concept; zero always stops', () => {
+    const r = readRun(FIX3);
+    const m = structuredClone(r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!) as MergeFile;
+    m.groups[2]!.chosen = { ...m.groups[2]!.chosen, type: 'base_skill' };
+    expect(mergeChecks(m, r.answers).join()).toContain('2 base_skill groups');
+    expect(mergeChecks(m, r.answers, { multiBaseOk: true }).join()).not.toContain('base_skill groups');
+    for (const g of m.groups) if (g.chosen.type === 'base_skill') g.chosen = { ...g.chosen, type: 'hidden_rule' };
+    expect(mergeChecks(m, r.answers, { multiBaseOk: true }).join()).toContain('0 base_skill groups');
   });
   it('examples side by side, Claude first, the kept one marked; questions: options with the correct one and the wrong tags', () => {
     const it3 = (id: number, model: 'claude' | 'gemini', idx: number, example: string): DiscItem => ({ item_id: id, concept_id: 'C1', model, kind: 'micro_concept', idx,
