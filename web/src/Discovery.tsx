@@ -18,6 +18,8 @@
 // existing text or replace its statement: Sambit chooses). "Accept selected" accepts high matches as existing and the rest as new
 // and lists the groups it skips. Every action refreshes only its own card and the concept's counts (no reload; scroll and filters
 // stay). Filters "No merged record yet" and "Has problem or note". No bank question is ever created here.
+// 0076 (Sambit, 17 Dec 2026): Edit also on a rejected group; the edit is saved on the group only (a retired MCR / SPT stays
+// retired) and Accept after all uses it.
 import { useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
 import { acceptExisting, acceptGroup, acceptTrap, conceptMicros, discConcept, discConcepts, discGroup, discGroups, discGroupsByPk, discItems, discRuns, editGroup, rejectGroup,
@@ -301,7 +303,7 @@ function RecordSource({ g }: { g: DiscGroup }) {
     {edited.length > 0 && <span className="tag disc-edited" title="Edited by you; the model's text is kept under Original texts.">edited: {edited.join(', ')}</span>}</div>;
 }
 
-/** Accept / Reject / Edit by status. A high existing match: "Accept as existing" is the main button and a plain Accept is not offered. */
+/** Accept / Reject / Edit by status (Edit also on a rejected group: saved on the group only). A high existing match: "Accept as existing" is the main button and a plain Accept is not offered. */
 function Actions({ g, busy, onAccept, onExisting, onEditAccept, onEdit, onReject }: { g: DiscGroup; busy: boolean; onAccept: () => void; onExisting?: () => void;
   onEditAccept: () => void; onEdit: () => void; onReject: () => void }) {
   const open = g.status === 'pending' || g.status === 'rejected';
@@ -312,7 +314,7 @@ function Actions({ g, busy, onAccept, onExisting, onEditAccept, onEdit, onReject
       {open && !high && <button className="approve" disabled={busy} onClick={onAccept}>{g.status === 'rejected' ? 'Accept after all' : 'Accept'}</button>}
       {open && !high && onExisting && <button className="secondary" disabled={busy} onClick={onExisting}>Accept as existing…</button>}
       {open && <button className="secondary" disabled={busy} onClick={onEditAccept}>Edit, then accept…</button>}
-      {!open && <button className="secondary" disabled={busy} onClick={onEdit}>Edit…</button>}
+      {(!open || g.status === 'rejected') && <button className="secondary" disabled={busy} onClick={onEdit}>Edit…</button>}
       {g.status !== 'rejected' && <button className="reject" disabled={busy} onClick={onReject}>Reject…</button>}
     </div>
   );
@@ -373,6 +375,7 @@ function RecordEditor({ g, fields, locked, mode, busy, onSave, onCancel }: { g: 
       </fieldset> : <p className="small muted">No question yet.</p>}
       {mode === 'edit' && <><label className="small" htmlFor={`ed-${g.group_pk}`}>Note (optional, kept in the log)</label>
         <textarea id={`ed-${g.group_pk}`} rows={1} value={note} onChange={(e) => setNote(e.target.value)} /></>}
+      {mode === 'edit' && g.status === 'rejected' && <p className="small muted">This group is rejected: the edit is saved on the group only{g.result_micro_id || g.result_spt_id ? ` (${g.result_spt_id ?? g.result_micro_id} stays retired)` : ''}. It is used if you accept the group again.</p>}
       {mode === 'edit' && g.status === 'accepted' && <p className="small muted">Saving also updates {g.kind === 'speed_trap' ? g.result_spt_id : g.result_micro_id} (name, type, statement{g.kind === 'speed_trap' ? ', trap fields' : ''}); the example and question stay with the group.</p>}
       <div><button className="approve" disabled={busy || missing.length > 0 || qp.length > 0 || (mode === 'edit' && Object.keys(edits).length === 0)} onClick={() => onSave(edits, note)}>
         {mode === 'accept' ? (Object.keys(edits).length ? 'Accept with edits' : 'Accept') : busy ? 'Saving…' : 'Save'}</button>{' '}

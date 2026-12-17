@@ -1,10 +1,12 @@
 import { createClient } from '@supabase/supabase-js';
+import { realModeProblem } from './modeGuard';
 
 // Public values only: the project URL and the anon key. RLS protects the data.
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 
-export const configError = !url || !anonKey ? 'VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are not set (see .env.example).' : null;
+export const configError = !url || !anonKey ? 'VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are not set (see .env.example).'
+  : realModeProblem(import.meta.env.MODE, url);
 
 export const supabase = createClient(url ?? 'http://invalid.local', anonKey ?? 'missing', {
   db: { schema: 'cms' },

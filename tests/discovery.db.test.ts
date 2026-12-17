@@ -601,12 +601,22 @@ describe('step 8 / 0075: merged records and questions', () => {
       expect(await tx`select * from cms.cms_question_micro_concepts where micro_id = ${a.micro_id}`).toEqual(links0);
       expect(await g3(tx, EQ, 'G2')).toMatchObject({ status: 'rejected', note: 'duplicate of G3', result_micro_id: a.micro_id });
       await h.as();
-      await fails(tx, (sp) => sp`select cms.cms_edit_discovery_group(${ga.group_pk}, ${sp.json({ example: 'x' } as never)}, null)`, /is rejected: accept it first/);
+      // 0076: Edit on a rejected group saves on the group only; the retired MCR is not touched
+      const [m0] = await tx`select to_jsonb(m) j from cms.cms_micro_concepts m where micro_id = ${a.micro_id}`;
+      const ed = await one(tx, tx`select cms.cms_edit_discovery_group(${ga.group_pk}, ${tx.json({ statement: 'Multiply both terms by the same number.', example: 'x', question: Q('Which is equal to 3/4?', 'B') } as never)}, 'fix before re-accepting') as r`);
+      expect(ed).toMatchObject({ changed: true, status: 'rejected', written_to: null });
+      await h.owner();
+      expect((await tx`select to_jsonb(m) j from cms.cms_micro_concepts m where micro_id = ${a.micro_id}`)[0]!.j).toEqual(m0!.j);
+      expect((await g3(tx, EQ, 'G2')).review_edits).toMatchObject({ statement: 'Multiply both terms by the same number.', example: 'x', question: { stem: 'Which is equal to 3/4?' } });
+      const [au] = await tx`select reason, field_diff from cms.cms_reviews where target_table = 'cms_discovery_groups' order by review_id desc limit 1`;
+      expect(au).toMatchObject({ reason: 'fix before re-accepting', field_diff: { status: 'rejected', written_to: null } });
+      await h.as();
       const b = await one(tx, tx`select cms.cms_accept_discovery_group(${ga.group_pk}, ${tx.json({ name: 'Adds the same number again' } as never)}) as r`);
       await h.owner();
       expect(b).toMatchObject({ changed: true, restored: true, micro_id: a.micro_id });
       expect(await nMicro(tx)).toBe(n0);
-      expect((await tx`select status, name from cms.cms_micro_concepts where micro_id = ${a.micro_id}`)[0]).toEqual({ status: 'proposed', name: 'Adds the same number again' });
+      expect((await tx`select status, name, statement from cms.cms_micro_concepts where micro_id = ${a.micro_id}`)[0]).toEqual({ status: 'proposed', name: 'Adds the same number again', statement: 'Multiply both terms by the same number.' });
+      expect((await g3(tx, EQ, 'G2')).review_edits).toMatchObject({ name: 'Adds the same number again', statement: 'Multiply both terms by the same number.', example: 'x' });
       const acts = await tx`select action from cms.cms_reviews where target_id = ${a.micro_id} order by review_id`;
       expect(acts.map((x) => x.action)).toEqual(['create', 'edit_catalogue', 'restore']);
     });
@@ -658,6 +668,29 @@ describe('step 8 / 0075: merged records and questions', () => {
       await h.owner();
       expect(b).toMatchObject({ restored: true, spt_id: a.spt_id });
       expect((await tx`select status, rule from cms.cms_speed_traps where spt_id = ${a.spt_id}`)[0]).toEqual({ status: 'proposed', rule: 'Divide the denominators first.' });
+    });
+  });
+
+  it('0076: Edit on a rejected speed trap saves on the group only (the retired SPT keeps its text); Accept again restores the SPT with the edit', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup3(tx);
+      const t1 = await trapG(tx, EQ, 'T1');
+      await h.as();
+      const a = await one(tx, tx`select cms.cms_accept_trap_group(${t1.group_pk}, '{}'::jsonb) as r`);
+      await tx`select cms.cms_reject_discovery_group(${t1.group_pk}, null)`;
+      await h.owner();
+      const [s0] = await tx`select to_jsonb(s) j from cms.cms_speed_traps s where spt_id = ${a.spt_id}`;
+      await h.as();
+      const e = await one(tx, tx`select cms.cms_edit_discovery_group(${t1.group_pk}, ${tx.json({ rule: 'Check the denominators first.' } as never)}, null) as r`);
+      expect(e).toMatchObject({ changed: true, status: 'rejected', written_to: null });
+      await fails(tx, (sp) => sp`select cms.cms_edit_discovery_group(${t1.group_pk}, ${sp.json({ rule: '' } as never)}, null)`, /needs a scenario, a quick way and a rule/);
+      await h.owner();
+      expect((await tx`select to_jsonb(s) j from cms.cms_speed_traps s where spt_id = ${a.spt_id}`)[0]!.j).toEqual(s0!.j);
+      await h.as();
+      const b = await one(tx, tx`select cms.cms_accept_trap_group(${t1.group_pk}, '{}'::jsonb) as r`);
+      await h.owner();
+      expect(b).toMatchObject({ restored: true, spt_id: a.spt_id });
+      expect((await tx`select status, rule from cms.cms_speed_traps where spt_id = ${a.spt_id}`)[0]).toEqual({ status: 'proposed', rule: 'Check the denominators first.' });
     });
   });
 
