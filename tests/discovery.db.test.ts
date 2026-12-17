@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect } from '../scripts/lib/db.ts';
-import { checkRunAgainstDb, mergeChecks, readRun, writeRun } from '../scripts/lib/discovery.ts';
+import { checkRunAgainstDb, mergeChecks, readQuestions, readRun, writeQuestions, writeRun } from '../scripts/lib/discovery.ts';
 import { assertLocal, LOCAL_CMS_READER_URL, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
 
 assertLocal(LOCAL_SUPERUSER_URL);
@@ -398,6 +398,77 @@ describe('step 6 v1.5: items without a name or type; groups named and typed by t
       expect(made.map((m) => [m.name, m.type])).toEqual([['Adds the same number to both terms', 'misconception'], ['Simplest form in one step', 'shortcut']]);
       expect(b!.r.edited).toEqual({ name: { before: 'Simplest form needs the highest common factor', after: 'Simplest form in one step' },
         type: { before: 'hidden_rule', after: 'shortcut' } });
+    });
+  });
+});
+
+const FIX3 = join(import.meta.dirname, 'fixtures/discovery-run-3');
+const R3 = 'FIXTURE-DR-3';
+const g3 = async (tx: Tx, concept: string, gid: string) =>
+  (await tx`select * from cms.cms_discovery_groups where run_id = ${R3} and concept_id = ${concept} and kind = 'micro_concept' and group_id = ${gid}`)[0]!;
+const Q = (stem: string, correct = 'A') => ({ stem, options: { A: '4/10', B: '4/7', C: '3/6', D: '2/10' }, correct,
+  wrong_tags: Object.fromEntries(['A', 'B', 'C', 'D'].filter((l) => l !== correct).map((l) => [l, `slip ${l}`])), needs_picture: false, picture_description: '', problem: '' });
+const qFile = (rows: unknown[], runId = R3) => { const d = mkdtempSync(join(tmpdir(), 'dq-')); const f = join(d, 'questions.json');
+  writeFileSync(f, JSON.stringify({ run_id: runId, status: 'ok', prompt: { version: 'v1', sha256: 'abc' }, model: 'claude-sonnet-5-5', at: '2026-12-17T10:00:00Z', questions: rows }));
+  return readQuestions(f, runId); };
+
+describe('step 6 v1.6 / 0074: examples stay on the group; one question per accepted group', () => {
+  it('stores the v1.6 items (example, no sample) and the "use" item text in chosen; Accept does not copy the example into the micro-concept', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      const r = await writeRun(tx, readRun(FIX3), { gitCommit: null, reason: 'test' });
+      expect(r.inserted.groups).toBe(11);
+      const items = await tx`select payload from cms.cms_discovery_items where run_id = ${R3} and kind = 'micro_concept'`;
+      expect(items.every((i) => typeof i.payload.example === 'string' && !('sample' in i.payload))).toBe(true);
+      const g2 = await g3(tx, EQ, 'G2');
+      expect(g2.chosen).toMatchObject({ name: 'Adds the same number to both terms', type: 'misconception', from: 'B', use_index: 1, example: expect.stringContaining('Aman writes 2/5') });
+      expect(g2.question).toBeNull();
+      await h.as();
+      const [a] = await tx`select cms.cms_accept_discovery_group(${g2.group_pk}, '{}'::jsonb) as r`;
+      await h.owner();
+      const [m] = await tx`select to_jsonb(m) as j from cms.cms_micro_concepts m where micro_id = ${a!.r.micro_id}`;
+      expect(m!.j).toMatchObject({ name: 'Adds the same number to both terms', statement: g2.chosen.statement, type: 'misconception', status: 'proposed' });
+      expect(JSON.stringify(m!.j)).not.toContain('Aman writes');           // the example stays with the group
+      expect((await g3(tx, EQ, 'G2')).chosen.example).toBe(g2.chosen.example);
+    });
+  });
+
+  it('loads questions on accepted groups only (audited, one import row); a re-run writes nothing; pending groups, other runs and bad shapes are stopped', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup(tx);
+      await writeRun(tx, readRun(FIX3), { gitCommit: null, reason: 'test' });
+      const [ga, gb, gp] = [await g3(tx, EQ, 'G2'), await g3(tx, EQ, 'G3'), await g3(tx, EQ, 'G4')];
+      await h.as();
+      await tx`select cms.cms_accept_discovery_group(${ga.group_pk}, '{}'::jsonb)`;
+      await tx`select cms.cms_accept_discovery_group(${gb.group_pk}, '{}'::jsonb)`;
+      await h.owner();
+      const row = (g: typeof ga, stem: string, correct?: string) => ({ group_pk: Number(g.group_pk), group_id: g.group_id, concept_id: g.concept_id, question: Q(stem, correct), flags: [] as string[] });
+      const rev0 = await maxReview(tx);
+      const inp = qFile([row(ga, 'Which is equal to 2/5?'), { ...row(gb, 'Fill the box: 3/4 = ?/8', 'C'), flags: ['problem: check the example'] }]);
+      expect(inp.stops).toEqual([]);
+      const res = await writeQuestions(tx, inp, { gitCommit: null, reason: 'test', write: true });
+      expect(res).toMatchObject({ set: 2, skipped_has_question: 0, reviews: 2, stops: [] });
+      const q = (await g3(tx, EQ, 'G2')).question;
+      expect(q).toMatchObject({ stem: 'Which is equal to 2/5?', correct: 'A', prompt_version: 'v1', prompt_sha256: 'abc', model: 'claude-sonnet-5-5', written_at: '2026-12-17T10:00:00Z' });
+      expect((await g3(tx, EQ, 'G3')).question.flags).toEqual(['problem: check the example']);
+      const revs = await tx`select target_id, action, by_label, field_diff from cms.cms_reviews where review_id > ${rev0} order by review_id`;
+      expect(revs.map((x) => [x.action, x.by_label])).toEqual([['edit_catalogue', 'discovery:load-questions'], ['edit_catalogue', 'discovery:load-questions']]);
+      expect(revs[0]!.field_diff.question.before).toBeNull();
+      const [imp] = await tx`select kind, options from cms.cms_imports where import_id = ${res.importId}`;
+      expect(imp).toMatchObject({ kind: 'discovery', options: { run_id: R3, step: 'questions' } });
+      // re-run: nothing written
+      const again = await writeQuestions(tx, inp, { gitCommit: null, reason: 'test', write: true });
+      expect(again).toMatchObject({ set: 0, skipped_has_question: 2, reviews: 0, importId: null });
+      expect(await maxReview(tx)).toBe(rev0 + 2);
+      // a pending group, a group of another run
+      const g1r1 = await group(tx, EQ, 'micro_concept', 'G1');
+      const bad = await writeQuestions(tx, qFile([row(gp, 'x?'), { ...row(g1r1, 'y?'), group_id: g1r1.group_id }]), { gitCommit: null, reason: 'test', write: true });
+      expect(bad.stops.join('\n')).toMatch(/status pending \(only accepted groups get a question\)[\s\S]*belongs to run FIXTURE-DR-1/);
+      expect(bad.set).toBe(0);
+      expect((await g3(tx, EQ, 'G4')).question).toBeNull();
+      // the table check and the file check
+      await fails(tx, (sp) => sp`update cms.cms_discovery_groups set question = '[]'::jsonb where group_pk = ${gp.group_pk}`, /cms_discovery_groups_question_object/);
+      expect(qFile([{ ...row(gp, 'z?'), question: { ...Q('z?'), wrong_tags: {} } }]).stops[0]).toContain('no tag for wrong option(s) B, C, D');
     });
   });
 });

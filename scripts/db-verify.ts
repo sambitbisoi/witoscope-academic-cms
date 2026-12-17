@@ -336,6 +336,23 @@ try {
       check('discovery duplicate flags (0073): each points to a group of the same run and kind under another concept; the owner is one of the two; superseded runs name a live run',
         dx!.bad_flags === 0 && dx!.bad_superseded === 0, `${dx!.flagged} flagged groups, ${dx!.bad_flags} bad flags, ${dx!.bad_superseded} bad superseded runs`);
     }
+    const [has74] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_discovery_groups' and column_name = 'question'`;
+    if (has74!.n) {
+      const [qx] = await sql`select count(*) filter (where question is not null)::int as n,
+          count(*) filter (where question is not null and (status <> 'accepted' or kind <> 'micro_concept'))::int as not_accepted,
+          count(*) filter (where question is not null and not (
+              jsonb_typeof(question) = 'object' and coalesce(btrim(question ->> 'stem'), '') <> ''
+              and jsonb_typeof(question -> 'options') = 'object'
+              and (select array_agg(k order by k) from jsonb_object_keys(question -> 'options') k) = array['A', 'B', 'C', 'D']
+              and (select bool_and(coalesce(btrim(v), '') <> '') from jsonb_each_text(question -> 'options') x(k, v))
+              and question ->> 'correct' in ('A', 'B', 'C', 'D')
+              and jsonb_typeof(question -> 'wrong_tags') = 'object'
+              and (select bool_and(coalesce(btrim(question -> 'wrong_tags' ->> l), '') <> '') from unnest(array['A', 'B', 'C', 'D']) l where l <> question ->> 'correct')
+          ))::int as bad_shape
+        from cms.cms_discovery_groups`;
+      check('discovery questions (0074): only on accepted micro-concept groups; each has a stem, options A to D, a correct letter and a tag on every wrong option',
+        qx!.not_accepted === 0 && qx!.bad_shape === 0, `${qx!.n} questions, ${qx!.not_accepted} on groups not accepted, ${qx!.bad_shape} with a bad shape`);
+    }
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

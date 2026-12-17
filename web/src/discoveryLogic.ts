@@ -1,5 +1,7 @@
 // Micro-concepts build step 5 (16 Dec 2026): pure logic of the Discovery review screen (filters, labels, route, samples).
 // Step 6 (0073): the possible-duplicate flags (dup_of), their filter and jump link, and superseded runs hidden by default.
+// Step 6 design v1.6 (17 Dec 2026): items carry a worked example (no sample); the merge picks one item ("use") whose text the
+// group keeps. examplesOf gives each model's example side by side; 0074 adds the written question per accepted group.
 
 export type DiscTab = 'micro' | 'traps';
 /** group: the group_pk to scroll to (the possible-duplicate jump link); only in the hash when set. */
@@ -58,7 +60,12 @@ export interface DiscGroup { group_pk: number; run_id: string; concept_id: strin
   related_micro_id: string | null; link_strength: 'mapped' | 'partial' | null; reason: string | null; status: string; edited: Record<string, unknown> | null;
   decided_at: string | null; note: string | null; result_micro_id: string | null; result_spt_id: string | null;
   /** 0073: NULL = the run had no duplicate check; [] = checked, no flag */
-  dup_of?: DupFlag[] | null }
+  dup_of?: DupFlag[] | null;
+  /** 0074: the question written after review (accepted groups only); NULL / absent = none yet */
+  question?: GroupQuestion | null }
+/** 0074: a group's written question (questions-prompt.md v1): options A to D, the correct letter, a tag on every wrong option. */
+export interface GroupQuestion { stem: string; options: Record<string, string>; correct: string; wrong_tags: Record<string, string>; needs_picture?: boolean;
+  picture_description?: string; problem?: string; flags?: string[]; model?: string; prompt_version?: string; written_at?: string }
 export interface DupFlag { group_pk: number | null; group_id: string; concept_id: string; reason: string; suggested_owner: string }
 
 export interface DiscFilters { source: string; type: string; ceiling: string; pending: boolean; possible: boolean; existing: boolean; dup: boolean }
@@ -90,6 +97,19 @@ export function samplesOf(g: DiscGroup, items: DiscItem[]): { model: 'claude' | 
     .sort((a, b) => Number(a.model === 'gemini') - Number(b.model === 'gemini') || a.idx - b.idx)
     .map((i) => ({ model: i.model, idx: i.idx, sample: (i.payload.sample as Sample) ?? null, flags: i.flags ?? [] }));
 }
+/** v1.6: each model's worked example for the group (Claude's first); used = the item the merge chose ("use"), whose text the group keeps. */
+export interface ExampleRow { model: 'claude' | 'gemini'; idx: number; example: string; needs_picture: boolean; flags: string[]; used: boolean }
+export function examplesOf(g: DiscGroup, items: DiscItem[]): ExampleRow[] {
+  const by = new Map(items.map((i) => [i.item_id, i]));
+  const from = g.chosen.from as string | undefined, useIdx = g.chosen.use_index as number | undefined;
+  return g.items.map((r) => ({ r, i: by.get(r.item_id) })).filter((x): x is { r: DiscGroup['items'][number]; i: DiscItem } => !!x.i && typeof x.i.payload.example === 'string')
+    .sort((a, b) => Number(a.i.model === 'gemini') - Number(b.i.model === 'gemini') || a.i.idx - b.i.idx)
+    .map(({ r, i }) => ({ model: i.model, idx: i.idx, example: String(i.payload.example), needs_picture: i.payload.needs_picture === true, flags: i.flags ?? [],
+      used: from != null ? r.list === from && r.index === useIdx : String(i.payload.example) === String(g.chosen.example ?? '') }));
+}
+/** The question's options with the correct one marked and the tag of each wrong one. */
+export const questionOptions = (q: GroupQuestion | null | undefined): SampleOption[] =>
+  q ? sampleOptions({ options: q.options, correct: q.correct, wrong_tags: q.wrong_tags }) : [];
 /** v1.5: the discovery models wrote no name and no type, so the group's name and type come from the merge. */
 export function namedByMerge(g: DiscGroup, items: DiscItem[]): boolean {
   const own = items.filter((i) => g.item_ids.includes(i.item_id));

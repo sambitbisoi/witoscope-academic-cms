@@ -3,10 +3,12 @@
 // name and type from the merge (fixture run 2 is a v1.5 run).
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { discHash, dupFlags, dupText, editsOf, groupMatches, linkText, namedByMerge, NO_DISC_FILTERS, outcomeText, over12, parseDiscRoute, sampleOptions, samplesOf, sortGroups, visibleRuns,
+import { discHash, dupFlags, dupText, editsOf, examplesOf, groupMatches, questionOptions, linkText, namedByMerge, NO_DISC_FILTERS, outcomeText, over12, parseDiscRoute, sampleOptions, samplesOf, sortGroups, visibleRuns,
   type DiscConcept, type DiscGroup, type DiscItem, type DiscRun } from '../web/src/discoveryLogic.ts';
 import { parseRoute } from '../web/src/logic.ts';
-import { classRange, dupChecks, dupOf, groupChosen, mergeChecks, readRun, type MergeFile } from '../scripts/lib/discovery.ts';
+import { classRange, dupChecks, dupOf, groupChosen, mergeChecks, questionShape, readQuestions, readRun, type MergeFile } from '../scripts/lib/discovery.ts';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const g = (o: Partial<DiscGroup>): DiscGroup => ({ group_pk: 1, run_id: 'R1', concept_id: 'C1', kind: 'micro_concept', group_id: 'G1', source: 'both',
   chosen: { name: 'n', statement: 's', type: 'misconception', ceiling: 'Simple' }, items: [], item_ids: [], possible_match: [], existing_match_micro_id: null,
@@ -156,5 +158,55 @@ describe('step 6 v1.5: compact samples and the name and type from the merge', ()
     expect(namedByMerge(g({ item_ids: [1, 2] }), [it2(1, { statement: 's', is_base_skill: false }), it2(2, { statement: 't' })])).toBe(true);
     expect(namedByMerge(g({ item_ids: [1] }), [it2(1, { name: 'n', type: 'slip', statement: 's' })])).toBe(false);
     expect(namedByMerge(g({ item_ids: [] }), [])).toBe(false);
+  });
+});
+
+describe('step 6 v1.6 / merge v4: examples, "use", the written question', () => {
+  const FIX3 = join(import.meta.dirname, 'fixtures/discovery-run-3');
+  it('the v1.6 run passes: items carry statement and example (no sample, no failure); chosen is copied from the "use" item', () => {
+    const r = readRun(FIX3);
+    expect(r.stops).toEqual([]);
+    const items = r.answers.claude!.concepts.flatMap((c) => c.micro_concepts);
+    expect(items.every((i) => typeof i.example === 'string' && !('sample' in i) && !('failure' in i) && !('name' in i))).toBe(true);
+    const g2 = r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!.groups[1]!;
+    expect(g2.use).toEqual({ list: 'B', index: 1 });
+    const b1 = r.answers.gemini!.concepts.find((c) => c.concept_id === 'G4-FRC-C1')!.micro_concepts[1]!;
+    for (const k of ['statement', 'example', 'ceiling', 'ceiling_reason', 'needs_picture']) expect(g2.chosen[k]).toEqual(b1[k]);
+  });
+  it('merge v4 checks: "use" outside the group, text not from the "use" item (even if another grouped item has it) are stopped', () => {
+    const r = readRun(FIX3);
+    const m = structuredClone(r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!) as MergeFile;
+    const a1 = r.answers.claude!.concepts.find((c) => c.concept_id === 'G4-FRC-C1')!.micro_concepts[1]!;
+    m.groups[1]!.chosen = { ...m.groups[1]!.chosen, example: a1.example };         // A1 is in the group, but "use" is B1
+    m.groups[2]!.use = { list: 'B', index: 0 };                                     // G3 holds only A2
+    const out = mergeChecks(m, r.answers).join('\n');
+    expect(out).toContain('group G2: chosen example is not copied from the "use" item B1');
+    expect(out).toContain('group G3: "use" B0 is not one of the group\'s items');
+  });
+  it('examples side by side, Claude first, the kept one marked; questions: options with the correct one and the wrong tags', () => {
+    const it3 = (id: number, model: 'claude' | 'gemini', idx: number, example: string): DiscItem => ({ item_id: id, concept_id: 'C1', model, kind: 'micro_concept', idx,
+      payload: { statement: 's', example, needs_picture: model === 'gemini' }, flags: model === 'claude' ? ['arithmetic: x'] : [] });
+    const grp = g({ items: [{ list: 'B', model: 'gemini', index: 1, item_id: 2 }, { list: 'A', model: 'claude', index: 1, item_id: 1 }], item_ids: [2, 1],
+      chosen: { name: 'n', statement: 's', type: 'misconception', example: 'G ex', from: 'B', use_index: 1 } });
+    expect(examplesOf(grp, [it3(1, 'claude', 1, 'C ex'), it3(2, 'gemini', 1, 'G ex')])).toEqual([
+      { model: 'claude', idx: 1, example: 'C ex', needs_picture: false, flags: ['arithmetic: x'], used: false },
+      { model: 'gemini', idx: 1, example: 'G ex', needs_picture: true, flags: [], used: true }]);
+    expect(examplesOf(g({ item_ids: [1], items: [{ list: 'A', model: 'claude', index: 0, item_id: 1 }] }), [{ ...it3(1, 'claude', 0, 'x'), payload: { sample: {} } }])).toEqual([]);   // v1.5 items: none
+    expect(questionOptions({ stem: 'q', options: { A: '1', B: '2', C: '3', D: '4' }, correct: 'C', wrong_tags: { A: 'a', B: 'b', D: 'd' } }).map((o) => [o.letter, o.correct, o.tag]))
+      .toEqual([['A', false, 'a'], ['B', false, 'b'], ['C', true, null], ['D', false, 'd']]);
+    expect(questionOptions(null)).toEqual([]);
+  });
+  it('question file checks: shape (four options, distinct, a correct letter, a tag on each wrong option), run id, duplicates', () => {
+    const good = { stem: 'Which is equal to 1/2?', options: { A: '2/4', B: '2/3', C: '1/3', D: '3/4' }, correct: 'A', wrong_tags: { B: 'adds 1 to both', C: 'top only', D: 'swaps' } };
+    expect(questionShape(good)).toEqual([]);
+    expect(questionShape({ ...good, options: { ...good.options, D: '2/4' } })).toEqual(['two options are the same']);
+    expect(questionShape({ ...good, correct: 'E' })[0]).toContain('correct must be a letter');
+    expect(questionShape({ ...good, wrong_tags: { B: 'x' } })).toEqual(['no tag for wrong option(s) C, D']);
+    expect(questionShape([])).toEqual(['not an object']);
+    const d = mkdtempSync(join(tmpdir(), 'q-'));
+    const f = join(d, 'questions.json');
+    const row = { group_pk: 5, group_id: 'G2', concept_id: 'C1', question: good, flags: [] };
+    writeFileSync(f, JSON.stringify({ run_id: 'R1', status: 'ok', prompt: { version: 'v1', sha256: 'x' }, model: 'm', questions: [row, row] }));
+    expect(readQuestions(f, 'R2').stops.join('\n')).toMatch(/run_id R1 is not R2[\s\S]*appears twice/);
   });
 });

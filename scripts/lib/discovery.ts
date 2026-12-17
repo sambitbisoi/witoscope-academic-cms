@@ -13,6 +13,13 @@
 // pass-1 items carry is_base_skill and a compact sample); the merge (merge-prompt.md v3) names and types every group. The
 // name and type are read from the merge output (chosen.name / chosen.type, else the group's own name / type), never from
 // the model items, and are checked here (a name of at most 12 words, a valid type, exactly one base skill per concept).
+// Step 6 design v1.6 / merge v4 (Sambit, 17 Dec 2026): pass-1 items carry statement, example, needs_picture, ceiling (+reason)
+// and combines (no sample, no failure). The merge returns grouping, "use" (the item whose text is kept), name, type and the
+// matches; the Mac script copies statement, example, ceiling, ceiling_reason, combines and needs_picture from the "use" item
+// into chosen. Here: "use" must be one of the group's items and chosen must equal that item on each copied field. Runs
+// without "use" (v1.5) are still checked the old way (each chosen field equals some grouped item). The example stays with
+// the group (chosen jsonb); Accept does not copy it into the micro-concept. 0074 adds the written question per group
+// (cms_discovery_groups.question, loaded later by npm run discovery:load-questions; this loader never writes it).
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,7 +30,8 @@ export const BY_LABEL = 'discovery:load';
 export const MICRO_TYPES = ['base_skill', 'misconception', 'hidden_rule', 'question_pattern', 'slip', 'shortcut'] as const;
 export const CEILINGS = ['Simple', 'Medium', 'Complex', 'Achiever'] as const;
 export const SOURCES = ['both', 'claude_only', 'gemini_only'] as const;
-const MICRO_COPIED = ['statement', 'failure', 'ceiling'] as const;   // merge v3: copied exactly from a grouped item (name and type are the merge's own)
+const MICRO_COPIED = ['statement', 'failure', 'ceiling'] as const;   // merge v3 (no "use"): copied exactly from a grouped item (name and type are the merge's own)
+const MICRO_COPIED_V4 = ['statement', 'example', 'ceiling', 'ceiling_reason', 'combines', 'needs_picture'] as const;   // merge v4: copied by the script from the "use" item
 const TRAP_TEXT = ['scenario', 'clue', 'lengthy_way', 'quick_way', 'holds_when', 'example', 'rule'] as const;
 
 // ---------------------------------------------------------------- export
@@ -60,7 +68,7 @@ export interface ModelAnswer { model: 'claude' | 'gemini'; model_id?: string; st
   concepts: { concept_id: string; micro_concepts: Record<string, unknown>[]; speed_traps: Record<string, unknown>[] }[];
   flags?: Record<string, { kind: string; index: number | null; flag: string }[]> }
 export interface GroupRef { list: 'A' | 'B'; index: number }
-export interface MergeGroup { group_id: string; source: string; chosen: Record<string, unknown>; items: GroupRef[]; possible_match?: { group_id: string; reason: string }[];
+export interface MergeGroup { group_id: string; source: string; chosen: Record<string, unknown>; items: GroupRef[]; use?: GroupRef; possible_match?: { group_id: string; reason: string }[];
   existing_match?: { micro_id: string; confidence: string; reason: string } | null; reason?: string; name?: string; type?: string }
 export interface MergeTrapGroup { group_id: string; source: string; chosen: Record<string, unknown>; items: GroupRef[]; related_micro_id: string | null; link_strength: string | null;
   reason?: string; possible_match?: { group_id: string; reason: string }[] }
@@ -145,11 +153,16 @@ export function mergeChecks(m: MergeFile, answers: RunInput['answers']): string[
         if (seen.has(k)) out.push(`item ${k} is in ${seen.get(k)} and ${g.group_id}`);
         seen.set(k, g.group_id);
       }
-      const grouped = g.items.map((i) => listOf(answers, m.concept_id, i.list, kind)[i.index]).filter(Boolean) as Record<string, unknown>[];
-      for (const f of fields) {
+      let grouped = g.items.map((i) => listOf(answers, m.concept_id, i.list, kind)[i.index]).filter(Boolean) as Record<string, unknown>[];
+      const use = (g as MergeGroup).use;
+      if (use) {   // merge v4: the text comes from the "use" item only
+        if (!g.items.some((i) => i.list === use.list && i.index === use.index)) { out.push(`${label} ${g.group_id}: "use" ${use.list}${use.index} is not one of the group's items`); continue; }
+        grouped = [listOf(answers, m.concept_id, use.list, kind)[use.index]].filter(Boolean) as Record<string, unknown>[];
+      }
+      for (const f of use ? MICRO_COPIED_V4 : fields) {
         const v = g.chosen?.[f];
         if (v === undefined || v === null || v === '') continue;
-        if (!grouped.some((it) => JSON.stringify(it[f]) === JSON.stringify(v))) out.push(`${label} ${g.group_id}: chosen ${f} is not copied from a grouped item`);
+        if (!grouped.some((it) => JSON.stringify(it[f]) === JSON.stringify(v))) out.push(`${label} ${g.group_id}: chosen ${f} is not copied from ${use ? `the "use" item ${use.list}${use.index}` : 'a grouped item'}`);
       }
     }
     for (const list of ['A', 'B'] as const) {
@@ -383,3 +396,101 @@ export async function writeRun(tx: Tx, inp: RunInput, o: { gitCommit: string | n
 }
 
 export const readRunJson = readJson;
+
+// ---------------------------------------------------------------- question step (0074; design v1.6, Sambit 17 Dec 2026)
+// questions.py writes runs/<run id>/questions/questions.json after Sambit's review, for accepted groups only:
+//   {run_id, status, prompt: {version, sha256}, model, questions: [{group_pk, group_id, concept_id, question: {stem, options,
+//    correct, wrong_tags, needs_picture, picture_description, problem}, flags, call}], missing, failures, call_flags}
+// npm run discovery:load-questions stores each question in cms_discovery_groups.question, only where it is still NULL, the
+// group is an accepted micro-concept group of that run and its group id and concept match. Re-running writes nothing.
+export const QUESTIONS_BY_LABEL = 'discovery:load-questions';
+export const LETTERS = ['A', 'B', 'C', 'D'] as const;
+export interface QuestionBody { stem: string; options: Record<string, string>; correct: string; wrong_tags: Record<string, string>;
+  needs_picture?: boolean; picture_description?: string; problem?: string }
+export interface QuestionRow { group_pk: number; group_id: string; concept_id: string; question: QuestionBody; flags?: string[]; call?: string }
+export interface QuestionsFile { run_id: string; status: string; prompt: { version: string; sha256: string }; model: string; at?: string; questions: QuestionRow[] }
+export interface QuestionsInput { file: string; data: QuestionsFile; hash: string; stops: string[]; warnings: string[] }
+
+/** The shape every stored question must have (also checked by db:verify). Returns the problems. */
+export function questionShape(q: unknown): string[] {
+  const out: string[] = [];
+  const o = (q ?? {}) as Record<string, unknown>;
+  if (typeof q !== 'object' || q === null || Array.isArray(q)) return ['not an object'];
+  if (!String(o.stem ?? '').trim()) out.push('no stem');
+  const opts = (o.options ?? {}) as Record<string, unknown>;
+  const keys = Object.keys(opts).sort();
+  if (keys.join() !== LETTERS.join() || LETTERS.some((k) => !String(opts[k] ?? '').trim())) out.push('needs exactly four options A to D');
+  else if (new Set(LETTERS.map((k) => String(opts[k]).trim().toLowerCase())).size < 4) out.push('two options are the same');
+  if (!LETTERS.includes(o.correct as never)) out.push(`correct must be a letter A to D (got ${JSON.stringify(o.correct)})`);
+  else {
+    const tags = (o.wrong_tags ?? {}) as Record<string, unknown>;
+    const miss = LETTERS.filter((k) => k !== o.correct && !String(tags[k] ?? '').trim());
+    if (miss.length) out.push(`no tag for wrong option(s) ${miss.join(', ')}`);
+  }
+  return out;
+}
+
+export function readQuestions(file: string, runId: string): QuestionsInput {
+  const text = readFileSync(file, 'utf8');
+  const data = JSON.parse(text) as QuestionsFile;
+  const stops: string[] = [], warnings: string[] = [];
+  if (data.run_id !== runId) stops.push(`${file}: run_id ${data.run_id} is not ${runId}`);
+  if (!Array.isArray(data.questions)) stops.push(`${file}: no questions list`);
+  if (!data.prompt?.version || !data.prompt?.sha256) stops.push(`${file}: no prompt version / sha256`);
+  if (data.status !== 'ok') warnings.push(`${file}: status ${data.status} (some groups have no question yet; those stay without one)`);
+  const seen = new Set<number>();
+  for (const r of data.questions ?? []) {
+    const k = `${r.concept_id}/${r.group_id} (group ${r.group_pk})`;
+    if (!Number.isInteger(r.group_pk)) stops.push(`${k}: no group_pk`);
+    if (seen.has(r.group_pk)) stops.push(`${k}: appears twice`);
+    seen.add(r.group_pk);
+    for (const p of questionShape(r.question)) stops.push(`${k}: ${p}`);
+  }
+  return { file, data, hash: createHash('sha256').update(text).digest('hex'), stops, warnings };
+}
+
+export interface QuestionsResult { set: number; skipped_has_question: number; reviews: number; importId: number | null; stops: string[] }
+
+/** Checks against the CMS and the write, inside the caller's transaction. With stops nothing is written. */
+export async function writeQuestions(tx: Tx, inp: QuestionsInput, o: { gitCommit: string | null; reason: string; write: boolean }): Promise<QuestionsResult> {
+  const res: QuestionsResult = { set: 0, skipped_has_question: 0, reviews: 0, importId: null, stops: [] };
+  const runId = inp.data.run_id;
+  const pks = inp.data.questions.map((r) => r.group_pk);
+  const rows = pks.length ? await tx`select group_pk::int as group_pk, run_id, concept_id, kind, group_id, status, question is not null as has_q
+      from cms.cms_discovery_groups where group_pk = any(${pks})` : [];
+  const by = new Map(rows.map((r) => [Number(r.group_pk), r]));
+  const todo: QuestionRow[] = [];
+  for (const r of inp.data.questions) {
+    const g = by.get(r.group_pk);
+    const k = `${r.concept_id}/${r.group_id} (group ${r.group_pk})`;
+    if (!g) { res.stops.push(`${k}: no such group`); continue; }
+    if (g.run_id !== runId) res.stops.push(`${k}: belongs to run ${g.run_id}`);
+    if (g.kind !== 'micro_concept') res.stops.push(`${k}: not a micro-concept group`);
+    if (g.group_id !== r.group_id || g.concept_id !== r.concept_id) res.stops.push(`${k}: the CMS has ${g.concept_id}/${g.group_id}`);
+    if (g.status !== 'accepted') res.stops.push(`${k}: status ${g.status} (only accepted groups get a question)`);
+    if (g.has_q) { res.skipped_has_question += 1; continue; }
+    todo.push(r);
+  }
+  if (res.stops.length || !o.write || !todo.length) return res;
+  const at = inp.data.at ?? new Date().toISOString();
+  const payload = todo.map((r) => ({ group_pk: r.group_pk, id: `${runId} · ${r.concept_id} · ${r.group_id}`,
+    q: { stem: r.question.stem, options: r.question.options, correct: r.question.correct, wrong_tags: r.question.wrong_tags,
+      needs_picture: !!r.question.needs_picture, picture_description: r.question.picture_description ?? '', problem: (r.question.problem ?? '').trim(),
+      flags: r.flags ?? [], model: inp.data.model, prompt_version: inp.data.prompt.version, prompt_sha256: inp.data.prompt.sha256, written_at: at } }));
+  const [imp] = await tx`insert into cms.cms_imports (kind, file_path, git_commit, file_hash, options, finished_at, result, counts)
+    values ('discovery', ${inp.file}, ${o.gitCommit}, ${inp.hash}, ${tx.json({ run_id: runId, what: o.reason, step: 'questions' } as never)}, now(), 'ok',
+            ${tx.json({ questions: todo.length, skipped_has_question: res.skipped_has_question, flagged: todo.filter((r) => r.flags?.length).length } as never)})
+    returning import_id`;
+  res.importId = Number(imp!.import_id);
+  const upd = await tx`update cms.cms_discovery_groups g set question = x.q
+      from jsonb_to_recordset(${tx.json(payload as never)}) as x(group_pk bigint, q jsonb)
+     where g.group_pk = x.group_pk and g.question is null and g.status = 'accepted' and g.run_id = ${runId} returning g.group_pk::int as group_pk`;
+  res.set = upd.length;
+  const done = new Set(upd.map((r) => Number(r.group_pk)));
+  const a = done.size ? await tx`insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_label, import_id)
+      select 'catalogue', 'cms_discovery_groups', x.id, 'edit_catalogue', ${o.reason}, x.d, ${QUESTIONS_BY_LABEL}, ${res.importId}
+        from jsonb_to_recordset(${tx.json(payload.filter((p) => done.has(p.group_pk)).map((p) => ({ id: p.id, d: { question: { before: null, after: p.q } } })) as never)})
+             as x(id text, d jsonb) returning review_id` : [];
+  res.reviews = a.length;
+  return res;
+}

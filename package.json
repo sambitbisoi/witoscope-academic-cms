@@ -52,7 +52,9 @@
     "grammar:concepts": "tsx scripts/grammar-concepts.ts",
     "import:micro-concepts": "tsx scripts/import-micro-concepts.ts",
     "discovery:export-concepts": "tsx scripts/discovery-export.ts",
-    "discovery:load": "tsx scripts/discovery-load.ts"
+    "discovery:load": "tsx scripts/discovery-load.ts",
+    "discovery:export-accepted": "tsx scripts/discovery-export-accepted.ts",
+    "discovery:load-questions": "tsx scripts/discovery-load-questions.ts"
   },
   "devDependencies": {
     "@types/node": "22.9.0",

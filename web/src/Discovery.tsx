@@ -8,12 +8,15 @@
 // Step 6 (0073): a "Possible duplicate" badge on a group the cross-concept duplicate check flagged (the other concept and
 // group, the reason, the suggested owner, a link that jumps to the other group), a "Possible duplicate" filter, and
 // superseded runs hidden from the run list unless "Show superseded runs" is ticked. No new action.
+// Step 6 design v1.6 (17 Dec 2026): each model's worked example side by side (the one the merge kept is marked "kept"),
+// a Needs-picture row, the Failure row only for older runs, and after the question step (0074) the written question with
+// the correct option marked and the tag on each wrong option. Groups without a question show none. No new action.
 import { useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
 import { acceptExisting, acceptGroup, acceptTrap, conceptMicros, discConcepts, discGroups, discGroupsByPk, discItems, discRuns, rejectGroup, type ConceptMicro } from './discoveryApi';
 import { anyDiscFilter, discHash, dupFlags, dupText, editsOf, GROUP_STATUS_LABEL, groupMatches, linkText, MAX_MICRO, NO_DISC_FILTERS, outcomeText, over12, RUN_STATUS_LABEL,
-  namedByMerge, sampleOptions, samplesOf, sortGroups, SOURCE_LABEL, trapItemsOf, visibleRuns, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem,
-  type DiscRoute, type DiscRun, type DupFlag, type Sample } from './discoveryLogic';
+  examplesOf, namedByMerge, questionOptions, sampleOptions, samplesOf, sortGroups, SOURCE_LABEL, trapItemsOf, visibleRuns, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem,
+  type DiscRoute, type DiscRun, type DupFlag, type ExampleRow, type GroupQuestion, type Sample } from './discoveryLogic';
 import { TYPE_LABEL } from './microLogic';
 
 const go = (r: Partial<DiscRoute>) => { location.hash = discHash(r); };
@@ -249,7 +252,8 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onChang
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const samples = samplesOf(g, items);
+  const examples = examplesOf(g, items);
+  const samples = examples.length ? [] : samplesOf(g, items);
   const byMerge = namedByMerge(g, items);
   const pending = g.status === 'pending';
   const act = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(null); try { await fn(); onChanged(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
@@ -271,9 +275,10 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onChang
       </div>
       <p className="micro-statement">{c.statement}</p>
       <dl className="kv small disc-kv">
-        <dt>Failure</dt><dd>{c.failure ?? '—'}</dd>
+        {c.failure && <><dt>Failure</dt><dd>{c.failure}</dd></>}
         <dt>Ceiling</dt><dd>{c.ceiling ?? '—'}{c.ceiling_reason ? ` — ${c.ceiling_reason}` : ''}</dd>
         {combines.length > 0 && <><dt>Combines</dt><dd>{combines.join('; ')}</dd></>}
+        {'needs_picture' in g.chosen && <><dt>Needs picture</dt><dd>{g.chosen.needs_picture === true ? 'Yes' : 'No'}</dd></>}
         {g.reason && <><dt>Grouped because</dt><dd className="muted">{g.reason}</dd></>}
         {g.possible_match?.length > 0 && <><dt>Possible match</dt><dd>{g.possible_match.map((p) => {
           const o = all.find((x) => x.kind === g.kind && x.group_id === p.group_id);
@@ -285,9 +290,13 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onChang
           {g.existing_match?.confidence && <span className="tag same">{g.existing_match.confidence}</span>}{g.existing_match?.reason && <span className="muted"> — {g.existing_match.reason}</span>}</dd></>}
         <DupRows g={g} ctx={dup} tab="micro" />
       </dl>
-      <div className={`disc-samples n${samples.length}`}>
+      {examples.length > 0 && <div className={`disc-samples n${examples.length}`}>
+        {examples.map((x) => <ExampleBox key={`${x.model}${x.idx}`} x={x} />)}
+      </div>}
+      {samples.length > 0 && <div className={`disc-samples n${samples.length}`}>
         {samples.map((s) => <SampleBox key={`${s.model}${s.idx}`} model={s.model} idx={s.idx} s={s.sample} flags={s.flags} />)}
-      </div>
+      </div>}
+      {g.question && <QuestionBox q={g.question} />}
       {err && <p className="error small">{err}</p>}
       {!pending && <p className="small disc-outcome">{outcomeText(g)}{g.edited && <span className="muted"> (edited: {Object.keys(g.edited).join(', ')})</span>}
         {g.decided_at && <span className="muted"> · {new Date(g.decided_at).toLocaleString()}</span>}</p>}
@@ -320,6 +329,34 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onChang
         </div>
       )}
     </section>
+  );
+}
+
+function ExampleBox({ x }: { x: ExampleRow }) {
+  return (
+    <div className={`disc-sample ${x.model}`}>
+      <div className="small muted disc-sample-head">{x.model === 'claude' ? "Claude's example" : "Gemini's example"} <span className="mono">#{x.idx}</span>
+        {x.used && <span className="tag same disc-kept" title="The merge kept this item's statement, example and ceiling for the group.">kept</span>}</div>
+      <p className="disc-example">{x.example}</p>
+      {x.needs_picture && <div className="small disc-pic"><strong>Needs a picture</strong></div>}
+      {x.flags.length > 0 && <div className="small disc-flags">{x.flags.map((f, i) => <div key={i}>⚑ {f}</div>)}</div>}
+    </div>
+  );
+}
+
+function QuestionBox({ q }: { q: GroupQuestion }) {
+  const opts = questionOptions(q);
+  return (
+    <div className="disc-question">
+      <div className="small muted disc-sample-head">Written question{q.model && <> · {q.model}</>}{q.prompt_version && <> · prompt {q.prompt_version}</>}</div>
+      <p className="disc-stem">{q.stem}</p>
+      <ul className="plain disc-opts small">{opts.map((o) => (
+        <li key={o.letter} className={o.correct ? 'correct' : ''}><span className="mono disc-letter">{o.letter}</span> {o.text}
+          {o.correct ? <span className="disc-ok"> ✓ correct</span> : o.tag && <span className="muted disc-tag"> — {o.tag}</span>}</li>))}</ul>
+      {q.needs_picture && <div className="small disc-pic"><strong>Picture:</strong> {q.picture_description || <span className="error">no description</span>}</div>}
+      {q.problem && <div className="small disc-flags">⚑ Problem: {q.problem}</div>}
+      {(q.flags ?? []).filter((f) => !f.startsWith('problem:')).map((f, i) => <div key={i} className="small disc-flags">⚑ {f}</div>)}
+    </div>
   );
 }
 

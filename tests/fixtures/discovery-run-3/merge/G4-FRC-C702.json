@@ -1,0 +1,121 @@
+{
+ "concept_id": "G4-FRC-C702",
+ "groups": [
+  {
+   "group_id": "G1",
+   "source": "both",
+   "use": {
+    "list": "A",
+    "index": 0
+   },
+   "name": "Plain case: Comparing unit fractions",
+   "type": "base_skill",
+   "items": [
+    {
+     "list": "A",
+     "index": 0
+    },
+    {
+     "list": "B",
+     "index": 0
+    }
+   ],
+   "possible_match": [],
+   "existing_match": {
+    "micro_id": "MCR-9811",
+    "confidence": "high",
+    "reason": "Plain case."
+   },
+   "reason": "Base skill in both.",
+   "chosen": {
+    "statement": "Know how to compare two unit fractions by looking at their denominators.",
+    "example": "Which is bigger, 1/3 or 1/5? A whole cut into 3 parts has bigger parts than a whole cut into 5 parts, so 1/3 is bigger.",
+    "ceiling": "Simple",
+    "ceiling_reason": "A direct comparison.",
+    "needs_picture": false,
+    "name": "Plain case: Comparing unit fractions",
+    "type": "base_skill",
+    "from": "A",
+    "use_index": 0
+   }
+  },
+  {
+   "group_id": "G2",
+   "source": "both",
+   "use": {
+    "list": "B",
+    "index": 1
+   },
+   "name": "Bigger denominator read as bigger fraction",
+   "type": "misconception",
+   "items": [
+    {
+     "list": "A",
+     "index": 1
+    },
+    {
+     "list": "B",
+     "index": 1
+    }
+   ],
+   "possible_match": [],
+   "existing_match": null,
+   "reason": "Same misconception.",
+   "chosen": {
+    "statement": "With the same numerator, more parts means smaller parts: the bigger denominator gives the smaller fraction.",
+    "example": "Which is greater: 1/9 or 1/7? The answer is 1/7. The typical wrong answer is 1/9: the child compares 9 and 7 as whole numbers.",
+    "ceiling": "Simple",
+    "ceiling_reason": "Single comparison.",
+    "needs_picture": false,
+    "name": "Bigger denominator read as bigger fraction",
+    "type": "misconception",
+    "from": "B",
+    "use_index": 1
+   }
+  },
+  {
+   "group_id": "G3",
+   "source": "gemini_only",
+   "use": {
+    "list": "B",
+    "index": 2
+   },
+   "name": "Comparing parts of different wholes",
+   "type": "hidden_rule",
+   "items": [
+    {
+     "list": "B",
+     "index": 2
+    }
+   ],
+   "possible_match": [],
+   "existing_match": null,
+   "reason": "Only in B.",
+   "chosen": {
+    "statement": "Compare unit fractions only when they are parts of the same whole or of equal wholes.",
+    "example": "Picture: two round rotis, the second twice as wide; half of the small one and a quarter of the big one are shaded. Ravi ate 1/2 of the small roti and Meena ate 1/4 of the big roti. Both ate the same. Children who ignore the size of the whole say Ravi.",
+    "ceiling": "Medium",
+    "ceiling_reason": "Needs the size of the whole.",
+    "needs_picture": true,
+    "name": "Comparing parts of different wholes",
+    "type": "hidden_rule",
+    "from": "B",
+    "use_index": 2
+   }
+  }
+ ],
+ "trap_groups": [],
+ "review_notes": [],
+ "flags": [],
+ "named_by": "merge",
+ "text_from": "use (copied by the script)",
+ "chunks": {
+  "micro": "mc1",
+  "traps": "tm1"
+ },
+ "checks": {
+  "ok": true,
+  "failures": []
+ },
+ "at": "2026-12-17T10:08:22"
+}
