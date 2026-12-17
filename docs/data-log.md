@@ -2,6 +2,29 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 17 Dec 2026: Micro-concepts step 6 (design v1.6), question column and the full Fractions discovery run (migration 0074)
+
+**Request (Sambit, 16–17 Dec 2026):** design v1.6 / merge v4 for the whole Fractions set (MC18 + MC19, 41 concepts): each model's worked example and, later, a question per accepted group. "go calls" and "go load" were each typed before the step. Decisions during the run: a merge name of 13–16 words is a flag (a hard failure only above 16); F32 and F36 may keep two base-skill groups (`run.json` `allow_multi_base`; Sambit picks one at Accept). Report: `~/WitoScope/CMS-updates/2026-12-16-micro-concepts-discovery-full/STEP6-REPORT.md`.
+
+| Where | What changed | Audit trail |
+|---|---|---|
+| Model calls (Mac) | Run DR-2026-12-16-FRACTIONS: Gemini 3.8 Flash and Claude Sonnet 5.5 (two passes each), micro merge, trap merge, a redo merge for F32 + F36, duplicate check. USD 2.45 of the USD 12 cap; no time-outs, splits or retries. Input: CMS export only (our own text, no book material). An earlier v1.5 attempt (16 Dec) was stopped by Sambit after Gemini time-outs, USD 0, and set aside | `runs/DR-2026-12-16-FRACTIONS/calls.jsonl` |
+| **Real project** | 0074 applied with the fingerprint guard: `cms_discovery_groups.question` (object check). Nothing else changed (73 → 74 migrations). db:verify passed before and after | `cms_schema_migrations` |
+| Real project | `discovery:load --confirm-real`: 1 run, 418 items (Claude 211 micro-concepts + 42 speed traps; Gemini 129 + 36), 285 groups (230 micro-concept, 55 speed trap), all pending; duplicate flags on 35 groups (21 pairs); the pilot run DR-2026-12-16-F07-F16 marked superseded (none of its rows changed). 201 micro-concepts unchanged. A re-run would insert nothing; no other table changed. db:verify passed | 1 `cms_imports` row (#1499, kind discovery); 287 `cms_reviews` rows |
+
+**Backups:** `CMS-backups/real-cms-2026-12-17-before-0074.dump` and `…-after-discovery-load.dump`.
+
+## 16 Dec 2026: Micro-concepts step 6, duplicate flags and superseded runs (migration 0073)
+
+**Request (Sambit, 16 Dec 2026):** flag possible duplicates across concepts and let a new discovery run supersede an older one. "go real" was typed before the migration.
+
+| Where | What changed | Audit trail |
+|---|---|---|
+| **Real project** | 0073 applied: `cms_discovery_groups.dup_of`, `cms_discovery_runs.superseded_by` / `superseded_at`, view counts for duplicates. The fingerprint of every existing table was unchanged (new columns left out); only `cms_schema_migrations` changed (72 → 73). db:verify passed before and after | `cms_schema_migrations` |
+| Real project | No data loaded with this step; the loader that fills `dup_of` and marks superseded runs was first used for the 0074 load above | — |
+
+**Backup:** `CMS-backups/real-cms-2026-12-16-before-0073.dump`.
+
 ## 16 Dec 2026: Micro-concepts step 5, discovery runs and review screen (migration 0072)
 
 **Request (Sambit, 16 Dec 2026):** blind discovery of micro-concepts and speed traps by Gemini and Claude, a Claude merge, an add-only loader and a Discovery review screen. "go real" (migration), "go calls" (model calls, cap USD 3), "re-call Gemini once" and "go load" were each typed after the step before them. Branch `micro-concepts-discovery` is local only: it is not pushed or merged, because a merge into `main` deploys. Report: `~/WitoScope/ContentResearch/Math/micro-concepts/STEP5-REPORT.md`.
