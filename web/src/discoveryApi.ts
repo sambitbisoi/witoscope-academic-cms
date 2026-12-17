@@ -1,5 +1,6 @@
 // Micro-concepts build step 5 (16 Dec 2026): reads for the Discovery review screen (0072 tables and view, RLS: admin only)
 // and the four audited actions. Nothing else is written from here. Step 6 (0073): superseded runs, duplicate flags (read only).
+// Step 8 (0075): Edit, Accept as existing with the statement choice, and single-row reads to refresh one card in place.
 import { supabase } from './supabase';
 import { all } from './api';
 import type { DiscConcept, DiscGroup, DiscItem, DiscRun } from './discoveryLogic';
@@ -30,7 +31,16 @@ const rpc = async (fn: string, args: Record<string, unknown>) => {
   if (error) throw new Error(error.message);
   return data as { changed: boolean; micro_id?: string; spt_id?: string; status: string };
 };
-export const acceptGroup = (group: number, edited: Record<string, string>) => rpc('cms_accept_discovery_group', { p_group: group, p_edited: Object.keys(edited).length ? edited : null });
-export const acceptExisting = (group: number, microId: string, note: string) => rpc('cms_accept_discovery_group_existing', { p_group: group, p_micro_id: microId, p_note: note.trim() || null });
+export const acceptGroup = (group: number, edited: Record<string, unknown>) => rpc('cms_accept_discovery_group', { p_group: group, p_edited: Object.keys(edited).length ? edited : null });
+/** 0075: statement null = keep the existing micro-concept's text; otherwise its statement is replaced (audited). */
+export const acceptExisting = (group: number, microId: string, note: string, statement: string | null = null) =>
+  rpc('cms_accept_discovery_group_existing', { p_group: group, p_micro_id: microId, p_note: note.trim() || null, p_statement: statement?.trim() || null });
 export const rejectGroup = (group: number, note: string) => rpc('cms_reject_discovery_group', { p_group: group, p_note: note.trim() || null });
-export const acceptTrap = (group: number, edited: Record<string, string>) => rpc('cms_accept_trap_group', { p_group: group, p_edited: Object.keys(edited).length ? edited : null });
+export const acceptTrap = (group: number, edited: Record<string, unknown>) => rpc('cms_accept_trap_group', { p_group: group, p_edited: Object.keys(edited).length ? edited : null });
+/** 0075: Edit (any status but rejected): the record, the question, and on an accepted group the MCR / SPT it created. */
+export const editGroup = (group: number, edits: Record<string, unknown>, note: string) => rpc('cms_edit_discovery_group', { p_group: group, p_edits: edits, p_note: note.trim() || null });
+
+// ---------------------------------------------------------------- 0075: refresh one card and one row of the left list (no full reload)
+export const discGroup = async (pk: number) => must<DiscGroup[]>(await supabase.from('cms_discovery_groups').select('*').eq('group_pk', pk))[0] ?? null;
+export const discConcept = async (run: string, concept: string) =>
+  must<DiscConcept[]>(await supabase.from('cms_discovery_concepts').select('*').eq('run_id', run).eq('concept_id', concept))[0] ?? null;
