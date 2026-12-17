@@ -2,6 +2,70 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 17 Dec 2026: Micro-concepts step 6 (design v1.6), question column and the full Fractions discovery run (migration 0074)
+
+**Request (Sambit, 16–17 Dec 2026):** design v1.6 / merge v4 for the whole Fractions set (MC18 + MC19, 41 concepts): each model's worked example and, later, a question per accepted group. "go calls" and "go load" were each typed before the step. Decisions during the run: a merge name of 13–16 words is a flag (a hard failure only above 16); F32 and F36 may keep two base-skill groups (`run.json` `allow_multi_base`; Sambit picks one at Accept). Report: `~/WitoScope/CMS-updates/2026-12-16-micro-concepts-discovery-full/STEP6-REPORT.md`.
+
+| Where | What changed | Audit trail |
+|---|---|---|
+| Model calls (Mac) | Run DR-2026-12-16-FRACTIONS: Gemini 3.8 Flash and Claude Sonnet 5.5 (two passes each), micro merge, trap merge, a redo merge for F32 + F36, duplicate check. USD 2.45 of the USD 12 cap; no time-outs, splits or retries. Input: CMS export only (our own text, no book material). An earlier v1.5 attempt (16 Dec) was stopped by Sambit after Gemini time-outs, USD 0, and set aside | `runs/DR-2026-12-16-FRACTIONS/calls.jsonl` |
+| **Real project** | 0074 applied with the fingerprint guard: `cms_discovery_groups.question` (object check). Nothing else changed (73 → 74 migrations). db:verify passed before and after | `cms_schema_migrations` |
+| Real project | `discovery:load --confirm-real`: 1 run, 418 items (Claude 211 micro-concepts + 42 speed traps; Gemini 129 + 36), 285 groups (230 micro-concept, 55 speed trap), all pending; duplicate flags on 35 groups (21 pairs); the pilot run DR-2026-12-16-F07-F16 marked superseded (none of its rows changed). 201 micro-concepts unchanged. A re-run would insert nothing; no other table changed. db:verify passed | 1 `cms_imports` row (#1499, kind discovery); 287 `cms_reviews` rows |
+
+**Backups:** `CMS-backups/real-cms-2026-12-17-before-0074.dump` and `…-after-discovery-load.dump`.
+
+## 16 Dec 2026: Micro-concepts step 6, duplicate flags and superseded runs (migration 0073)
+
+**Request (Sambit, 16 Dec 2026):** flag possible duplicates across concepts and let a new discovery run supersede an older one. "go real" was typed before the migration.
+
+| Where | What changed | Audit trail |
+|---|---|---|
+| **Real project** | 0073 applied: `cms_discovery_groups.dup_of`, `cms_discovery_runs.superseded_by` / `superseded_at`, view counts for duplicates. The fingerprint of every existing table was unchanged (new columns left out); only `cms_schema_migrations` changed (72 → 73). db:verify passed before and after | `cms_schema_migrations` |
+| Real project | No data loaded with this step; the loader that fills `dup_of` and marks superseded runs was first used for the 0074 load above | — |
+
+**Backup:** `CMS-backups/real-cms-2026-12-16-before-0073.dump`.
+
+## 16 Dec 2026: Micro-concepts step 5, discovery runs and review screen (migration 0072)
+
+**Request (Sambit, 16 Dec 2026):** blind discovery of micro-concepts and speed traps by Gemini and Claude, a Claude merge, an add-only loader and a Discovery review screen. "go real" (migration), "go calls" (model calls, cap USD 3), "re-call Gemini once" and "go load" were each typed after the step before them. Branch `micro-concepts-discovery` is local only: it is not pushed or merged, because a merge into `main` deploys. Report: `~/WitoScope/ContentResearch/Math/micro-concepts/STEP5-REPORT.md`.
+
+| Where | What changed | Audit trail |
+|---|---|---|
+| **Real project** | 0072 applied with `migrate-guarded`. New tables: `cms_discovery_runs`, `cms_discovery_items`, `cms_discovery_groups`, `cms_speed_traps`. New view: `cms_discovery_concepts`. New functions: `cms_mint_speed_trap` and four audited actions (accept, accept as existing, reject, accept trap; authenticated only). Key registry kind `speed_trap` (prefix SPT) and `cms_imports.kind` `discovery` added. The fingerprint of every existing table was unchanged; only `cms_schema_migrations` changed (71 → 72). db:verify passed before and after | `cms_schema_migrations` |
+| Real project | `discovery:load --confirm-real` of run DR-2026-12-16-F07-F16 (concepts G4-FRC-C8901 and G4-FRC-C1): 1 run, 38 items, 26 groups (21 micro-concept, 5 speed trap), all pending. A re-run would insert nothing. No other table changed. db:verify passed | 1 `cms_imports` row (#1497, kind discovery); 27 `cms_reviews` rows (1 for the run, 1 per group) |
+| Real project | **Nothing accepted or rejected.** 201 micro-concepts unchanged; 0 speed traps | — |
+| Model calls (Mac) | Gemini 3.8 Flash (2 calls: the first failed the 12-word name check, re-called once with approval) and Claude Sonnet 5.5 (batch), then the merge (2 Claude calls). USD 0.35 in all. Prompts: discovery v1.2, merge draft v1. Input: CMS export only (our own text, no book material) | `runs/DR-2026-12-16-F07-F16/calls.jsonl` and the Vertex ledger |
+
+**Backups:** `CMS-backups/real-cms-2026-12-16-before-0072.dump` (13.8 MB, 75 tables) and `…-after-discovery-load.dump` (79 tables). The second was restored into a local database only for the screenshots, and that database was dropped afterwards.
+
+**Note:** a script run under a session lease (`CMS_LEASE_HOLDER`) renews that lease for only 15 minutes. The loader dry run therefore cut the session lease short. The load then took the lease back under the same holder, and nothing else wrote in the gap: the fingerprint since 0072 shows only the load.
+
+## 16 Dec 2026: Micro-concepts step 4, micro-concept tree and its audited actions (migration 0071)
+
+**Request (Sambit, 16 Dec 2026):** the Micro-concepts screen (concept → micro-concepts → questions) with approve / reject / retire of a micro-concept (approving approves its primary questions) and question flags; "go real" typed after the dry run. Branch `micro-concepts-tree` (local only, not pushed or merged: a merge into `main` deploys). Report: `~/WitoScope/ContentResearch/Math/micro-concepts/STEP4-REPORT.md`.
+
+| Where | What changed | Audit trail |
+|---|---|---|
+| **Real project** | 0071 applied (`migrate-guarded`): `cms_micro_concepts.approved_at / approved_by`; `cms_question_micro_concepts.flagged / flag_note / flagged_at / flagged_by`; views `cms_micro_concept_question_rows`, `cms_micro_concept_stats`, `cms_micro_concept_concepts`; functions `cms_set_micro_concept_status`, `cms_flag_question_micro_concept` (authenticated only). Fingerprint of every cms table unchanged (new columns left out); rows changed only in `cms_schema_migrations` (70 → 71). db:verify 53 ✓ before and after | `cms_schema_migrations`; no `cms_reviews` row (no data written) |
+| Real project | **Nothing approved, rejected or flagged.** 201 micro-concepts still proposed, 0 flags | — |
+
+**Backups:** `CMS-backups/real-cms-2026-12-16-before-0071.dump` (13.8 MB) and `…-after-0071.dump` (used only for the screenshots, restored into a local database that was dropped afterwards).
+
+## 16 Dec 2026: Micro-concepts step 3, Fractions pilot import (migration 0070)
+
+**Request (Sambit, 16 Dec 2026):** add-only import of the Fractions micro-concept pilot; "go real" typed after the dry run. Branch `micro-concepts-import` (local only, not pushed or merged: a merge into `main` deploys). Inputs: `micro_concepts.csv`, `question_links.csv`, `catalogue_links.csv` in `~/WitoScope/ContentResearch/Math/micro-concepts/` (our own wording).
+
+| Step | Result |
+|---|---|
+| Check | Work lease free, taken for the run and released at the end; real at 0069; every check against real passed (41 concepts with equal names, 397 questions, 23 misconceptions, one primary per question, one base skill per concept, no empty statement, counts as expected) |
+| Backup | `~/WitoScope/CMS-backups/real-cms-2026-12-16-before-micro-import.dump` (13,763,788 bytes, 75 tables, read-only file) |
+| Dry run on real | 0070 + the import in one rolled-back transaction: same counts as the real run; real unchanged afterwards |
+| db:verify before / after | 53 ✓ / 53 ✓ |
+| Migrate | 0070 (`cms_micro_concepts.statement`, `cms_imports.kind` + `micro_concepts`) with the fingerprint guard: unchanged |
+| Import | `import:micro-concepts --confirm-real`: 201 micro-concepts MCR-0001…0201 (proposed, all with a statement), 507 question links (397 primary, 110 secondary, unreviewed), 31 misconception links, 201 registry rows, 1 `cms_imports` row (kind micro_concepts), 739 `cms_reviews` rows (catalogue / create) |
+| Counts | Every other table unchanged (old rows of reviews, imports and registry identical); migrations 69 → 70; re-run inserted nothing; cms_reader reads the new rows |
+| Warnings | 15 questions whose primary micro-concept is not of the question's main concept (5 not of any of its concepts); kept, for review |
+
 ## 10 Dec 2026: Passage model PR 3, review views (migration 0067)
 
 **Request (Sambit, 10 Dec 2026):** "Go for real: passage model PR 3, migration 0067 (two read-only views)." PR #80 (not merged yet: a merge into `main` deploys to production through the Pages Git integration). No pack imported.

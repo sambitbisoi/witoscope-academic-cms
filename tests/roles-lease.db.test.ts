@@ -63,6 +63,22 @@ describe('roles', () => {
     });
   });
 
+  it('0068 micro-concepts: cms_reader reads the new tables, cms_gen_writer does not, neither mints; a dry run records no number', async () => {
+    for (const t of ['cms_micro_concepts', 'cms_micro_concept_misconceptions', 'cms_question_micro_concepts']) {
+      expect((await reader.unsafe(`select count(*)::int as n from cms.${t}`))[0]!.n, t).toBeGreaterThanOrEqual(0);
+      await expect(writer.unsafe(`select count(*) from cms.${t}`), t).rejects.toThrow(/permission denied/);
+    }
+    await expect(reader`select cms.cms_mint_micro_concept('x', 'x')`).rejects.toThrow(/permission denied/);
+    await expect(writer`select cms.cms_mint_micro_concept('x', 'x')`).rejects.toThrow(/permission denied/);
+    await inRollback(owner, async (tx) => {
+      const rows = async () => (await tx`select count(*)::int as n from cms.cms_key_reservations where kind = 'micro_concept'`)[0]!.n;
+      const before = await rows();
+      await tx`select set_config('cms.dry_run', 'on', true)`;
+      expect((await tx`select cms.cms_mint_micro_concept('test', 'test') as id`)[0]!.id).toMatch(/^MCR-[0-9]{4,}$/);
+      expect(await rows()).toBe(before);
+    });
+  });
+
   it('neither role has any table right outside schema cms beyond what every login has (cms_owner as the baseline)', async () => {
     // e.g. extensions.pg_stat_statements is readable by every role (own queries only); the CMS grants nothing outside cms
     for (const role of ['cms_reader', 'cms_gen_writer']) {

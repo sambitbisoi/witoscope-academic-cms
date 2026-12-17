@@ -1,4 +1,4 @@
-// Q38 PR 1: the generation pack import ("pack mode"), Science first. Plan: docs/plan-2026-11-23-q38-direct-generation.md §2.
+// Q38 PR 1: the generation pack import ("pack mode"): Science, English (0057) and Math (0069). Plan: docs/plan-2026-11-23-q38-direct-generation.md §2.
 //
 // A pack (schema/generation-pack.schema.json) is one run of the engine, in our own wording, with run-local IDs only.
 // This module validates it, picks what to import (pilot: only what Sambit approved in the Mac review pack; steady state:
@@ -15,13 +15,16 @@ import addFormats from 'ajv-formats';
 import type { Sql, UnitRunner } from './db.ts';
 import { readRaw, type Cell } from './xlsx.ts';
 import { mixWarnings, passageLinkProblems, wordCount, wordRange, questionRange, PASSAGE_ID, type MixTopics, type QuestionCounts, type WordLimits } from '../../shared/passage.ts';
+import { isOptionFormat, mathDerived, mathStructureHash, type MathItem } from '../../shared/math-pack.ts';
+import { typedTimeProblems } from '../../shared/typed-time.ts';
+import type { DerivedConfig } from '../../shared/types.ts';
 
 // ---------------------------------------------------------------- types
 export type Role = 'primary' | 'secondary' | 'supporting';
 export type Decision = 'approve' | 'fix' | 'drop' | 'rescue' | null;
 export interface PackOriginalityResult { result: 'clear' | 'flagged' | 'near_copy' | 'no_sources'; similarity: number; same_numbers?: boolean | null; closest_ref?: string | null; field?: string | null }
 export interface PackQuestion {
-  local_id: string; subject: 'science' | 'math'; topic_id: string; class: number; level?: number | null;
+  local_id: string; subject: 'science'; topic_id: string; class: number; level?: number | null;
   format: 'MCQ-4' | 'MCQ-3' | 'True/False'; display_format?: string | null; text: string; options: string[]; answer: 'A' | 'B' | 'C' | 'D';
   solution_1: string; solution_2?: string | null; figure_needed?: boolean; figure_description?: string | null;
   figure?: { file: string; sha256: string; width?: number; height?: number; svg?: string | null; alt?: string | null } | null;
@@ -58,7 +61,17 @@ export interface EnglishPackQuestion {
   passed: boolean; warnings?: { kind: string; reason: string }[]; warning_reason?: string | null; checks?: Record<string, unknown>;
   originality: 'not_checked' | PackOriginalityResult; review?: { decision?: Decision; comment?: string | null } | null;
 }
-export type AnyPackQuestion = PackQuestion | EnglishPackQuestion;
+/** Math (0069, Q38 PR 5 minimal scope): one part; existing catalogue items only; micro-concept links (0068). */
+export interface MathPackQuestion extends MathItem {
+  local_id: string; subject: 'math';
+  /** the figure as the pack carries it (relative PNG); dbItem turns it into its R2 key */
+  figure?: { file: string; sha256: string; width?: number; height?: number; svg?: string | null; alt?: string | null } | null;
+  micro_concepts?: { primary: string; secondary?: string[]; confidence?: 'high' | 'medium' | null } | null; sample?: boolean;
+  /** never in a Math pack (settings are out of the minimal scope); here so the shared code can read it */ setting?: undefined; setting_note?: undefined;
+  passed: boolean; warnings?: { kind: string; reason: string }[]; warning_reason?: string | null; checks?: Record<string, unknown>;
+  originality: 'not_checked' | PackOriginalityResult; review?: { decision?: Decision; comment?: string | null } | null;
+}
+export type AnyPackQuestion = PackQuestion | EnglishPackQuestion | MathPackQuestion;
 /** Passage model (0066): a Reading passage of an English pack; our own writing. */
 export interface PassageOriginality { result: 'clear' | 'flagged' | 'near_copy' | 'sources_missing'; similarity: number; longest_run: number; identical_lines?: number | null;
   closest_ref?: string | null; checked?: string[]; missing?: string[]; tool: string; thresholds?: Record<string, unknown>; checked_at?: string | null }
@@ -111,7 +124,6 @@ export function packProblems(pack: unknown, packDir?: string): string[] {
   const seen = new Set<string>();
   const settings = new Set((p.catalogue_new?.settings ?? []).map((s) => s.local_id));
   if (settings.size !== (p.catalogue_new?.settings ?? []).length) out.push('catalogue_new.settings: a local_id is used twice');
-  if (p.run.subject !== 'science' && p.run.subject !== 'grammar') out.push(`run.subject is ${p.run.subject}: only Science and English packs can be imported yet (Math is PR 5 of Q38)`);
   for (const q0 of p.questions) {
     const at = q0.local_id;
     if (seen.has(at)) out.push(`${at}: local_id is used twice in the run`); seen.add(at);
@@ -125,6 +137,8 @@ export function packProblems(pack: unknown, packDir?: string): string[] {
       else if (x && !/^GQ\d{6}$/.test(x) && !p.questions.some((o) => o.local_id === x)) out.push(`${at}: extra_of "${x}" is not a local_id in this pack or a question ID`);
       continue;
     }
+    // 0069: Math, its own checks (the database checks them again, item by item)
+    if (q0.subject === 'math') { out.push(...mathProblems(q0, packDir)); continue; }
     const q = q0;
     const need = q.format === 'MCQ-4' ? 4 : q.format === 'MCQ-3' ? 3 : 2;
     if (q.options.length !== need) out.push(`${at}: ${q.format} needs ${need} options, it has ${q.options.length}`);
@@ -138,19 +152,7 @@ export function packProblems(pack: unknown, packDir?: string): string[] {
     }
     if (q.misconception && !q.linked_rows.some((l) => l.row_id === q.misconception!.row_id)) out.push(`${at}: misconception ${q.misconception.row_id} #${q.misconception.item_no} is not on one of its linked rows`);
     if (q.setting && 'new' in q.setting && !settings.has(q.setting.new)) out.push(`${at}: new setting "${q.setting.new}" is not in catalogue_new.settings`);
-    if (q.figure_brief !== undefined && q.figure_brief !== null) { const bp = briefProblem(q.figure_brief); if (bp) out.push(`${at}: figure_brief: ${bp}`); }
-    if (q.figure && packDir) {
-      const f = resolve(packDir, q.figure.file);
-      if (!existsSync(f)) out.push(`${at}: figure ${q.figure.file} is missing`);
-      else {
-        const b = readFileSync(f);
-        if (sha256(b) !== q.figure.sha256) out.push(`${at}: figure ${q.figure.file} changed since the pack was made (sha256)`);
-        const sz = pngSize(b);
-        if (!sz) out.push(`${at}: figure ${q.figure.file} is not a PNG`);
-        else if (sz.width < MIN_FIGURE_WIDTH) out.push(`${at}: figure ${q.figure.file} is ${sz.width} px wide; the figure rule needs ≥ ${MIN_FIGURE_WIDTH} px`);
-        if (b.length > 50 * 1024 * 1024) out.push(`${at}: figure ${q.figure.file} is over 50 MB`);
-      }
-    }
+    out.push(...figureProblems(q, packDir));
   }
   if (p.run.route === 'B') {
     const unchecked = p.questions.filter((q) => q.originality === 'not_checked').map((q) => q.local_id);
@@ -163,6 +165,66 @@ export function packProblems(pack: unknown, packDir?: string): string[] {
     if (!existsSync(f)) out.push(`originality report ${p.originality.report_file} is missing`);
     else if (p.originality.report_sha256 && sha256(readFileSync(f)) !== p.originality.report_sha256) out.push(`originality report ${p.originality.report_file} changed since the pack was made (sha256)`);
   }
+  return out;
+}
+
+/** The figure and image brief of a Science or Math question: brief shape; PNG present, unchanged, ≥ 1800 px wide. */
+function figureProblems(q: PackQuestion | MathPackQuestion, packDir?: string): string[] {
+  const out: string[] = [], at = q.local_id;
+  if (q.figure_brief !== undefined && q.figure_brief !== null) { const bp = briefProblem(q.figure_brief); if (bp) out.push(`${at}: figure_brief: ${bp}`); }
+  if (q.figure && packDir) {
+    const f = resolve(packDir, q.figure.file);
+    if (!existsSync(f)) out.push(`${at}: figure ${q.figure.file} is missing`);
+    else {
+      const b = readFileSync(f);
+      if (sha256(b) !== q.figure.sha256) out.push(`${at}: figure ${q.figure.file} changed since the pack was made (sha256)`);
+      const sz = pngSize(b);
+      if (!sz) out.push(`${at}: figure ${q.figure.file} is not a PNG`);
+      else if (sz.width < MIN_FIGURE_WIDTH) out.push(`${at}: figure ${q.figure.file} is ${sz.width} px wide; the figure rule needs ≥ ${MIN_FIGURE_WIDTH} px`);
+      if (b.length > 50 * 1024 * 1024) out.push(`${at}: figure ${q.figure.file} is over 50 MB`);
+    }
+  }
+  return out;
+}
+
+/** 0069: cross-field problems of one Math question (the schema already checked the shape; the database checks the catalogue). */
+export function mathProblems(q: MathPackQuestion, packDir?: string): string[] {
+  const out: string[] = [], at = q.local_id;
+  const opts = q.options ?? [];
+  if (isOptionFormat(q.format)) {
+    const need = q.format === 'MCQ-4' ? 4 : q.format === 'MCQ-3' ? 3 : 2;
+    if (opts.length !== need) out.push(`${at}: ${q.format} needs ${need} options, it has ${opts.length}`);
+    if (q.format === 'True/False' && opts.length === 2 && (opts[0] !== 'True' || opts[1] !== 'False')) out.push(`${at}: True/False options must be "True", "False"`);
+    if (new Set(opts.map((o) => o.trim().toLowerCase())).size !== opts.length) out.push(`${at}: two options are the same`);
+    if (!q.answer || 'ABCD'.indexOf(q.answer) >= opts.length) out.push(`${at}: answer ${q.answer ?? '(none)'} is not one of its options`);
+    if (q.correct) out.push(`${at}: an option format takes "answer" (A–D), not "correct"`);
+    if (q.accepted?.length) out.push(`${at}: accepted forms are for typed formats only`);
+    if (q.wrong_answers?.length) out.push(`${at}: an option format tags its options (wrong_option_tags), not wrong_answers`);
+  } else {
+    if (opts.length) out.push(`${at}: a ${q.format} question has no options`);
+    if (q.answer) out.push(`${at}: a ${q.format} question takes "correct", not "answer"`);
+    if (!q.correct?.trim()) out.push(`${at}: a ${q.format} question needs "correct" (the answer)`);
+    if (q.wrong_option_tags?.length) out.push(`${at}: a ${q.format} question has no options to tag (use wrong_answers)`);
+    if (q.format === 'Typed-time' && q.correct) for (const m of typedTimeProblems({ correct: q.correct.trim(), options: [] }).errors) out.push(`${at}: ${m}`);
+    for (const w of q.wrong_answers ?? []) if (w.value.trim() === (q.correct ?? '').trim()) out.push(`${at}: the correct answer "${w.value}" is also tagged as wrong`);
+  }
+  const tested = new Set(q.concepts.map((c) => c.concept_id));
+  if (tested.size !== q.concepts.length) out.push(`${at}: a concept is tested twice`);
+  if (!q.concepts.some((c) => Number(c.involvement) === 1)) out.push(`${at}: needs at least one concept at involvement 1.0 (central)`);
+  const seenOpt = new Set<string>();
+  for (const t of q.wrong_option_tags ?? []) {
+    if (t.option === q.answer) out.push(`${at}: the correct option ${t.option} can't be tagged`);
+    if ('ABCD'.indexOf(t.option) >= opts.length) out.push(`${at}: option ${t.option} is not an option`);
+    if (seenOpt.has(t.option)) out.push(`${at}: option ${t.option} is tagged twice`); seenOpt.add(t.option);
+  }
+  const m = q.micro_concepts;
+  if (m) {
+    const sec = m.secondary ?? [];
+    if (sec.includes(m.primary)) out.push(`${at}: micro-concept ${m.primary} is both primary and secondary`);
+    if (new Set(sec).size !== sec.length) out.push(`${at}: a secondary micro-concept is listed twice`);
+  }
+  if (q.sample && !m) out.push(`${at}: "sample" needs micro_concepts (it is a sample of its primary micro-concept)`);
+  out.push(...figureProblems(q, packDir));
   return out;
 }
 
@@ -355,18 +417,38 @@ export function planPassageSets(pack: Pack, planned: Planned[], mode: Mode, revi
 /** A passage as cms_gen_import_passage takes it. */
 const dbPassage = (x: PackPassage) => { const { review: _r, checks: _c, passed: _p, warnings: _w, warning_reason: _wr, local_id: _l, author_notes: _a, ...rest } = x; return rest; };
 
-/** The item as the database function takes it: run-level originality details merged in, the figure as its R2 key. */
-export function dbItem(pack: Pack, q: AnyPackQuestion, runCode: string): Record<string, unknown> {
+/** 0069: what the derived values of a Math question need from the CMS (read as cms_owner: cms_gen_writer can't read them). */
+export interface MathContext { cfg: DerivedConfig; conceptClass: Map<string, number> }
+export async function loadMathContext(sql: Sql, conceptIds: string[]): Promise<MathContext> {
+  const rows = await sql<{ key: string; value: unknown }[]>`select key, value from cms.cms_config where key in ('multistep_bands', 'difficulty_points', 'load_thresholds')`;
+  const cfg = Object.fromEntries(rows.map((r) => [r.key, r.value])) as unknown as DerivedConfig;
+  if (!cfg.multistep_bands || !cfg.difficulty_points) throw new Error('the derived-value settings (multistep_bands, difficulty_points) are missing from cms_config');
+  const cs = conceptIds.length ? await sql<{ concept_id: string; class: number }[]>`select concept_id, class from cms.cms_concepts where concept_id = any(${conceptIds})` : [];
+  return { cfg, conceptClass: new Map(cs.map((c) => [c.concept_id, Number(c.class)])) };
+}
+
+/** The item as the database function takes it: run-level originality details merged in, the figure as its R2 key.
+ *  Math (0069): plus the version's structure fingerprint (shared/version.ts; the pack hash stays in cms_generation_items),
+ *  the topic it was computed for, and the derived values (shared/derive.ts), computed here as the chapter import does. */
+export function dbItem(pack: Pack, q: AnyPackQuestion, runCode: string, math?: MathContext): Record<string, unknown> {
   const { figure, originality, ...rest0 } = q;
   const { twin_group: _tg, extra_of: _xo, clone_key: _ck, ...rest } = rest0 as typeof rest0 & Pick<EnglishPackQuestion, 'twin_group' | 'extra_of' | 'clone_key'>;
   const o = pack.originality;
-  return {
+  const item: Record<string, unknown> = {
     ...rest,
     figure: figure ? { key: figureKey(runCode, q.local_id), sha256: figure.sha256 } : null,
     originality: originality === 'not_checked' ? 'not_checked'
       : { ...originality, checked_at: o?.checked_at ?? null, tool: o?.tool ?? null, threshold: o?.threshold ?? null, near_copy_threshold: o?.near_copy_threshold ?? null,
           checked: o?.read ?? [], missing: o?.missing ?? [] },
   };
+  if (q.subject === 'math') {
+    if (!math) throw new Error(`${q.local_id}: a Math item needs the derived-value settings and concept classes`);
+    const it = item as unknown as MathItem;
+    item.structure_hash = mathStructureHash(it, q.topic_id);
+    item.structure_topic = q.topic_id;
+    item.derived = mathDerived(it, math.cfg, (id) => math.conceptClass.get(id));
+  }
+  return item;
 }
 
 // ---------------------------------------------------------------- figures (uploaded before the batch that references them)
@@ -448,6 +530,10 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
       items: [], counts: {}, figures: { uploaded: 0, present: 0 }, briefs: { set: 0, unchanged: 0, skipped: 0 }, closed: null, changed: [], dry_run: o.dryRun, approve: null,
       passages: [], passage_counts: {} };
     const dir = dirname(o.packPath);
+    // 0069: Math derived values need the cms_config settings and the class of each tested concept (read once per pass)
+    const mathCtx = planned.some((p) => !p.drop && p.q.subject === 'math')
+      ? await unit('derived-value settings', (sql) => loadMathContext(sql, [...new Set(planned.flatMap((p) => (p.q.subject === 'math' ? p.q.concepts.map((c) => c.concept_id) : [])))].sort()))
+      : undefined;
     // 0066: passage questions go in their passage's set (one transaction each), the rest in batches as before
     const inSet = (pl: Planned) => pl.q.subject === 'grammar' && !!(pl.q as EnglishPackQuestion).passage;
     const batched = planned.filter((pl) => !inSet(pl));
@@ -462,7 +548,7 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
       }
       const items = chunk.map((p) => p.drop
         ? { local_id: p.q.local_id, content_hash: p.hash, drop: p.drop, item: { warnings: p.q.warnings ?? [], warning_reason: p.q.warning_reason ?? null, checks: p.q.checks ?? {}, review: p.q.review ?? null } }
-        : { local_id: p.q.local_id, content_hash: p.hash, item: dbItem(pack, p.q, run.run_code) });
+        : { local_id: p.q.local_id, content_hash: p.hash, item: dbItem(pack, p.q, run.run_code, mathCtx) });
       const [b] = await unit(`batch ${batchNo}`, (sql) => sql<{ r: { items: ItemResult[] } }[]>`
         select cms.cms_gen_import_batch(${sql.json({ run_code: run.run_code, import_id: run.import_id, batch_no: batchNo, items } as never)}) as r`);
       for (const it of b!.r.items) {

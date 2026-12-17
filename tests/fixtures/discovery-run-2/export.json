@@ -1,0 +1,71 @@
+{
+ "kind": "discovery_export",
+ "version": 1,
+ "exported_at": "2026-12-16T09:00:00.000Z",
+ "source": "local",
+ "subject": "math",
+ "chapters": [
+  "MC18"
+ ],
+ "requested": [],
+ "class_range_basis": "low = concept class; high = highest class linked to its topic (cms_topic_classes), capped at 6 (inferred)",
+ "concepts": [
+  {
+   "concept_id": "G4-FRC-C1",
+   "code": "F16",
+   "name": "Equivalent fractions",
+   "class": 4,
+   "class_low": 4,
+   "class_high": 5,
+   "description": "Make and recognise equivalent fractions by multiplying or dividing top and bottom by the same number",
+   "includes": "3/4 = 6/8; find the missing number in 2/3 = ?/12",
+   "excludes": "Comparing unlike fractions",
+   "topic_id": "MT0332",
+   "chapter_id": "MC18",
+   "chapter_name": "Fraction Concepts",
+   "strand": "Fractions, Decimals & Percentage"
+  },
+  {
+   "concept_id": "G4-FRC-C702",
+   "code": null,
+   "name": "Comparing unit fractions",
+   "class": 4,
+   "class_low": 4,
+   "class_high": 4,
+   "description": "Compare unit fractions: the bigger the denominator, the smaller the part",
+   "includes": "1/3 > 1/5",
+   "excludes": "Fractions with other numerators",
+   "topic_id": "MT0333",
+   "chapter_id": "MC18",
+   "chapter_name": "Fraction Concepts",
+   "strand": "Fractions, Decimals & Percentage"
+  }
+ ],
+ "existing": {
+  "G4-FRC-C1": [
+   {
+    "micro_id": "MCR-9801",
+    "name": "Plain case: Equivalent fractions",
+    "statement": "Find equivalent fractions.",
+    "type": "base_skill",
+    "status": "proposed"
+   },
+   {
+    "micro_id": "MCR-9802",
+    "name": "Scale both terms by the same factor",
+    "statement": "Multiply or divide both terms by the same number; do not add.",
+    "type": "misconception",
+    "status": "proposed"
+   }
+  ],
+  "G4-FRC-C702": [
+   {
+    "micro_id": "MCR-9811",
+    "name": "Plain case: Comparing unit fractions",
+    "statement": "Compare two unit fractions.",
+    "type": "base_skill",
+    "status": "proposed"
+   }
+  ]
+ }
+}

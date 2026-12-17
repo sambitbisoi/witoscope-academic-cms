@@ -1,0 +1,286 @@
+{
+ "concept_id": "G4-FRC-C1",
+ "groups": [
+  {
+   "group_id": "G1",
+   "source": "both",
+   "use": {
+    "list": "A",
+    "index": 0
+   },
+   "name": "Plain case: Equivalent fractions",
+   "type": "base_skill",
+   "items": [
+    {
+     "list": "A",
+     "index": 0
+    },
+    {
+     "list": "B",
+     "index": 0
+    }
+   ],
+   "possible_match": [],
+   "existing_match": {
+    "micro_id": "MCR-9801",
+    "confidence": "high",
+    "reason": "Both are the plain case of the concept."
+   },
+   "reason": "Both are the base skill.",
+   "chosen": {
+    "statement": "Know how to make an equal fraction by multiplying both the top and the bottom by the same number.",
+    "example": "Which fraction is equal to 2/3? Multiply the top and the bottom by 2: 2 × 2 = 4 and 3 × 2 = 6, so 2/3 = 4/6. The answer is 4/6.",
+    "ceiling": "Simple",
+    "ceiling_reason": "One step of scaling.",
+    "needs_picture": false,
+    "name": "Plain case: Equivalent fractions",
+    "type": "base_skill",
+    "from": "A",
+    "use_index": 0
+   }
+  },
+  {
+   "group_id": "G2",
+   "source": "both",
+   "use": {
+    "list": "B",
+    "index": 1
+   },
+   "name": "Adds the same number to both terms",
+   "type": "misconception",
+   "items": [
+    {
+     "list": "A",
+     "index": 1
+    },
+    {
+     "list": "B",
+     "index": 1
+    }
+   ],
+   "possible_match": [],
+   "existing_match": {
+    "micro_id": "MCR-9802",
+    "confidence": "medium",
+    "reason": "Same wrong idea of adding to both terms."
+   },
+   "reason": "Same misconception.",
+   "chosen": {
+    "statement": "To keep a fraction the same size, multiply both terms by one number; never add the same number to both.",
+    "example": "Aman writes 2/5 = 4/7. That is wrong: he added 2 to both terms. Multiplying both terms by 2 gives the correct 4/10. Children who think adding keeps a fraction equal accept 4/7.",
+    "ceiling": "Simple",
+    "ceiling_reason": "Visible in a basic item.",
+    "needs_picture": false,
+    "name": "Adds the same number to both terms",
+    "type": "misconception",
+    "from": "B",
+    "use_index": 1
+   }
+  },
+  {
+   "group_id": "G3",
+   "source": "claude_only",
+   "use": {
+    "list": "A",
+    "index": 2
+   },
+   "name": "Missing term when scaling down",
+   "type": "question_pattern",
+   "items": [
+    {
+     "list": "A",
+     "index": 2
+    }
+   ],
+   "possible_match": [
+    {
+     "group_id": "G4",
+     "reason": "Both are about finding a missing term; one scales down, the other forgets a term."
+    }
+   ],
+   "existing_match": null,
+   "reason": "Only in list A.",
+   "chosen": {
+    "statement": "When the new denominator is smaller, divide both terms by the same number to find the missing term.",
+    "example": "Fill in the box: 12/18 = ?/3. Since 18 ÷ 6 = 3, divide the top by 6 too: 12 ÷ 6 = 2, so the answer is 2. A typical wrong answer is 72: the child multiplies 12 by 6 instead of dividing.",
+    "ceiling": "Medium",
+    "ceiling_reason": "Needs the factor found by division.",
+    "needs_picture": false,
+    "name": "Missing term when scaling down",
+    "type": "question_pattern",
+    "from": "A",
+    "use_index": 2
+   }
+  },
+  {
+   "group_id": "G4",
+   "source": "gemini_only",
+   "use": {
+    "list": "B",
+    "index": 2
+   },
+   "name": "Scales only the denominator",
+   "type": "slip",
+   "items": [
+    {
+     "list": "B",
+     "index": 2
+    }
+   ],
+   "possible_match": [
+    {
+     "group_id": "G3",
+     "reason": "Both are about finding a missing term."
+    }
+   ],
+   "existing_match": null,
+   "reason": "Only in list B.",
+   "chosen": {
+    "statement": "Change both terms: multiply the top and the bottom by the same number, not only the bottom.",
+    "example": "Fill in the box: 5/6 = ?/12. The bottom was multiplied by 2, so the top is 5 × 2 = 10 and the answer is 10. In a hurry, children keep the top unchanged and write 5.",
+    "ceiling": "Simple",
+    "ceiling_reason": "A one-step slip.",
+    "needs_picture": false,
+    "name": "Scales only the denominator",
+    "type": "slip",
+    "from": "B",
+    "use_index": 2
+   }
+  },
+  {
+   "group_id": "G5",
+   "source": "claude_only",
+   "use": {
+    "list": "A",
+    "index": 3
+   },
+   "name": "Simplest form needs the highest common factor",
+   "type": "hidden_rule",
+   "items": [
+    {
+     "list": "A",
+     "index": 3
+    }
+   ],
+   "possible_match": [],
+   "existing_match": null,
+   "reason": "Only in list A.",
+   "chosen": {
+    "statement": "Divide by the highest common factor to reach the simplest form in one step, then check no factor is left.",
+    "example": "Write 12/16 in its simplest form. The highest common factor is 4, so 12/16 = 3/4. A typical wrong answer is 6/8: the child divides by 2 once and stops, although 2 is still a common factor.",
+    "ceiling": "Medium",
+    "ceiling_reason": "Two-step simplification.",
+    "needs_picture": false,
+    "name": "Simplest form needs the highest common factor",
+    "type": "hidden_rule",
+    "from": "A",
+    "use_index": 3
+   }
+  },
+  {
+   "group_id": "G6",
+   "source": "gemini_only",
+   "use": {
+    "list": "B",
+    "index": 3
+   },
+   "name": "Equal fraction with a given total of terms",
+   "type": "question_pattern",
+   "items": [
+    {
+     "list": "B",
+     "index": 3
+    }
+   ],
+   "possible_match": [],
+   "existing_match": null,
+   "reason": "Olympiad-style point, only in B.",
+   "chosen": {
+    "statement": "Use the ratio of the terms: split the total in the same ratio as the top and the bottom.",
+    "example": "A fraction equals 2/3 and its top and bottom add up to 25. Split 25 in the ratio 2 : 3: 25 ÷ 5 = 5, so the fraction is 10/15. A typical wrong answer is 12/13: any pair that adds up to 25.",
+    "ceiling": "Achiever",
+    "ceiling_reason": "Needs ratio reasoning beyond one scaling step.",
+    "combines": [
+     "Equivalent fractions",
+     "Sharing in a ratio"
+    ],
+    "needs_picture": false,
+    "name": "Equal fraction with a given total of terms",
+    "type": "question_pattern",
+    "from": "B",
+    "use_index": 3
+   }
+  }
+ ],
+ "trap_groups": [
+  {
+   "group_id": "T1",
+   "source": "both",
+   "chosen": {
+    "from": "A",
+    "scenario": "A missing numerator where the new denominator is a multiple of the old one",
+    "clue": "One denominator divides the other exactly",
+    "lengthy_way": "Lists many equal fractions until the denominator appears",
+    "quick_way": "Find the factor between the denominators and multiply the numerator by it",
+    "holds_when": "Holds when one denominator is a whole-number multiple of the other",
+    "example": "3/5 = ?/40: 40 ÷ 5 = 8, so 3 × 8 = 24",
+    "rule": "Find the factor between the denominators first, then use it on the numerator."
+   },
+   "items": [
+    {
+     "list": "A",
+     "index": 0
+    },
+    {
+     "list": "B",
+     "index": 0
+    }
+   ],
+   "possible_match": [],
+   "related_micro_id": "MCR-9802",
+   "link_strength": "partial",
+   "reason": "Same quick way."
+  },
+  {
+   "group_id": "T2",
+   "source": "gemini_only",
+   "chosen": {
+    "from": "B",
+    "scenario": "Checking whether two fractions are equal",
+    "clue": "Two fractions given, \"are they equal?\"",
+    "lengthy_way": "Simplifies both fractions fully",
+    "quick_way": "Cross-multiply: a/b = c/d when a × d = b × c",
+    "holds_when": "Holds for any two fractions; the products must be equal",
+    "example": "4/6 and 6/9: 4 × 9 = 36 and 6 × 6 = 36, so equal",
+    "rule": "Two fractions are equal when the cross products are equal."
+   },
+   "items": [
+    {
+     "list": "B",
+     "index": 1
+    }
+   ],
+   "possible_match": [],
+   "related_micro_id": null,
+   "link_strength": null,
+   "reason": "Only in B."
+  }
+ ],
+ "review_notes": [
+  "G3 and G4 may be the same point (missing term).",
+  "Gemini found an Achiever point (G6) that Claude did not.",
+  "Speed traps: Cross-multiplication (T2) is only in Gemini's list."
+ ],
+ "flags": [],
+ "named_by": "merge",
+ "text_from": "use (copied by the script)",
+ "chunks": {
+  "micro": "mc1",
+  "traps": "tm1"
+ },
+ "checks": {
+  "ok": true,
+  "failures": []
+ },
+ "at": "2026-12-17T10:08:22"
+}

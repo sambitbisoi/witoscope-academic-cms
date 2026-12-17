@@ -1,0 +1,112 @@
+{
+ "run_id": "FIXTURE-DR-3",
+ "design": "v1.6 (two passes, one call per model per pass)",
+ "subject": "math",
+ "scope": {
+  "chapters": [
+   "MC18"
+  ],
+  "concepts": [
+   "G4-FRC-C1",
+   "G4-FRC-C702"
+  ]
+ },
+ "batches": [
+  {
+   "tag": "m1",
+   "pass": "micro",
+   "concepts": [
+    "G4-FRC-C1",
+    "G4-FRC-C702"
+   ]
+  },
+  {
+   "tag": "t1",
+   "pass": "traps",
+   "concepts": [
+    "G4-FRC-C1",
+    "G4-FRC-C702"
+   ]
+  }
+ ],
+ "boundary": "run",
+ "supersedes": "FIXTURE-DR-2",
+ "splits": {},
+ "retries": [],
+ "models": {
+  "claude": "claude-sonnet-5-5",
+  "gemini": null,
+  "merge": "claude-sonnet-5-5",
+  "trap_merge": "claude-sonnet-5-5",
+  "dupcheck": "claude-sonnet-5-5"
+ },
+ "prompt_versions": {
+  "discovery": {
+   "version": "v1.6",
+   "sha256": "5cf5c40326f1b7c5909d4dddbea939de68d2ad7aae5a1ed376b777bbfc22f7b1"
+  },
+  "traps": {
+   "version": "draft v1",
+   "sha256": "96c502db4f2f688c3fa1cf92364b419550d406e42c43548a8c7904f02289b7dd"
+  },
+  "merge": {
+   "version": "v4",
+   "sha256": "1314a066dd79fda011fe1d46439db0abc0b96c9283ec8f49c6e9ef9aa411a748"
+  },
+  "trap_merge": {
+   "version": "draft v1",
+   "sha256": "2310bacf7551123d8aad62cf7525a474fc6bba022b32f1ba08b7639fbfc9759e"
+  },
+  "dupcheck": {
+   "version": "draft v1",
+   "sha256": "d2966bbced57ca5445ff65f45829df45fc952808ae0533b1c92148f063d09e77"
+  }
+ },
+ "settings": {
+  "gemini_model": "flash",
+  "region": "us",
+  "gemini_thinking": "medium",
+  "gemini_timeout_s": 900,
+  "gemini_max_tokens": 65536,
+  "claude_effort": "high",
+  "claude_max_tokens": 128000,
+  "claude_batch": false,
+  "call_max": 50,
+  "merge_max_tokens": 128000,
+  "trap_merge_max_tokens": 64000,
+  "dupcheck_max_tokens": 32000,
+  "merge_effort": "high"
+ },
+ "max_spend_usd": 12.0,
+ "fake": true,
+ "export_file": "export.json",
+ "export_sha256": "ea7fe21071795ffc0b7fd0b90ccccba3c5bf0f3323d6e10ee2598fa9b759cef7",
+ "created_at": "2026-12-17T10:08:22",
+ "created_by": "discover.py",
+ "spend": {
+  "discovery_claude": 0,
+  "discovery_gemini": 0,
+  "merge_claude": 0,
+  "dupcheck_claude": 0,
+  "total": 0
+ },
+ "merge_chunks": [
+  {
+   "tag": "mc1",
+   "kind": "micro",
+   "concepts": [
+    "G4-FRC-C1",
+    "G4-FRC-C702"
+   ]
+  },
+  {
+   "tag": "tm1",
+   "kind": "traps",
+   "concepts": [
+    "G4-FRC-C1",
+    "G4-FRC-C702"
+   ]
+  }
+ ],
+ "merge_splits": {}
+}

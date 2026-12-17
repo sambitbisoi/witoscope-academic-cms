@@ -1,5 +1,7 @@
 import { DecisionsScreen } from './Decisions';
 import { HeldOutScreen } from './HeldOut';
+import { MicroConceptsScreen } from './MicroConcepts';
+import { DiscoveryScreen } from './Discovery';
 import type { Session } from '@supabase/supabase-js';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Home as HomeScreen } from './Home';
@@ -110,6 +112,8 @@ function Home({ email }: { email?: string }) {
         : route.name === 'course-clone' ? <CloneScreen id={route.id} />
         : route.name === 'course-compare' ? <CompareScreen a={route.a} b={route.b} />
         : route.name === 'held' ? <main className="wide"><HeldOutScreen id={route.id} status={route.status} /></main>
+        : route.name === 'micro' ? <main className="wide"><MicroConceptsScreen sel={route.sel} /></main>
+        : route.name === 'discovery' ? <main className="wide"><DiscoveryScreen route={route} /></main>
         : route.name === 'imports' ? <main><ImportsList /></main>
         : route.name === 'import' ? <main><ImportDetail id={route.id} /></main>
         : <main><p>Page not found. <a href="#/">Home</a></p></main>}

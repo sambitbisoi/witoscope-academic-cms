@@ -1,0 +1,227 @@
+// Micro-concepts build step 5: the pure helpers of the Discovery screen (web/src/discoveryLogic.ts), its route, and the
+// loader's file checks on the fixture run (scripts/lib/discovery.ts, no database). Step 6 design v1.5: compact samples,
+// name and type from the merge (fixture run 2 is a v1.5 run).
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { discHash, dupFlags, dupText, editsOf, examplesOf, groupMatches, questionOptions, linkText, namedByMerge, NO_DISC_FILTERS, outcomeText, over12, parseDiscRoute, sampleOptions, samplesOf, sortGroups, visibleRuns,
+  type DiscConcept, type DiscGroup, type DiscItem, type DiscRun } from '../web/src/discoveryLogic.ts';
+import { parseRoute } from '../web/src/logic.ts';
+import { classRange, dupChecks, dupOf, groupChosen, mergeChecks, questionShape, readQuestions, readRun, type MergeFile } from '../scripts/lib/discovery.ts';
+import { cpSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+const g = (o: Partial<DiscGroup>): DiscGroup => ({ group_pk: 1, run_id: 'R1', concept_id: 'C1', kind: 'micro_concept', group_id: 'G1', source: 'both',
+  chosen: { name: 'n', statement: 's', type: 'misconception', ceiling: 'Simple' }, items: [], item_ids: [], possible_match: [], existing_match_micro_id: null,
+  existing_match: null, related_micro_id: null, link_strength: null, reason: null, status: 'pending', edited: null, decided_at: null, note: null, result_micro_id: null,
+  result_spt_id: null, ...o });
+
+describe('discovery route', () => {
+  it('parses and builds the hash', () => {
+    expect(parseRoute('#/micro-concepts/discovery?run=DR-1&concept=G4-FRC-C1&tab=traps')).toEqual({ name: 'discovery', run: 'DR-1', concept: 'G4-FRC-C1', tab: 'traps' });
+    expect(parseRoute('#/micro-concepts/discovery')).toEqual({ name: 'discovery', run: null, concept: null, tab: 'micro' });
+    expect(parseRoute('#/micro-concepts')).toMatchObject({ name: 'micro' });
+    expect(parseDiscRoute(new URLSearchParams('run=bad id&concept=x;y'))).toEqual({ run: null, concept: null, tab: 'micro' });
+    expect(discHash({ run: 'DR-1', concept: 'C1', tab: 'traps' })).toBe('#/micro-concepts/discovery?run=DR-1&concept=C1&tab=traps');
+    expect(discHash({})).toBe('#/micro-concepts/discovery');
+  });
+});
+
+describe('discovery filters and helpers', () => {
+  it('filters by source, type, ceiling, pending, possible and existing match; trap groups ignore the micro-concept filters', () => {
+    const a = g({ source: 'claude_only', possible_match: [{ group_id: 'G2' }] });
+    const b = g({ group_id: 'G2', source: 'both', existing_match_micro_id: 'MCR-0001', chosen: { type: 'base_skill', ceiling: 'Achiever' }, status: 'accepted' });
+    const t = g({ kind: 'speed_trap', group_id: 'T1', source: 'gemini_only', related_micro_id: 'MCR-0001', link_strength: 'mapped' });
+    const run = (f: Partial<typeof NO_DISC_FILTERS>) => [a, b, t].filter((x) => groupMatches(x, { ...NO_DISC_FILTERS, ...f })).map((x) => x.group_id);
+    expect(run({ source: 'both' })).toEqual(['G2']);
+    expect(run({ type: 'base_skill' })).toEqual(['G2', 'T1']);
+    expect(run({ ceiling: 'Achiever' })).toEqual(['G2', 'T1']);
+    expect(run({ pending: true })).toEqual(['G1', 'T1']);
+    expect(run({ possible: true })).toEqual(['G1', 'T1']);
+    expect(run({ existing: true })).toEqual(['G2', 'T1']);
+  });
+  it('sorts the base skill first, then by group number; flags concepts over 12', () => {
+    expect(sortGroups([g({ group_id: 'G10' }), g({ group_id: 'G2' }), g({ group_id: 'G3', chosen: { type: 'base_skill' } })]).map((x) => x.group_id)).toEqual(['G3', 'G2', 'G10']);
+    expect(over12([{ n_groups: 13 } as DiscConcept, { n_groups: 12 } as DiscConcept])).toHaveLength(1);
+  });
+  it('samples: Claude first, side by side; the trap link is info text; outcomes; edits only send changed fields', () => {
+    const items: DiscItem[] = [
+      { item_id: 7, concept_id: 'C1', model: 'gemini', kind: 'micro_concept', idx: 0, payload: { sample: { stem: 'g' } }, flags: [] },
+      { item_id: 3, concept_id: 'C1', model: 'claude', kind: 'micro_concept', idx: 2, payload: { sample: { stem: 'c' } }, flags: ['arithmetic: x'] }];
+    expect(samplesOf(g({ item_ids: [7, 3] }), items).map((s) => [s.model, s.sample?.stem, s.flags.length])).toEqual([['claude', 'c', 1], ['gemini', 'g', 0]]);
+    expect(linkText({ related_micro_id: 'MCR-0007', link_strength: 'partial' })).toBe('partial to MCR-0007');
+    expect(linkText({ related_micro_id: 'MCR-0007', link_strength: 'mapped' })).toBe('mapped to MCR-0007');
+    expect(linkText({ related_micro_id: null, link_strength: null })).toBeNull();
+    expect(outcomeText(g({ status: 'accepted', result_micro_id: 'MCR-0300' }))).toBe('Accepted as MCR-0300');
+    expect(outcomeText(g({ status: 'accepted_existing', result_micro_id: 'MCR-0079' }))).toBe('Accepted as existing MCR-0079');
+    expect(outcomeText(g({ status: 'rejected', note: 'dup' }))).toBe('Rejected: dup');
+    expect(outcomeText(g({ kind: 'speed_trap', status: 'accepted', result_spt_id: 'SPT-0001' }))).toBe('Accepted as SPT-0001');
+    expect(editsOf({ name: 'A', statement: 'B', type: 'slip' }, { name: 'A ', statement: 'B2', type: 'slip' })).toEqual({ statement: 'B2' });
+  });
+});
+
+describe('loader file checks on the fixture run', () => {
+  it('the fixture run passes; class range rule', () => {
+    const r = readRun(join(import.meta.dirname, 'fixtures/discovery-run'));
+    expect(r.stops).toEqual([]);
+    expect(r.run.run_id).toBe('FIXTURE-DR-1');
+    expect(r.merges.map((m) => m.groups.length)).toEqual([6, 3]);
+    expect(classRange({ class: 3, topic_max_class: 6 })).toEqual({ low: 3, high: 6 });
+    expect(classRange({ class: 4, topic_max_class: 2 })).toEqual({ low: 4, high: 4 });
+    expect(classRange({ class: 5, topic_max_class: null })).toEqual({ low: 5, high: 5 });
+  });
+});
+
+describe('step 6: possible duplicates and superseded runs on the screen', () => {
+  const flag = { group_pk: 42, group_id: 'G3', concept_id: 'C2', reason: 'same point', suggested_owner: 'C2' };
+  it('the jump link carries the other group; a bad group in the hash is ignored', () => {
+    expect(discHash({ run: 'DR-2', concept: 'C2', tab: 'micro', group: 42 })).toBe('#/micro-concepts/discovery?run=DR-2&concept=C2&group=42');
+    expect(parseDiscRoute(new URLSearchParams('run=DR-2&concept=C2&tab=traps&group=42'))).toEqual({ run: 'DR-2', concept: 'C2', tab: 'traps', group: 42 });
+    expect(parseDiscRoute(new URLSearchParams('run=DR-2&group=4x2'))).toEqual({ run: 'DR-2', concept: null, tab: 'micro' });
+    expect(parseRoute('#/micro-concepts/discovery?run=DR-2&concept=C2&group=42')).toEqual({ name: 'discovery', run: 'DR-2', concept: 'C2', tab: 'micro', group: 42 });
+  });
+  it('the "possible duplicate" filter keeps flagged micro-concept and speed-trap groups only; NULL and [] are not flagged', () => {
+    const a = g({ group_id: 'G1', dup_of: [flag] }), b = g({ group_id: 'G2', dup_of: [] }), c = g({ group_id: 'G3', dup_of: null }), d = g({ group_id: 'G4' });
+    const t = g({ kind: 'speed_trap', group_id: 'T1', dup_of: [{ ...flag, group_id: 'T2' }] }), t2 = g({ kind: 'speed_trap', group_id: 'T3', dup_of: [] });
+    expect([a, b, c, d, t, t2].filter((x) => groupMatches(x, { ...NO_DISC_FILTERS, dup: true })).map((x) => x.group_id)).toEqual(['G1', 'T1']);
+    expect([a, b, c, d].filter((x) => groupMatches(x, NO_DISC_FILTERS))).toHaveLength(4);
+    expect(dupFlags(c)).toEqual([]);
+  });
+  it('the badge text names the other concept, its group and the suggested owner', () => {
+    const names: Record<string, string> = { C1: 'Equivalent fractions', C2: 'Comparing unit fractions' };
+    expect(dupText(flag, (id) => names[id], (pk) => (pk === 42 ? 'Comparing parts of different wholes' : undefined)))
+      .toEqual({ concept: 'Comparing unit fractions', group: 'Comparing parts of different wholes', owner: 'Comparing unit fractions', ownerIsOther: true });
+    expect(dupText({ ...flag, suggested_owner: 'C1' }, (id) => names[id], () => undefined)).toMatchObject({ group: 'G3', owner: 'Equivalent fractions', ownerIsOther: false });
+  });
+  it('superseded runs are hidden unless asked for; the open one stays', () => {
+    const r = (run_id: string, status: string) => ({ run_id, status }) as DiscRun;
+    const runs = [r('DR-NEW', 'loaded'), r('DR-OLD', 'superseded'), r('DR-X', 'closed')];
+    expect(visibleRuns(runs, false, null).map((x) => x.run_id)).toEqual(['DR-NEW', 'DR-X']);
+    expect(visibleRuns(runs, true, null).map((x) => x.run_id)).toEqual(['DR-NEW', 'DR-OLD', 'DR-X']);
+    expect(visibleRuns(runs, false, 'DR-OLD').map((x) => x.run_id)).toEqual(['DR-NEW', 'DR-OLD', 'DR-X']);
+  });
+});
+
+describe('step 6: loader file checks on fixture run 2', () => {
+  it('reads the duplicate check, re-checks its pairs and gives both groups of the pair a flag', () => {
+    const r = readRun(join(import.meta.dirname, 'fixtures/discovery-run-2'));
+    expect(r.stops).toEqual([]);
+    expect(r.run.supersedes).toBe('FIXTURE-DR-1');
+    const d = dupOf(r)!;
+    expect(d.get('G4-FRC-C1|micro_concept|G6')).toEqual([{ group_id: 'G3', concept_id: 'G4-FRC-C702', reason: expect.any(String), suggested_owner: 'G4-FRC-C702' }]);
+    expect(d.get('G4-FRC-C702|micro_concept|G3')).toEqual([{ group_id: 'G6', concept_id: 'G4-FRC-C1', reason: expect.any(String), suggested_owner: 'G4-FRC-C702' }]);
+    expect([...d.values()].filter((x) => x.length === 0)).toHaveLength(9);
+    const bad = { ...r.dupcheck!, pairs: [{ kind: 'speed_trap' as const, a: { concept_id: 'G4-FRC-C1', group_id: 'T1' }, b: { concept_id: 'G4-FRC-C702', group_id: 'T1' }, reason: 'x', suggested_owner: 'G4-FRC-C9' }] };
+    expect(dupChecks(bad, r.merges)).toEqual(['pair 1 (G4-FRC-C1 T1 / G4-FRC-C702 T1): G4-FRC-C702 T1 is not a speed-trap group of this run',
+      'pair 1 (G4-FRC-C1 T1 / G4-FRC-C702 T1): suggested_owner G4-FRC-C9 is neither concept']);
+    expect(dupOf(readRun(join(import.meta.dirname, 'fixtures/discovery-run')))).toBeNull();   // the step-5 run had no duplicate check
+  });
+});
+
+describe('step 6 v1.5: compact samples and the name and type from the merge', () => {
+  const FIX2 = join(import.meta.dirname, 'fixtures/discovery-run-2');
+  it('the v1.5 run passes: the models wrote no name or type; the merge did, and it is read from the merge', () => {
+    const r = readRun(FIX2);
+    expect(r.stops).toEqual([]);
+    const items = r.answers.claude!.concepts.flatMap((c) => c.micro_concepts);
+    expect(items.every((i) => !('name' in i) && !('type' in i) && typeof i.is_base_skill === 'boolean')).toBe(true);
+    const m = r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!;
+    const g1 = m.groups[1]!;
+    expect(groupChosen(g1)).toMatchObject({ name: 'Adds the same number to both terms', type: 'misconception', statement: expect.stringContaining('never add') });
+    // chosen without name/type: taken from the group's own (merge) fields
+    const bare = { ...g1, chosen: { ...g1.chosen, name: undefined, type: undefined } };
+    expect(groupChosen(bare)).toMatchObject({ name: 'Adds the same number to both terms', type: 'misconception' });
+  });
+  it('the loader checks the merge names and types: missing or long name, bad type, two base skills; a rewritten statement still fails', () => {
+    const r = readRun(FIX2);
+    const m = structuredClone(r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!) as MergeFile;
+    const [, g2, g3, g4, g5] = m.groups as [MergeFile['groups'][number], ...MergeFile['groups'][number][]];
+    g2!.chosen = { ...g2!.chosen, name: '' };
+    delete g2!.name;
+    g3!.chosen = { ...g3!.chosen, name: 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen' };
+    g4!.chosen = { ...g4!.chosen, type: 'trick' };
+    g5!.chosen = { ...g5!.chosen, type: 'base_skill', statement: 'Rewritten by the merge.' };
+    const out = mergeChecks(m, r.answers).join('\n');
+    for (const want of ['group G2: no name', 'group G3: name has 17 words (more than 16)', 'group G4: unknown type "trick"', '2 base_skill groups (exactly one is required)',
+      'group G5: chosen statement is not copied from a grouped item']) expect(out).toContain(want);
+    expect(out).not.toContain('chosen name is not copied');                      // the name is the merge's own, never compared with items
+  });
+  it('compact sample options: letters, the correct one marked, the tag of each wrong option; the old format still reads', () => {
+    expect(sampleOptions({ stem: 'Which equals 2/3?', options: { B: '4/5', A: '4/6', C: '3/4', D: '2/6' }, correct: 'A', wrong_tags: { B: 'adds 2 to both', C: 'adds 1', D: 'bottom only' } }))
+      .toEqual([{ letter: 'A', text: '4/6', correct: true, tag: null }, { letter: 'B', text: '4/5', correct: false, tag: 'adds 2 to both' },
+        { letter: 'C', text: '3/4', correct: false, tag: 'adds 1' }, { letter: 'D', text: '2/6', correct: false, tag: 'bottom only' }]);
+    expect(sampleOptions({ options: ['A) 6/8', 'B) 4/5'], correct: 'A', wrong_answers: [{ value: '4/5', from_failure: 'adds 1' }] }))
+      .toEqual([{ letter: 'A', text: '6/8', correct: true, tag: null }, { letter: 'B', text: '4/5', correct: false, tag: 'adds 1' }]);
+    expect(sampleOptions(null)).toEqual([]);
+  });
+  it('the "named by the merge" marker shows only when no item of the group has a name or type', () => {
+    const it2 = (id: number, payload: Record<string, unknown>): DiscItem => ({ item_id: id, concept_id: 'C1', model: 'claude', kind: 'micro_concept', idx: 0, payload, flags: [] });
+    expect(namedByMerge(g({ item_ids: [1, 2] }), [it2(1, { statement: 's', is_base_skill: false }), it2(2, { statement: 't' })])).toBe(true);
+    expect(namedByMerge(g({ item_ids: [1] }), [it2(1, { name: 'n', type: 'slip', statement: 's' })])).toBe(false);
+    expect(namedByMerge(g({ item_ids: [] }), [])).toBe(false);
+  });
+});
+
+describe('step 6 v1.6 / merge v4: examples, "use", the written question', () => {
+  const FIX3 = join(import.meta.dirname, 'fixtures/discovery-run-3');
+  it('the v1.6 run passes: items carry statement and example (no sample, no failure); chosen is copied from the "use" item', () => {
+    const r = readRun(FIX3);
+    expect(r.stops).toEqual([]);
+    const items = r.answers.claude!.concepts.flatMap((c) => c.micro_concepts);
+    expect(items.every((i) => typeof i.example === 'string' && !('sample' in i) && !('failure' in i) && !('name' in i))).toBe(true);
+    const g2 = r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!.groups[1]!;
+    expect(g2.use).toEqual({ list: 'B', index: 1 });
+    const b1 = r.answers.gemini!.concepts.find((c) => c.concept_id === 'G4-FRC-C1')!.micro_concepts[1]!;
+    for (const k of ['statement', 'example', 'ceiling', 'ceiling_reason', 'needs_picture']) expect(g2.chosen[k]).toEqual(b1[k]);
+  });
+  it('merge v4 checks: "use" outside the group, text not from the "use" item (even if another grouped item has it) are stopped', () => {
+    const r = readRun(FIX3);
+    const m = structuredClone(r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!) as MergeFile;
+    const a1 = r.answers.claude!.concepts.find((c) => c.concept_id === 'G4-FRC-C1')!.micro_concepts[1]!;
+    m.groups[1]!.chosen = { ...m.groups[1]!.chosen, example: a1.example };         // A1 is in the group, but "use" is B1
+    m.groups[2]!.use = { list: 'B', index: 0 };                                     // G3 holds only A2
+    const out = mergeChecks(m, r.answers).join('\n');
+    expect(out).toContain('group G2: chosen example is not copied from the "use" item B1');
+    expect(out).toContain('group G3: "use" B0 is not one of the group\'s items');
+  });
+  it('set-aside merge files (*.superseded-*.json, *.failed-*.json) are not read', () => {
+    const d = mkdtempSync(join(tmpdir(), 'r3-'));
+    cpSync(FIX3, d, { recursive: true });
+    writeFileSync(join(d, 'merge/G4-FRC-C1.failed-2026-12-17T105642.json'), JSON.stringify({ concept_id: 'G4-FRC-C1', groups: [], trap_groups: [], checks: { ok: false, failures: ['old'] } }));
+    expect(readRun(d).stops).toEqual([]);
+  });
+  it('two base-skill groups stop the load unless run.json allows them for that concept; zero always stops', () => {
+    const r = readRun(FIX3);
+    const m = structuredClone(r.merges.find((x) => x.concept_id === 'G4-FRC-C1')!) as MergeFile;
+    m.groups[2]!.chosen = { ...m.groups[2]!.chosen, type: 'base_skill' };
+    expect(mergeChecks(m, r.answers).join()).toContain('2 base_skill groups');
+    expect(mergeChecks(m, r.answers, { multiBaseOk: true }).join()).not.toContain('base_skill groups');
+    for (const g of m.groups) if (g.chosen.type === 'base_skill') g.chosen = { ...g.chosen, type: 'hidden_rule' };
+    expect(mergeChecks(m, r.answers, { multiBaseOk: true }).join()).toContain('0 base_skill groups');
+  });
+  it('examples side by side, Claude first, the kept one marked; questions: options with the correct one and the wrong tags', () => {
+    const it3 = (id: number, model: 'claude' | 'gemini', idx: number, example: string): DiscItem => ({ item_id: id, concept_id: 'C1', model, kind: 'micro_concept', idx,
+      payload: { statement: 's', example, needs_picture: model === 'gemini' }, flags: model === 'claude' ? ['arithmetic: x'] : [] });
+    const grp = g({ items: [{ list: 'B', model: 'gemini', index: 1, item_id: 2 }, { list: 'A', model: 'claude', index: 1, item_id: 1 }], item_ids: [2, 1],
+      chosen: { name: 'n', statement: 's', type: 'misconception', example: 'G ex', from: 'B', use_index: 1 } });
+    expect(examplesOf(grp, [it3(1, 'claude', 1, 'C ex'), it3(2, 'gemini', 1, 'G ex')])).toEqual([
+      { model: 'claude', idx: 1, example: 'C ex', needs_picture: false, flags: ['arithmetic: x'], used: false },
+      { model: 'gemini', idx: 1, example: 'G ex', needs_picture: true, flags: [], used: true }]);
+    expect(examplesOf(g({ item_ids: [1], items: [{ list: 'A', model: 'claude', index: 0, item_id: 1 }] }), [{ ...it3(1, 'claude', 0, 'x'), payload: { sample: {} } }])).toEqual([]);   // v1.5 items: none
+    expect(questionOptions({ stem: 'q', options: { A: '1', B: '2', C: '3', D: '4' }, correct: 'C', wrong_tags: { A: 'a', B: 'b', D: 'd' } }).map((o) => [o.letter, o.correct, o.tag]))
+      .toEqual([['A', false, 'a'], ['B', false, 'b'], ['C', true, null], ['D', false, 'd']]);
+    expect(questionOptions(null)).toEqual([]);
+  });
+  it('question file checks: shape (four options, distinct, a correct letter, a tag on each wrong option), run id, duplicates', () => {
+    const good = { stem: 'Which is equal to 1/2?', options: { A: '2/4', B: '2/3', C: '1/3', D: '3/4' }, correct: 'A', wrong_tags: { B: 'adds 1 to both', C: 'top only', D: 'swaps' } };
+    expect(questionShape(good)).toEqual([]);
+    expect(questionShape({ ...good, options: { ...good.options, D: '2/4' } })).toEqual(['two options are the same']);
+    expect(questionShape({ ...good, correct: 'E' })[0]).toContain('correct must be a letter');
+    expect(questionShape({ ...good, wrong_tags: { B: 'x' } })).toEqual(['no tag for wrong option(s) C, D']);
+    expect(questionShape([])).toEqual(['not an object']);
+    const d = mkdtempSync(join(tmpdir(), 'q-'));
+    const f = join(d, 'questions.json');
+    const row = { group_pk: 5, group_id: 'G2', concept_id: 'C1', question: good, flags: [] };
+    writeFileSync(f, JSON.stringify({ run_id: 'R1', status: 'ok', prompt: { version: 'v1', sha256: 'x' }, model: 'm', questions: [row, row] }));
+    expect(readQuestions(f, 'R2').stops.join('\n')).toMatch(/run_id R1 is not R2[\s\S]*appears twice/);
+  });
+});

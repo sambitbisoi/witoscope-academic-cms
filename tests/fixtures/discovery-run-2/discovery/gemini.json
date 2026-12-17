@@ -1,0 +1,223 @@
+{
+ "model": "gemini",
+ "model_id": "fake-gemini",
+ "status": "ok",
+ "errors": [],
+ "flags": {
+  "G4-FRC-C1": [],
+  "G4-FRC-C702": []
+ },
+ "quality": [],
+ "quality_flagged": false,
+ "splits": {},
+ "concepts": [
+  {
+   "concept_id": "G4-FRC-C1",
+   "micro_concepts": [
+    {
+     "is_base_skill": true,
+     "statement": "Know how to find a fraction equal to a given one by scaling both terms by the same number.",
+     "failure": "No trap: the child needs the basic skill",
+     "ceiling": "Simple",
+     "ceiling_reason": "Single scaling step.",
+     "sample": {
+      "stem": "Which fraction equals 3/4?",
+      "options": {
+       "A": "6/8",
+       "B": "6/7",
+       "C": "4/5",
+       "D": "3/8"
+      },
+      "correct": "A",
+      "wrong_tags": {
+       "B": "adds 3 to both terms",
+       "C": "adds 1 to both terms",
+       "D": "doubles only the denominator"
+      },
+      "needs_picture": false,
+      "picture_description": ""
+     }
+    },
+    {
+     "is_base_skill": false,
+     "statement": "To keep a fraction the same size, multiply both terms by one number; never add the same number to both.",
+     "failure": "Adds the same number to numerator and denominator.",
+     "ceiling": "Simple",
+     "ceiling_reason": "Visible in a basic item.",
+     "sample": {
+      "stem": "Aman writes 2/5 = 4/7. What did he do wrong?",
+      "options": {
+       "A": "Added 2 to both terms",
+       "B": "Multiplied both by 2",
+       "C": "Nothing, it is right",
+       "D": "Divided both by 2"
+      },
+      "correct": "A",
+      "wrong_tags": {
+       "B": "does not check what was done",
+       "C": "believes adding keeps fractions equal",
+       "D": "guesses an operation"
+      },
+      "needs_picture": false,
+      "picture_description": ""
+     }
+    },
+    {
+     "is_base_skill": false,
+     "statement": "Change both terms: multiply the top and the bottom by the same number, not only the bottom.",
+     "failure": "Multiplies only the denominator (or only the numerator) in a hurry.",
+     "ceiling": "Simple",
+     "ceiling_reason": "A one-step slip.",
+     "sample": {
+      "stem": "Fill in the box: 5/6 = ?/12",
+      "options": {
+       "A": "10",
+       "B": "5",
+       "C": "11",
+       "D": "12"
+      },
+      "correct": "A",
+      "wrong_tags": {
+       "B": "keeps the numerator unchanged",
+       "C": "adds 6 to the numerator",
+       "D": "copies the new denominator"
+      },
+      "needs_picture": false,
+      "picture_description": ""
+     }
+    },
+    {
+     "is_base_skill": false,
+     "statement": "Use the ratio of the terms: split the total in the same ratio as the top and the bottom.",
+     "failure": "Tries pairs at random or adds the total to both terms.",
+     "ceiling": "Achiever",
+     "ceiling_reason": "Needs ratio reasoning beyond one scaling step.",
+     "sample": {
+      "stem": "A fraction is equal to 2/3 and its numerator and denominator add up to 25. What is the fraction?",
+      "options": {
+       "A": "10/15",
+       "B": "12/13",
+       "C": "2/23",
+       "D": "8/17"
+      },
+      "correct": "A",
+      "wrong_tags": {
+       "B": "finds any pair adding to 25",
+       "C": "keeps the numerator 2",
+       "D": "guesses a pair"
+      },
+      "needs_picture": false,
+      "picture_description": ""
+     },
+     "combines": [
+      "Equivalent fractions",
+      "Sharing in a ratio"
+     ]
+    }
+   ],
+   "speed_traps": [
+    {
+     "scenario": "Missing numerator where one denominator is a multiple of the other",
+     "clue": "The denominators are 5 and 40, or 4 and 24",
+     "lengthy_way": "Writes the list of equal fractions one by one",
+     "quick_way": "Divide the bigger denominator by the smaller and multiply the numerator by that number",
+     "holds_when": "Only when one denominator divides the other exactly",
+     "example": "2/7 = ?/42: 42 ÷ 7 = 6, so 2 × 6 = 12",
+     "rule": "Find the multiplier from the denominators, then apply it to the numerator."
+    },
+    {
+     "scenario": "Checking whether two fractions are equal",
+     "clue": "Two fractions given, \"are they equal?\"",
+     "lengthy_way": "Simplifies both fractions fully",
+     "quick_way": "Cross-multiply: a/b = c/d when a × d = b × c",
+     "holds_when": "Holds for any two fractions; the products must be equal",
+     "example": "4/6 and 6/9: 4 × 9 = 36 and 6 × 6 = 36, so equal",
+     "rule": "Two fractions are equal when the cross products are equal."
+    }
+   ]
+  },
+  {
+   "concept_id": "G4-FRC-C702",
+   "micro_concepts": [
+    {
+     "is_base_skill": true,
+     "statement": "Know how to tell which of two unit fractions is bigger.",
+     "failure": "No trap: the child needs the basic skill",
+     "ceiling": "Simple",
+     "ceiling_reason": "Direct.",
+     "sample": {
+      "stem": "Which is the smallest?",
+      "options": {
+       "A": "1/2",
+       "B": "1/6",
+       "C": "1/4",
+       "D": "1/3"
+      },
+      "correct": "B",
+      "wrong_tags": {
+       "A": "thinks a smaller denominator gives a smaller fraction",
+       "C": "picks a middle denominator",
+       "D": "picks a middle denominator"
+      },
+      "needs_picture": false,
+      "picture_description": ""
+     }
+    },
+    {
+     "is_base_skill": false,
+     "statement": "With the same numerator, more parts means smaller parts: the bigger denominator gives the smaller fraction.",
+     "failure": "Compares 8 and 4 as whole numbers and picks the fraction with the bigger denominator.",
+     "ceiling": "Simple",
+     "ceiling_reason": "Single comparison.",
+     "sample": {
+      "stem": "Which is greater: 1/9 or 1/7?",
+      "options": {
+       "A": "1/9",
+       "B": "1/7",
+       "C": "They are equal",
+       "D": "Cannot tell"
+      },
+      "correct": "B",
+      "wrong_tags": {
+       "A": "compares 9 and 7 as whole numbers",
+       "C": "thinks all unit fractions are equal",
+       "D": "thinks fractions cannot be compared"
+      },
+      "needs_picture": false,
+      "picture_description": ""
+     }
+    },
+    {
+     "is_base_skill": false,
+     "statement": "Compare unit fractions only when they are parts of the same whole or of equal wholes.",
+     "failure": "Compares 1/2 of a small cake with 1/4 of a big cake as if the wholes were equal.",
+     "ceiling": "Medium",
+     "ceiling_reason": "Needs the size of the whole.",
+     "sample": {
+      "stem": "Ravi ate 1/2 of a small roti. Meena ate 1/4 of a roti twice as big. Who ate more?",
+      "options": {
+       "A": "Ravi",
+       "B": "Meena",
+       "C": "Both ate the same",
+       "D": "Cannot tell"
+      },
+      "correct": "C",
+      "wrong_tags": {
+       "A": "ignores the size of the whole",
+       "B": "guesses the bigger roti",
+       "D": "thinks different wholes cannot be compared"
+      },
+      "needs_picture": true,
+      "picture_description": "Two round rotis, the second twice as wide. Half of the small one and a quarter of the big one are shaded. The options are words."
+     }
+    }
+   ],
+   "speed_traps": []
+  }
+ ],
+ "at": "2026-12-16T21:54:48",
+ "regions": [
+  "fake"
+ ],
+ "reused_calls": 0
+}

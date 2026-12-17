@@ -85,7 +85,9 @@ try {
     'cms_originality_not_applicable',  // 0063 (English Grammar: originality not applicable)
     'cms_save_passage', 'cms_set_passage_status', 'cms_save_passage_settings',  // 0064 (passage model)
     'cms_passage_recheck', 'cms_retire_passage',  // 0065 (passage questions)
-    'cms_gen_import_passage'];  // 0066 (passage import)
+    'cms_gen_import_passage',  // 0066 (passage import)
+    'cms_set_micro_concept_status', 'cms_flag_question_micro_concept',  // 0071 (micro-concept tree)
+    'cms_accept_discovery_group', 'cms_accept_discovery_group_existing', 'cms_reject_discovery_group', 'cms_accept_trap_group'];  // 0072 (micro-concept discovery)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -321,6 +323,36 @@ try {
     check('info: published courses with an open ✗ check (e.g. a CMS topic retired since)', true, pub.length ? pub.map((p) => `${p.course_id} ${p.n}`).join(', ') : 'none');
     const [rb] = await sql`select count(*)::int as n from cms.cms_ref_book_chapters`;
     check('info: book chapter reference loaded (npm run import:book-chapters)', true, `${rb!.n} chapters`);
+    const [has73] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_discovery_groups' and column_name = 'dup_of'`;
+    if (has73!.n) {
+      const [dx] = await sql`select
+          (select count(*)::int from cms.cms_discovery_groups g cross join lateral jsonb_array_elements(coalesce(g.dup_of, '[]')) e
+            where not exists (select 1 from cms.cms_discovery_groups o where o.group_pk = (e ->> 'group_pk')::bigint and o.run_id = g.run_id
+                                and o.kind = g.kind and o.concept_id = e ->> 'concept_id' and o.group_id = e ->> 'group_id' and o.concept_id <> g.concept_id)
+               or e ->> 'suggested_owner' not in (g.concept_id, e ->> 'concept_id')) as bad_flags,
+          (select count(*)::int from cms.cms_discovery_runs r where r.status = 'superseded'
+             and not exists (select 1 from cms.cms_discovery_runs n where n.run_id = r.superseded_by and n.status <> 'superseded')) as bad_superseded,
+          (select count(*)::int from cms.cms_discovery_groups where jsonb_array_length(coalesce(dup_of, '[]')) > 0) as flagged`;
+      check('discovery duplicate flags (0073): each points to a group of the same run and kind under another concept; the owner is one of the two; superseded runs name a live run',
+        dx!.bad_flags === 0 && dx!.bad_superseded === 0, `${dx!.flagged} flagged groups, ${dx!.bad_flags} bad flags, ${dx!.bad_superseded} bad superseded runs`);
+    }
+    const [has74] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_discovery_groups' and column_name = 'question'`;
+    if (has74!.n) {
+      const [qx] = await sql`select count(*) filter (where question is not null)::int as n,
+          count(*) filter (where question is not null and (status <> 'accepted' or kind <> 'micro_concept'))::int as not_accepted,
+          count(*) filter (where question is not null and not (
+              jsonb_typeof(question) = 'object' and coalesce(btrim(question ->> 'stem'), '') <> ''
+              and jsonb_typeof(question -> 'options') = 'object'
+              and (select array_agg(k order by k) from jsonb_object_keys(question -> 'options') k) = array['A', 'B', 'C', 'D']
+              and (select bool_and(coalesce(btrim(v), '') <> '') from jsonb_each_text(question -> 'options') x(k, v))
+              and question ->> 'correct' in ('A', 'B', 'C', 'D')
+              and jsonb_typeof(question -> 'wrong_tags') = 'object'
+              and (select bool_and(coalesce(btrim(question -> 'wrong_tags' ->> l), '') <> '') from unnest(array['A', 'B', 'C', 'D']) l where l <> question ->> 'correct')
+          ))::int as bad_shape
+        from cms.cms_discovery_groups`;
+      check('discovery questions (0074): only on accepted micro-concept groups; each has a stem, options A to D, a correct letter and a tag on every wrong option',
+        qx!.not_accepted === 0 && qx!.bad_shape === 0, `${qx!.n} questions, ${qx!.not_accepted} on groups not accepted, ${qx!.bad_shape} with a bad shape`);
+    }
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

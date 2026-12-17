@@ -10,7 +10,7 @@ This is for whoever builds generation runs (the Science and Math engines, Route 
 - **The import never adds, edits or flags** content rows, topics or catalogue items outside the run. A missing topic–class link is only **proposed** (you decide it in Proposed).
 
 ## Route B (Mac) checklist
-1. Run the originality check on the Mac. Every question needs a result, and a near-copy is never imported.
+1. Run the originality check on the Mac. Every question needs a result, and a near-copy is never imported. For a Math pack: `npm run check:originality -- --question-pack <run>/generation-pack.json --write`.
 2. Make the pack. For a PILOT04-style folder, run `npm run gen:pack-pilot -- <run folder>`.
 3. Pilot runs: Sambit marks Approve, Fix or Drop in the review pack (Questions tab) and Rescue in the Failed checks tab.
 4. Dry run on the target, then import:
@@ -55,6 +55,24 @@ Plan: `docs/plan-2026-11-28-english-grammar.md` §6. Stored as `grammar`, shown 
 | Held out | `topic_missing`, `topic_retired`, `concept_missing`, `item_type_missing`, `misconception_missing`, `setting_missing` |
 
 A chat-thread question set (e.g. `docs/grammar/ux-sample-pack.json`) becomes a pack with `npm run gen:pack-english -- <file> --source-run <label>`; it lists any field it can't map.
+
+## Field mapping (Math, `run.subject = math`, migration 0069)
+Minimal scope (Q38 PR 5; Sambit 16 Dec 2026): one part; existing concepts, typical sets, patterns and misconceptions only (no `new:` catalogue items, no parts, no option pictures). Same import, batches, ledger, Held-out area, `--approve` and rollback as Science. Questions land as **Needs review**, created from `generation`, with an MQ ID and a file key `<chapter>-5001…`. **Import a Math pack as `cms_owner`** (`.env.real`): its derived values need `cms_config` and the concept classes, which `cms_gen_writer` can't read.
+
+| Pack | CMS |
+|---|---|
+| `class`, `level` | `cms_questions.class` = the topic's home class; `level` = the pack's `level` (default `class`). Tier is judged against the level. A missing topic–class link is **proposed** |
+| `format` | MCQ-4, MCQ-3, True/False (`options[]` + `answer` A–D) · Typed-number, Typed-decimal, Typed-fraction, Typed-time (`correct` + `accepted[]`; Typed-time is `h:mm`, e.g. `9:45`) |
+| `typical_set_id`, `pattern_id`, `clone_batch_id` | on the question and the version; the typical set must be in the topic's class |
+| `concepts[{concept_id, involvement}]` | `cms_version_concepts`; 1.0 / 0.5 / 0.2, at least one 1.0, at most 3 |
+| `wrong_option_tags[{option, tag, misconception_id?, target_concept_id?, why?}]`, `wrong_answers[{value, …}]` | `cms_version_wrong_answers`; the 9 Math tags; a misconception tag needs its `misconception_id`, a concept error its `target_concept_id`; the correct answer is never tagged |
+| `drivers.*`, `working_memory`, `math_difficulty`, `is_pure_fact`, `strategy` (0–3), `strategy_type`, `strategy_type_2`, `strategy_other_note`, `insight_id`, `trick_ref` | version columns (all required except the last five, so attributes are never pending) |
+| derived values | **not carried**: `gen:import` computes band, load, load driver, style, tier, trap level, isolating and points with `shared/derive.ts`, as the chapter import does |
+| `hints[]` (1–3), `solution_1`, `solution_2` + `solution_2_type` (default Another way), `duration_s` | hints, Solutions 1 and 2, expected duration |
+| `figure`, `figure_needed`, `figure_description`, `figure_brief` | as Science; with a brief and no description, the brief's text is the description |
+| `micro_concepts {primary, secondary[], confidence?}`, `sample` | `cms_question_micro_concepts` (0068): source ai, not reviewed, `is_sample` on the primary. Each must exist and not be retired (proposed is fine). One of **another** concept than the question's own is stored, with a review warning on the run item |
+| version `content_hash` | the structure fingerprint of `shared/version.ts` (so typo fixes on approved Math questions work); the pack's own hash stays in `cms_generation_items` |
+| Held out | `topic_missing`, `topic_retired`, `typical_set_missing`, `typical_set_class`, `pattern_missing`, `concept_missing`, `misconception_missing`, `micro_concept_missing`. Place on another topic from the Held-out screen (it computes the fingerprint for that topic) |
 
 ## Reading passages (English packs, migration 0066)
 Plan: `docs/plan-2026-12-10-q47-passage-model.md` §4–§5. A passage is our own writing; it and all its questions are imported **together or not at all** (one transaction per passage). There is no Held-out area for passage sets.

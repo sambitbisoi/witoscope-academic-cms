@@ -1,4 +1,4 @@
-// Q38 PR 1: import a generation pack into the CMS (Science first). Plan: docs/plan-2026-11-23-q38-direct-generation.md §2.
+// Q38 PR 1: import a generation pack into the CMS (Science; English 0057; Math 0069, as cms_owner). Plan: docs/plan-2026-11-23-q38-direct-generation.md §2.
 //
 //   npm run gen:import -- --pack <run>/generation-pack.json --review <review pack.xlsx>          pilot (default): only Approve / Rescue rows
 //   npm run gen:import -- --pack … --mode steady                                                 steady state (needs gen_steady_state on in the CMS)
@@ -59,6 +59,9 @@ try {
   // Q38 PR 2: cms_owner (as before) or cms_gen_writer (Route B: the generation functions only). --approve needs the admin path.
   const role = await assertRole(sql, ['cms_owner', 'cms_gen_writer']);
   if (approve && role !== 'cms_owner') throw new Error('--approve runs as cms_owner (approval is an admin action); cms_gen_writer can only import');
+  // 0069: the Math derived values are computed here (shared/derive.ts) from cms_config and the concept classes, which
+  // cms_gen_writer has no right to read; a Math pack is imported as cms_owner until that is decided
+  if (pack.run.subject === 'math' && role !== 'cms_owner') throw new Error('a Math pack imports as cms_owner: its derived values need cms_config and the concept classes, which cms_gen_writer can\'t read');
   const [cfg] = await sql<{ c: { batch_size: number } }[]>`select cms.cms_gen_config() as c`;
   const batchSize = Number(opt('--batch') ?? cfg!.c.batch_size);
   // one CMS writer at a time (plan §10): refused while someone else holds the work lease

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
 import { discardHeld, heldItems, placeGenerated, placeHeld, placeTopics, preparePlace, REASON_LABEL, type HeldItem } from './heldOutApi';
 import type { Problem } from '../../shared/types.ts';
+import { isOptionFormat, mathStructureHash, type MathItem } from '../../shared/math-pack.ts';
 
 const go = (id: number | null, status: string) => { location.hash = `#/held-out?${new URLSearchParams({ ...(id ? { id: String(id) } : {}), ...(status !== 'held' ? { status } : {}) })}`; };
 
@@ -130,11 +131,16 @@ function HeldDetail({ h, onChanged }: { h: HeldItem; onChanged: () => void }) {
 }
 
 /** Q38: a question from a generation run, held because its topic, a content row, its setting or its class link is missing.
- *  Fix that in the CMS first (add the row, link the class, …), then Place: the same writer and checks as the pack import. */
-interface PackItem { local_id: string; topic_id: string; class: number; level?: number | null; text: string; options: string[]; answer: string; solution_1: string;
-  linked_rows: { row_id: string; role: string }[]; science_question_type?: number | null; warning_reason?: string | null }
+ *  Fix that in the CMS first (add the row, link the class, …), then Place: the same writer and checks as the pack import.
+ *  0069: a Math item has no linked rows; it shows its answer, concepts, typical set and micro-concepts instead. */
+interface PackItem { local_id: string; topic_id: string; class: number; level?: number | null; text: string; options?: string[] | null; answer?: string | null; solution_1: string;
+  linked_rows?: { row_id: string; role: string }[]; science_question_type?: number | null; warning_reason?: string | null;
+  /** Math (0069) */ format?: string; correct?: string | null; accepted?: string[] | null; concepts?: { concept_id: string; involvement: number }[];
+  typical_set_id?: string; pattern_id?: string | null; micro_concepts?: { primary: string; secondary?: string[] } | null; sample?: boolean }
 function GeneratedDetail({ h, onChanged }: { h: HeldItem; onChanged: () => void }) {
   const q = h.question as unknown as PackItem;
+  const math = h.subject === 'math';
+  const opts = q.options ?? [];
   const [topic, setTopic] = useState('');
   const [note, setNote] = useState('');
   const [discarding, setDiscarding] = useState(false);
@@ -143,7 +149,11 @@ function GeneratedDetail({ h, onChanged }: { h: HeldItem; onChanged: () => void 
   const [done, setDone] = useState<string | null>(null);
   async function place() {
     setBusy(true); setError(null);
-    try { const r = await placeGenerated(h.held_id, topic.trim() || null, note.trim() || null); setDone(`Placed as ${r.question_id} (Needs review, import #${r.import_id}).`); onChanged(); }
+    try {
+      // 0069: a Math version's fingerprint includes its topic; on another topic it is computed here, for that topic
+      const t = topic.trim() || null;
+      const hash = math && t && t !== q.topic_id ? mathStructureHash(h.question as unknown as MathItem, t) : null;
+      const r = await placeGenerated(h.held_id, t, note.trim() || null, hash); setDone(`Placed as ${r.question_id} (Needs review, import #${r.import_id}).`); onChanged(); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   async function discard() {
@@ -159,8 +169,12 @@ function GeneratedDetail({ h, onChanged }: { h: HeldItem; onChanged: () => void 
         <Row k="Run">{h.batch}</Row>
         <Row k="Topic · Class · Level">{q.topic_id} · {q.class} · {q.level ?? q.class}</Row>
         <Row k="Reason">{h.reason}</Row>
-        <Row k="Options">{q.options.map((o, i) => <span key={i}>{'ABCD'[i]}. {o}{'ABCD'[i] === q.answer ? ' ✓' : ''}{i < q.options.length - 1 ? ' · ' : ''}</span>)}</Row>
-        <Row k="Linked rows">{q.linked_rows.map((l) => `${l.row_id} (${l.role})`).join(' · ')}</Row>
+        {math && q.format && !isOptionFormat(q.format)
+          ? <Row k="Answer">{q.format} · correct: <strong>{q.correct}</strong>{q.accepted?.length ? ` · also accepted: ${q.accepted.join(', ')}` : ''}</Row>
+          : <Row k="Options">{math && q.format ? `${q.format} · ` : ''}{opts.map((o, i) => <span key={i}>{'ABCD'[i]}. {o}{'ABCD'[i] === q.answer ? ' ✓' : ''}{i < opts.length - 1 ? ' · ' : ''}</span>)}</Row>}
+        {q.linked_rows && <Row k="Linked rows">{q.linked_rows.map((l) => `${l.row_id} (${l.role})`).join(' · ')}</Row>}
+        {math && <Row k="Concepts · typical set">{(q.concepts ?? []).map((c) => `${c.concept_id} ×${c.involvement}`).join(', ')} · {q.typical_set_id}{q.pattern_id ? ` · pattern ${q.pattern_id}` : ''}</Row>}
+        {math && q.micro_concepts && <Row k="Micro-concepts">{q.micro_concepts.primary} (primary{q.sample ? ', sample' : ''}){(q.micro_concepts.secondary ?? []).map((m) => ` · ${m}`).join('')}</Row>}
         <Row k="Solution 1">{q.solution_1}</Row>
         {q.warning_reason && <Row k="Warning reason">{q.warning_reason}</Row>}
         <Row k="Originality (on the Mac)">{h.originality ? `${h.originality.result}${h.originality.similarity !== null ? ` ${h.originality.similarity}` : ''}${h.originality.closest_ref ? ` · ${h.originality.closest_ref}` : ''}` : 'not checked: it will be pending after placing'}</Row>

@@ -1,0 +1,101 @@
+{
+ "run_id": "FIXTURE-DR-2",
+ "status": "ok",
+ "prompt": {
+  "version": "draft v1",
+  "sha256": "d2966bbced57ca5445ff65f45829df45fc952808ae0533b1c92148f063d09e77"
+ },
+ "model": "claude-sonnet-5-5",
+ "calls": [
+  {
+   "tag": "dup-u1",
+   "concepts": [
+    "G4-FRC-C1",
+    "G4-FRC-C702"
+   ],
+   "pairs": 1,
+   "rejected": 3,
+   "retried": false
+  }
+ ],
+ "notes": [],
+ "pairs": [
+  {
+   "kind": "micro_concept",
+   "a": {
+    "concept_id": "G4-FRC-C1",
+    "group_id": "G6"
+   },
+   "b": {
+    "concept_id": "G4-FRC-C702",
+    "group_id": "G3"
+   },
+   "reason": "Both check that the two fractions are parts of the same whole before they are compared.",
+   "suggested_owner": "G4-FRC-C702"
+  }
+ ],
+ "rejected": [
+  {
+   "pair": {
+    "a": {
+     "concept_id": "G4-FRC-C1",
+     "group_id": "G9"
+    },
+    "b": {
+     "concept_id": "G4-FRC-C702",
+     "group_id": "G2"
+    },
+    "reason": "Made-up group id.",
+    "suggested_owner": "G4-FRC-C1"
+   },
+   "kind": "micro_concept",
+   "why": [
+    "a: G4-FRC-C1 G9 is not a micro-concept group of this run (invented)"
+   ],
+   "call": "dup-u1"
+  },
+  {
+   "pair": {
+    "a": {
+     "concept_id": "G4-FRC-C1",
+     "group_id": "G2"
+    },
+    "b": {
+     "concept_id": "G4-FRC-C1",
+     "group_id": "G4"
+    },
+    "reason": "Same concept.",
+    "suggested_owner": "G4-FRC-C1"
+   },
+   "kind": "micro_concept",
+   "why": [
+    "both groups are under the same concept"
+   ],
+   "call": "dup-u1"
+  },
+  {
+   "pair": {
+    "a": {
+     "concept_id": "G4-FRC-C1",
+     "group_id": "T1"
+    },
+    "b": {
+     "concept_id": "G4-FRC-C702",
+     "group_id": "T1"
+    },
+    "reason": "The second concept has no trap groups.",
+    "suggested_owner": "G4-FRC-C1"
+   },
+   "kind": "speed_trap",
+   "why": [
+    "b: G4-FRC-C702 T1 is not a speed-trap group of this run (invented)"
+   ],
+   "call": "dup-u1"
+  }
+ ],
+ "checks": {
+  "ok": true,
+  "failures": []
+ },
+ "at": "2026-12-16T21:54:48"
+}
