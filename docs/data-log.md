@@ -2,6 +2,22 @@
 
 Changes to real (non-test) data that Sambit approved, with what was done and where the audit trail is.
 
+## 17 Dec 2026: Micro-concepts step 8, merged records and questions; Edit and re-decide on the Discovery screen (migrations 0075, 0076)
+
+**Request (Sambit, 17 Dec 2026):** STEP 8 for run DR-2026-12-16-FRACTIONS: one Claude call per ~50 groups writes the merged record and a draft question for every group not rejected; the Discovery screen shows them, with Edit and re-deciding on accepted and rejected groups. "Approved 0075", "go merge", "go load merge", then (after "can't edit") "Approved 0076" and "Go" for the real 0076 steps were each typed before the step. Sambit paused his clicks before every real step.
+
+| Where | What changed | Audit trail |
+|---|---|---|
+| Model calls (Mac) | `record.py`: 7 Claude Sonnet 5.5 calls (low effort, direct), prompts record-prompt.md v1 and trap-record-prompt.md v1, used as written. 256 records (201 micro-concept, 55 speed trap), USD 1.21 (cap USD 5), 1 retry (a missing tag on a wrong option), no splits. Input: the CMS export only (our own text, no book material). The arithmetic checker read "9 ÷ 3/4" as (9 ÷ 3)/4; it was fixed (a fraction written without spaces is one number) and the 256 records were re-checked without calls: 7 false flags cleared, 0 new; 60 groups flagged for other reasons | `runs/DR-2026-12-16-FRACTIONS/records/records.json`, `record-run.log` |
+| **Real project** | 0075 applied (`cms_discovery_groups.final` and `review_edits`, four helpers, `cms_edit_discovery_group`, the four discovery actions replaced with the same signatures, the view widened with four counts at the end). db:verify passed before and after | `cms_schema_migrations` |
+| Real project | `discovery:load-records --confirm-real`: `final` and `question` set on 256 groups (only where empty; the 29 rejected groups were left out); accepted groups only attached, no micro-concept changed. Trial run first, same counts; no other table changed; a re-run writes nothing. db:verify passed (256 records, 0 bad) | 1 `cms_imports` row (#1501, kind discovery); 256 `cms_reviews` rows (`discovery:load-records`) |
+| **Real project** | 0076 applied: `cms_edit_discovery_group` also works on rejected groups (saved on the group only; a retired MCR / SPT is not touched; Accept after all uses the edit). No row changed. db:verify passed before and after | `cms_schema_migrations` (76) |
+| Mac | The step 8 screen runs in real mode from the worktree on port 5399 (`web/.env.real.local` copied, git-ignored). The real-mode guard refuses a local or missing Supabase address, so a missing `.env.real.local` can no longer fall back to the local database | — |
+
+**Backups:** `CMS-backups/real-cms-2026-12-17-before-0075.dump`, `…-after-0075-records.dump` and `…-before-0076.dump` (79 tables each). Restored into the local database only, for tests and screenshots.
+
+**Incident (17 Dec):** unfinished screen code was first edited in the main checkout, which Sambit's `vite --mode real` server (5199) serves, so it was hot-served to his real session for a while. Real had only the old functions, so a click could only have failed. The work moved to a worktree; the main checkout was restored.
+
 ## 17 Dec 2026: Micro-concepts step 6 (design v1.6), question column and the full Fractions discovery run (migration 0074)
 
 **Request (Sambit, 16–17 Dec 2026):** design v1.6 / merge v4 for the whole Fractions set (MC18 + MC19, 41 concepts): each model's worked example and, later, a question per accepted group. "go calls" and "go load" were each typed before the step. Decisions during the run: a merge name of 13–16 words is a flag (a hard failure only above 16); F32 and F36 may keep two base-skill groups (`run.json` `allow_multi_base`; Sambit picks one at Accept). Report: `~/WitoScope/CMS-updates/2026-12-16-micro-concepts-discovery-full/STEP6-REPORT.md`.

@@ -33,7 +33,9 @@ export interface DiscRun { run_id: string; subject: string; scope: { chapters: s
   superseded_by?: string | null; superseded_at?: string | null }
 export interface DiscConcept { run_id: string; concept_id: string; concept_name: string; concept_class: number; n_groups: number; n_both: number; n_claude_only: number;
   n_gemini_only: number; n_pending: number; n_existing_match: number; n_possible_match: number; n_traps: number; n_traps_pending: number; n_micro_in_cms: number; review_notes: string[];
-  n_dup?: number; n_traps_dup?: number }
+  n_dup?: number; n_traps_dup?: number;
+  /** 0075 */
+  n_accepted?: number; n_rejected?: number; n_no_record?: number; n_problem?: number }
 /** A model's sample question. v1.5 (compact): options {A: …, D: …}, correct = a letter, wrong_tags {letter: short tag}.
  *  Earlier runs: options as a list, wrong_answers with the failure behind each value, a solution. */
 export interface Sample { format?: string; stem?: string; options?: (string | number)[] | Record<string, string | number>; correct?: string | number;
@@ -61,21 +63,28 @@ export interface DiscGroup { group_pk: number; run_id: string; concept_id: strin
   decided_at: string | null; note: string | null; result_micro_id: string | null; result_spt_id: string | null;
   /** 0073: NULL = the run had no duplicate check; [] = checked, no flag */
   dup_of?: DupFlag[] | null;
-  /** 0074: the question written after review (accepted groups only); NULL / absent = none yet */
-  question?: GroupQuestion | null }
+  /** 0074 / 0075: the question written with the merged record (any group not rejected); NULL / absent = none yet */
+  question?: GroupQuestion | null;
+  /** 0075: the merged record as the model wrote it (never edited) and Sambit's edits over it */
+  final?: GroupFinal | null; review_edits?: Record<string, unknown> | null }
+/** 0075: the merged record (record-prompt.md / trap-record-prompt.md v1). */
+export interface GroupFinal { statement?: string; example?: string; scenario?: string; clue?: string; lengthy_way?: string; quick_way?: string; holds_when?: string; rule?: string;
+  note?: string; problem?: string; flags?: string[]; model?: string; prompt_version?: string; written_at?: string }
 /** 0074: a group's written question (questions-prompt.md v1): options A to D, the correct letter, a tag on every wrong option. */
 export interface GroupQuestion { stem: string; options: Record<string, string>; correct: string; wrong_tags: Record<string, string>; needs_picture?: boolean;
-  picture_description?: string; problem?: string; flags?: string[]; model?: string; prompt_version?: string; written_at?: string }
+  picture_description?: string; quick_check?: string; problem?: string; flags?: string[]; model?: string; prompt_version?: string; written_at?: string }
 export interface DupFlag { group_pk: number | null; group_id: string; concept_id: string; reason: string; suggested_owner: string }
 
-export interface DiscFilters { source: string; type: string; ceiling: string; pending: boolean; possible: boolean; existing: boolean; dup: boolean }
-export const NO_DISC_FILTERS: DiscFilters = { source: '', type: '', ceiling: '', pending: false, possible: false, existing: false, dup: false };
-export const anyDiscFilter = (f: DiscFilters) => !!(f.source || f.type || f.ceiling || f.pending || f.possible || f.existing || f.dup);
+export interface DiscFilters { source: string; type: string; ceiling: string; pending: boolean; possible: boolean; existing: boolean; dup: boolean; noRecord: boolean; problem: boolean }
+export const NO_DISC_FILTERS: DiscFilters = { source: '', type: '', ceiling: '', pending: false, possible: false, existing: false, dup: false, noRecord: false, problem: false };
+export const anyDiscFilter = (f: DiscFilters) => !!(f.source || f.type || f.ceiling || f.pending || f.possible || f.existing || f.dup || f.noRecord || f.problem);
 export const dupFlags = (g: Pick<DiscGroup, 'dup_of'>): DupFlag[] => (Array.isArray(g.dup_of) ? g.dup_of : []);
 export function groupMatches(g: DiscGroup, f: DiscFilters): boolean {
   if (f.source && g.source !== f.source) return false;
   if (f.pending && g.status !== 'pending') return false;
   if (f.dup && dupFlags(g).length === 0) return false;     // possible duplicate: micro-concept and speed-trap groups alike
+  if (f.noRecord && g.final) return false;                 // 0075: no merged record yet
+  if (f.problem && !problemOf(g).length) return false;     // 0075: a record note or a problem
   if (g.kind === 'speed_trap') return true;   // type, ceiling, possible / existing match are micro-concept filters only (the trap link is never a filter)
   if (f.type && g.chosen.type !== f.type) return false;
   if (f.ceiling && g.chosen.ceiling !== f.ceiling) return false;
@@ -125,7 +134,8 @@ export const linkText = (g: Pick<DiscGroup, 'related_micro_id' | 'link_strength'
 export function outcomeText(g: DiscGroup): string | null {
   if (g.status === 'accepted') return g.kind === 'speed_trap' ? `Accepted as ${g.result_spt_id}` : `Accepted as ${g.result_micro_id}`;
   if (g.status === 'accepted_existing') return `Accepted as existing ${g.result_micro_id}`;
-  if (g.status === 'rejected') return `Rejected${g.note ? `: ${g.note}` : ''}`;
+  if (g.status === 'rejected') return `Rejected${g.note ? `: ${g.note}` : ''}${g.kind === 'speed_trap' ? (g.result_spt_id ? ` · ${g.result_spt_id} retired` : '')
+    : g.result_micro_id ? ` · ${g.result_micro_id} retired` : ''}`;
   return null;
 }
 /** The edits to send: only fields that differ from the chosen text (trimmed). */
@@ -135,7 +145,7 @@ export function editsOf(chosen: Record<string, unknown>, draft: Record<string, s
   return out;
 }
 export const wordCount = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
-export interface BulkResult { ok: { group_id: string; id: string }[]; failed: { group_id: string; error: string }[] }
+export interface BulkResult { ok: { group_id: string; id: string; existing?: boolean }[]; failed: { group_id: string; error: string }[]; skipped?: { group_id: string; why: string[] }[] }
 
 /** The runs shown in the run picker and list: superseded runs only when asked for (the open run is always kept). */
 export function visibleRuns(runs: DiscRun[], showSuperseded: boolean, current: string | null): DiscRun[] {
@@ -147,4 +157,83 @@ export function dupText(f: DupFlag, conceptName: (id: string) => string | undefi
   const concept = conceptName(f.concept_id) ?? f.concept_id;
   return { concept, group: groupName(f.group_pk) ?? f.group_id, owner: conceptName(f.suggested_owner) ?? f.suggested_owner,
     ownerIsOther: f.suggested_owner === f.concept_id };
+}
+
+// ---------------------------------------------------------------- step 8 (0075): merged record, question, edits, bulk
+export const MICRO_EDIT_KEYS = ['name', 'type', 'statement', 'example'] as const;
+export const TRAP_EDIT_KEYS = ['scenario', 'clue', 'lengthy_way', 'quick_way', 'holds_when', 'example', 'rule'] as const;
+const nonEmpty = (v: unknown) => v != null && String(v).trim() !== '';
+/** What the screen shows for a field: Sambit's edit, else the merged record, else the merge text (name and type: edit, else merge). Same rule as cms_discovery_current. */
+export function currentText(g: Pick<DiscGroup, 'chosen' | 'final' | 'review_edits'>, k: string): string {
+  const re = g.review_edits ?? {};
+  if (k in re) return String(re[k] ?? '');
+  if (k !== 'name' && k !== 'type' && g.final && nonEmpty((g.final as Record<string, unknown>)[k])) return String((g.final as Record<string, unknown>)[k]);
+  return String(g.chosen[k] ?? '');
+}
+export function currentQuestion(g: Pick<DiscGroup, 'question' | 'review_edits'>): GroupQuestion | null {
+  const re = g.review_edits ?? {};
+  return 'question' in re ? (re.question as GroupQuestion | null) : g.question ?? null;
+}
+/** The record's note and the problem (record or question): the "Has problem or note" filter and the bulk skip. */
+export function problemOf(g: Pick<DiscGroup, 'final' | 'question'>): string[] {
+  const out: string[] = [];
+  if (nonEmpty(g.final?.note)) out.push(`Note: ${g.final!.note!.trim()}`);
+  const p = [g.final?.problem, g.question?.problem].find(nonEmpty);
+  if (p) out.push(`Problem: ${String(p).trim()}`);
+  return out;
+}
+/** A HIGH existing match: the main button is "Accept as existing" (a plain Accept would hit "already has a base skill"). */
+export const highExisting = (g: Pick<DiscGroup, 'kind' | 'existing_match_micro_id' | 'existing_match'>) =>
+  g.kind === 'micro_concept' && !!g.existing_match_micro_id && g.existing_match?.confidence === 'high';
+/** The edits to send: fields whose value differs from what the screen shows now (strings trimmed; the question compared as JSON). */
+export function editsFrom(g: Pick<DiscGroup, 'chosen' | 'final' | 'review_edits' | 'question'>, draft: Record<string, string>, q: GroupQuestion | null): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(draft)) if (v.trim() !== currentText(g, k).trim()) out[k] = v.trim();
+  const cq = currentQuestion(g);
+  if (q && JSON.stringify(normQ(q)) !== JSON.stringify(cq ? normQ(cq) : null)) out.question = normQ(q);
+  return out;
+}
+/** The fields a question keeps when edited (the model's provenance stays in the original). */
+export function normQ(q: GroupQuestion): GroupQuestion {
+  const wrong = Object.fromEntries(['A', 'B', 'C', 'D'].filter((l) => l !== q.correct).map((l) => [l, String(q.wrong_tags?.[l] ?? '').trim()]));
+  const out: GroupQuestion = { stem: String(q.stem ?? '').trim(), options: Object.fromEntries(['A', 'B', 'C', 'D'].map((l) => [l, String(q.options?.[l] ?? '').trim()])),
+    correct: q.correct, wrong_tags: wrong, needs_picture: !!q.needs_picture, picture_description: String(q.picture_description ?? '').trim() };
+  if (q.quick_check != null) out.quick_check = String(q.quick_check).trim();
+  return out;
+}
+/** Problems that stop a question edit from being saved (the server checks the same). */
+export function questionProblems(q: GroupQuestion | null): string[] {
+  if (!q) return [];
+  const out: string[] = [];
+  if (!String(q.stem ?? '').trim()) out.push('a stem');
+  const vals = ['A', 'B', 'C', 'D'].map((l) => String(q.options?.[l] ?? '').trim());
+  if (vals.some((v) => !v)) out.push('four options');
+  else if (new Set(vals.map((v) => v.toLowerCase())).size < 4) out.push('four different options');
+  if (!['A', 'B', 'C', 'D'].includes(q.correct)) out.push('a correct letter');
+  else if (['A', 'B', 'C', 'D'].some((l) => l !== q.correct && !String(q.wrong_tags?.[l] ?? '').trim())) out.push('a tag on each wrong option');
+  return out;
+}
+/** The first sentence-ish part of an example, for the one-line view on the card. */
+export const shortLine = (s: string, max = 160) => (s.length <= max ? s : `${s.slice(0, max).replace(/\s+\S*$/, '')} …`);
+
+export interface BulkPlan { asNew: DiscGroup[]; asExisting: DiscGroup[]; skipped: { g: DiscGroup; why: string[] }[] }
+/** "Accept selected": high existing matches → Accept as existing (text kept), the rest → Accept; skipped and listed: a duplicate flag,
+ *  a medium or unsure existing match, a possible-match note, a record note or problem, and a base-skill group of a concept that has
+ *  two base-skill groups. `concept` = every group of the concept (to count base-skill groups). */
+export function bulkPlan(picked: DiscGroup[], concept: DiscGroup[]): BulkPlan {
+  const plan: BulkPlan = { asNew: [], asExisting: [], skipped: [] };
+  const bases = concept.filter((x) => x.kind === 'micro_concept' && x.status !== 'rejected' && currentText(x, 'type') === 'base_skill').length;
+  for (const g of picked) {
+    if (g.status !== 'pending' && g.status !== 'rejected') continue;
+    const why: string[] = [];
+    if (dupFlags(g).length) why.push('possible duplicate');
+    if (g.kind === 'micro_concept' && g.existing_match_micro_id && !highExisting(g)) why.push(`${g.existing_match?.confidence ?? 'unsure'} existing match (${g.existing_match_micro_id})`);
+    if (g.kind === 'micro_concept' && g.possible_match?.length) why.push('possible match');
+    why.push(...problemOf(g).map((p) => (p.startsWith('Note') ? 'record note' : 'problem')));
+    if (g.kind === 'micro_concept' && currentText(g, 'type') === 'base_skill' && bases > 1) why.push('the concept has two base-skill groups');
+    if (why.length) plan.skipped.push({ g, why: [...new Set(why)] });
+    else if (highExisting(g)) plan.asExisting.push(g);
+    else plan.asNew.push(g);
+  }
+  return plan;
 }

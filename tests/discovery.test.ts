@@ -225,3 +225,91 @@ describe('step 6 v1.6 / merge v4: examples, "use", the written question', () => 
     expect(readQuestions(f, 'R2').stops.join('\n')).toMatch(/run_id R1 is not R2[\s\S]*appears twice/);
   });
 });
+
+// ---------------------------------------------------------------- step 8 (0075): merged record, question, edits, filters, bulk
+import { bulkPlan, currentQuestion, currentText, editsFrom, highExisting, problemOf, questionProblems } from '../web/src/discoveryLogic.ts';
+import { readRecords, recordShape, type RecordRow } from '../scripts/lib/discovery-records.ts';
+describe('step 8: the merged record and question on the card', () => {
+  const Q = { stem: 'Which is equal to 2/5?', options: { A: '4/10', B: '4/7', C: '3/6', D: '2/10' }, correct: 'A', wrong_tags: { B: 'adds 2', C: 'adds 1', D: 'top only' } };
+  it('shows Sambit\'s edit, else the merged record, else the merge text; name and type never come from the record', () => {
+    const x = g({ chosen: { name: 'merge name', statement: 'merge statement', example: 'merge example', type: 'misconception' },
+      final: { statement: 'merged statement', example: '' }, question: Q });
+    expect([currentText(x, 'statement'), currentText(x, 'example'), currentText(x, 'name')]).toEqual(['merged statement', 'merge example', 'merge name']);
+    const y = { ...x, review_edits: { statement: 'my statement', question: { ...Q, stem: 'mine?' } } };
+    expect(currentText(y, 'statement')).toBe('my statement');
+    expect(currentQuestion(y)!.stem).toBe('mine?');
+    expect(currentQuestion(x)!.stem).toBe('Which is equal to 2/5?');
+  });
+  it('edits: only what differs from the current text; the question compared as a whole', () => {
+    const x = g({ chosen: { name: 'n', statement: 's', type: 'misconception' }, final: { statement: 'merged', example: 'e' }, question: Q });
+    expect(editsFrom(x, { name: 'n', statement: 'merged ', example: 'e' }, Q)).toEqual({});
+    expect(editsFrom(x, { name: 'n2', statement: 'merged', example: 'e' }, { ...Q, correct: 'A' })).toEqual({ name: 'n2' });
+    const e = editsFrom(x, { statement: 'merged' }, { ...Q, stem: ' new? ' });
+    expect(e.question).toMatchObject({ stem: 'new?', correct: 'A', wrong_tags: { B: 'adds 2', C: 'adds 1', D: 'top only' } });
+    expect(questionProblems({ ...Q, options: { ...Q.options, D: '4/10' } })).toEqual(['four different options']);
+    expect(questionProblems({ ...Q, correct: 'B' })).toEqual(['a tag on each wrong option']);
+  });
+  it('filters "No merged record yet" and "Has problem or note"', () => {
+    const a = g({ group_id: 'G1', final: null });
+    const b = g({ group_id: 'G2', final: { statement: 's', note: 'items disagree' } });
+    const c = g({ group_id: 'G3', final: { statement: 's' }, question: { ...Q, problem: 'the example says 3/6' } });
+    const d = g({ group_id: 'G4', final: { statement: 's', note: '', problem: '' } });
+    const run = (f: Partial<typeof NO_DISC_FILTERS>) => [a, b, c, d].filter((x) => groupMatches(x, { ...NO_DISC_FILTERS, ...f })).map((x) => x.group_id);
+    expect(run({ noRecord: true })).toEqual(['G1']);
+    expect(run({ problem: true })).toEqual(['G2', 'G3']);
+    expect(problemOf(c)).toEqual(['Problem: the example says 3/6']);
+  });
+  it('a high existing match makes Accept as existing the main action; medium does not', () => {
+    expect(highExisting(g({ existing_match_micro_id: 'MCR-1', existing_match: { confidence: 'high' } }))).toBe(true);
+    expect(highExisting(g({ existing_match_micro_id: 'MCR-1', existing_match: { confidence: 'medium' } }))).toBe(false);
+    expect(highExisting(g({ kind: 'speed_trap', existing_match_micro_id: null }))).toBe(false);
+  });
+  it('rejected after accept says which row was retired', () => {
+    expect(outcomeText(g({ status: 'rejected', note: 'dup', result_micro_id: 'MCR-0300' }))).toBe('Rejected: dup · MCR-0300 retired');
+    expect(outcomeText(g({ status: 'rejected', result_micro_id: null }))).toBe('Rejected');
+  });
+  it('bulk: high matches as existing, the rest as new; skips duplicates, medium matches, possible matches, notes, problems and a concept with two base skills', () => {
+    const fin = { statement: 's', note: '', problem: '' };
+    const hi = g({ group_pk: 1, group_id: 'G1', existing_match_micro_id: 'MCR-1', existing_match: { confidence: 'high' }, final: fin });
+    const med = g({ group_pk: 2, group_id: 'G2', existing_match_micro_id: 'MCR-2', existing_match: { confidence: 'medium' }, final: fin });
+    const plain = g({ group_pk: 3, group_id: 'G3', final: fin });
+    const dup = g({ group_pk: 4, group_id: 'G4', dup_of: [{ group_pk: 9, group_id: 'G1', concept_id: 'C2', reason: 'r', suggested_owner: 'C2' }], final: fin });
+    const poss = g({ group_pk: 5, group_id: 'G5', possible_match: [{ group_id: 'G3' }], final: fin });
+    const note = g({ group_pk: 6, group_id: 'G6', final: { ...fin, note: 'disagree' } });
+    const prob = g({ group_pk: 7, group_id: 'G7', final: { ...fin, problem: 'wrong answer' } });
+    const done = g({ group_pk: 8, group_id: 'G8', status: 'accepted', final: fin });
+    const p = bulkPlan([hi, med, plain, dup, poss, note, prob, done], [hi, med, plain, dup, poss, note, prob, done]);
+    expect(p.asExisting.map((x) => x.group_id)).toEqual(['G1']);
+    expect(p.asNew.map((x) => x.group_id)).toEqual(['G3']);
+    expect(Object.fromEntries(p.skipped.map((s) => [s.g.group_id, s.why]))).toEqual({ G2: ['medium existing match (MCR-2)'], G4: ['possible duplicate'],
+      G5: ['possible match'], G6: ['record note'], G7: ['problem'] });
+    const b1 = g({ group_pk: 11, group_id: 'G1', chosen: { type: 'base_skill' }, final: fin });
+    const b2 = g({ group_pk: 12, group_id: 'G2', chosen: { type: 'base_skill' }, final: fin });
+    const other = g({ group_pk: 13, group_id: 'G3', final: fin });
+    const q = bulkPlan([b1, b2, other], [b1, b2, other]);
+    expect(q.skipped.map((s) => [s.g.group_id, s.why])).toEqual([['G1', ['the concept has two base-skill groups']], ['G2', ['the concept has two base-skill groups']]]);
+    expect(q.asNew.map((x) => x.group_id)).toEqual(['G3']);
+    // one base skill rejected: the other is no longer skipped
+    expect(bulkPlan([b1], [b1, { ...b2, status: 'rejected' }, other]).asNew.map((x) => x.group_id)).toEqual(['G1']);
+  });
+});
+
+describe('step 8: the records file checks (no database)', () => {
+  const Q = { stem: 's?', options: { A: '1', B: '2', C: '3', D: '4' }, correct: 'C', wrong_tags: { A: 'a', B: 'b', D: 'd' } };
+  const row = (o: Partial<RecordRow>): RecordRow => ({ group_pk: 1, group_id: 'G1', concept_id: 'C1', kind: 'micro_concept', final: { statement: 'Know how.', example: 'e' }, question: Q, ...o });
+  it('a statement over 30 words, an example over 80, a trap without quick_check or rule, a bad question', () => {
+    expect(recordShape(row({}))).toEqual([]);
+    expect(recordShape(row({ final: { statement: Array(31).fill('w').join(' '), example: Array(81).fill('w').join(' ') } })))
+      .toEqual(['statement has 31 words (max 30)', 'example has 81 words (max 80)']);
+    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: 's', quick_way: 'q' } }))).toEqual(['no rule', 'question has no quick_check']);
+    expect(recordShape(row({ question: { ...Q, correct: 'E' } }))).toEqual(['question: correct must be a letter A to D (got "E")']);
+  });
+  it('the file: run id, prompts, duplicates', () => {
+    const d = mkdtempSync(join(tmpdir(), 'rec-'));
+    const f = join(d, 'records.json');
+    writeFileSync(f, JSON.stringify({ run_id: 'R1', status: 'partial', prompts: { record: { version: 'v1', sha256: 'x' } }, model: 'm', records: [row({}), row({}), row({ group_pk: 2, kind: 'speed_trap', final: { scenario: 's', quick_way: 'q', rule: 'r' }, question: { ...Q, quick_check: 'k' } })] }));
+    const r = readRecords(f, 'R2');
+    expect(r.stops).toEqual(['run_id R1 is not R2', 'no trap prompt version / sha256', 'C1/G1 (group 1): appears twice'].map((x) => (x.startsWith('C1') ? x : `${f}: ${x}`)));
+    expect(r.warnings[0]).toContain('status partial');
+  });
+});

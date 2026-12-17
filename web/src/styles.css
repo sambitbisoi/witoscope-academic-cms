@@ -1340,3 +1340,19 @@ table.disc-runs tr.clickable:hover { background: var(--hover); }
 .disc-group.jumped { outline: 2px solid var(--warn); outline-offset: 2px; transition: outline-color 0.4s; }
 .disc-superseded { background: var(--notice-bg); border: 1px solid var(--notice-line); border-radius: 6px; padding: 6px 10px; }
 .tag.rst-superseded { background: var(--line); color: var(--muted); }
+
+/* Step 8 (0075): merged record + question on the card, original texts behind a toggle, Edit, keep / replace */
+.disc-group.st-accepted, .disc-group.st-accepted_existing { border-left: 3px solid var(--ok); }
+.disc-group.st-rejected { border-left: 3px solid var(--line); opacity: 0.72; }
+.disc-example-line { margin: 2px 0 6px; }
+.disc-orig-toggle { margin: 4px 0; }
+.disc-orig { border-top: 1px dashed var(--row-line); padding-top: 6px; margin-bottom: 6px; }
+.disc-orig .disc-samples { margin-top: 6px; }
+.tag.disc-edited { margin-left: 6px; }
+.disc-qedit { border: 1px solid var(--row-line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; display: grid; gap: 6px; }
+.disc-qedit legend { font-weight: 600; padding: 0 4px; }
+.disc-qedit label { display: grid; gap: 2px; }
+.disc-qopt { display: grid; grid-template-columns: 52px 1fr 1fr; gap: 6px; align-items: center; }
+.disc-qopt label.check { display: flex; }
+.disc-choice { display: block; border: 1px solid var(--row-line); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
+.disc-choice.on { border-color: var(--ok); background: var(--bg); }

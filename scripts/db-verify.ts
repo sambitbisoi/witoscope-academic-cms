@@ -87,7 +87,8 @@ try {
     'cms_passage_recheck', 'cms_retire_passage',  // 0065 (passage questions)
     'cms_gen_import_passage',  // 0066 (passage import)
     'cms_set_micro_concept_status', 'cms_flag_question_micro_concept',  // 0071 (micro-concept tree)
-    'cms_accept_discovery_group', 'cms_accept_discovery_group_existing', 'cms_reject_discovery_group', 'cms_accept_trap_group'];  // 0072 (micro-concept discovery)
+    'cms_accept_discovery_group', 'cms_accept_discovery_group_existing', 'cms_reject_discovery_group', 'cms_accept_trap_group',  // 0072 (micro-concept discovery)
+    'cms_edit_discovery_group'];  // 0075 (discovery records)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -338,8 +339,9 @@ try {
     }
     const [has74] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_discovery_groups' and column_name = 'question'`;
     if (has74!.n) {
+      // step 8 (0075): questions may now sit on any group (pending, accepted, trap); a trap question needs a quick_check
       const [qx] = await sql`select count(*) filter (where question is not null)::int as n,
-          count(*) filter (where question is not null and (status <> 'accepted' or kind <> 'micro_concept'))::int as not_accepted,
+          count(*) filter (where question is not null and kind = 'speed_trap' and coalesce(btrim(question ->> 'quick_check'), '') = '')::int as no_quick_check,
           count(*) filter (where question is not null and not (
               jsonb_typeof(question) = 'object' and coalesce(btrim(question ->> 'stem'), '') <> ''
               and jsonb_typeof(question -> 'options') = 'object'
@@ -350,8 +352,29 @@ try {
               and (select bool_and(coalesce(btrim(question -> 'wrong_tags' ->> l), '') <> '') from unnest(array['A', 'B', 'C', 'D']) l where l <> question ->> 'correct')
           ))::int as bad_shape
         from cms.cms_discovery_groups`;
-      check('discovery questions (0074): only on accepted micro-concept groups; each has a stem, options A to D, a correct letter and a tag on every wrong option',
-        qx!.not_accepted === 0 && qx!.bad_shape === 0, `${qx!.n} questions, ${qx!.not_accepted} on groups not accepted, ${qx!.bad_shape} with a bad shape`);
+      check('discovery questions (0074, relaxed by 0075): each has a stem, options A to D, a correct letter and a tag on every wrong option; a trap question has a quick_check',
+        qx!.no_quick_check === 0 && qx!.bad_shape === 0, `${qx!.n} questions, ${qx!.bad_shape} with a bad shape, ${qx!.no_quick_check} trap questions without a quick_check`);
+      const [has75] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_discovery_groups' and column_name = 'final'`;
+      if (has75!.n) {
+        const [fx] = await sql`select count(*) filter (where final is not null)::int as n,
+            count(*) filter (where final is not null and kind = 'micro_concept' and coalesce(btrim(final ->> 'statement'), '') = '')::int as bad_micro,
+            count(*) filter (where final is not null and kind = 'speed_trap'
+                             and (coalesce(btrim(final ->> 'scenario'), '') = '' or coalesce(btrim(final ->> 'quick_way'), '') = '' or coalesce(btrim(final ->> 'rule'), '') = ''))::int as bad_trap,
+            count(*) filter (where final is not null and (coalesce(final ->> 'prompt_sha256', '') = '' or coalesce(final ->> 'model', '') = ''))::int as no_source,
+            count(*) filter (where review_edits is not null and exists (select 1 from jsonb_object_keys(review_edits) k where not k = any (
+                case kind when 'micro_concept' then array['name', 'type', 'statement', 'example', 'question']
+                          else array['scenario', 'clue', 'lengthy_way', 'quick_way', 'holds_when', 'example', 'rule', 'question'] end)))::int as bad_edit_key,
+            count(*) filter (where review_edits ? 'question' and not cms.cms_discovery_question_ok(review_edits -> 'question'))::int as bad_edit_q,
+            count(*) filter (where status in ('accepted', 'accepted_existing') and kind = 'micro_concept'
+                             and not exists (select 1 from cms.cms_micro_concepts m where m.micro_id = result_micro_id and m.status <> 'retired'))::int as accepted_retired,
+            count(*) filter (where status = 'accepted' and kind = 'speed_trap'
+                             and not exists (select 1 from cms.cms_speed_traps s where s.spt_id = result_spt_id and s.status <> 'retired'))::int as trap_retired
+          from cms.cms_discovery_groups`;
+        check('discovery records (0075): each merged record has its text and its source (model, prompt); Sambit\'s edits use allowed fields and valid questions; an accepted group points to a live MCR / SPT',
+          fx!.bad_micro + fx!.bad_trap + fx!.no_source + fx!.bad_edit_key + fx!.bad_edit_q + fx!.accepted_retired + fx!.trap_retired === 0,
+          `${fx!.n} records; bad: ${fx!.bad_micro} micro, ${fx!.bad_trap} trap, ${fx!.no_source} no source, ${fx!.bad_edit_key} edit keys, ${fx!.bad_edit_q} edited questions; `
+          + `${fx!.accepted_retired} accepted on a retired MCR, ${fx!.trap_retired} on a retired SPT`);
+      }
     }
   }
 
