@@ -17,6 +17,7 @@ Changes to real (non-test) data that Sambit approved, with what was done and whe
 **Backups:** `CMS-backups/real-cms-2026-12-17-before-0075.dump`, `…-after-0075-records.dump` and `…-before-0076.dump` (79 tables each). Restored into the local database only, for tests and screenshots.
 
 **Incident (17 Dec):** unfinished screen code was first edited in the main checkout, which Sambit's `vite --mode real` server (5199) serves, so it was hot-served to his real session for a while. Real had only the old functions, so a click could only have failed. The work moved to a worktree; the main checkout was restored.
+
 ## 17 Dec 2026: Micro-concepts step 6 (design v1.6), question column and the full Fractions discovery run (migration 0074)
 
 **Request (Sambit, 16–17 Dec 2026):** design v1.6 / merge v4 for the whole Fractions set (MC18 + MC19, 41 concepts): each model's worked example and, later, a question per accepted group. "go calls" and "go load" were each typed before the step. Decisions during the run: a merge name of 13–16 words is a flag (a hard failure only above 16); F32 and F36 may keep two base-skill groups (`run.json` `allow_multi_base`; Sambit picks one at Accept). Report: `~/WitoScope/CMS-updates/2026-12-16-micro-concepts-discovery-full/STEP6-REPORT.md`.
