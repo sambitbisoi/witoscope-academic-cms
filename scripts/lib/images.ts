@@ -114,6 +114,18 @@ export function readResults(outDir: string): ModuleResult[] {
     .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as ModuleResult);
 }
 
+/** The cms tables one unit's transaction wrote outside `allowed` (pg_stat_xact_user_tables of that transaction), and any
+ *  update or delete of the grow-only cms_reviews. Empty = fine. */
+export function unitChanges(rows: { relname: string; ins: number; upd: number; del: number }[], allowed: string[]): string[] {
+  const out: string[] = [];
+  for (const r of rows) {
+    if (r.ins + r.upd + r.del === 0) continue;
+    if (!allowed.includes(r.relname)) out.push(`${r.relname}: ${r.ins} inserted, ${r.upd} updated, ${r.del} deleted`);
+    else if (r.relname === 'cms_reviews' && r.upd + r.del > 0) out.push(`cms_reviews: ${r.upd} updated, ${r.del} deleted`);
+  }
+  return out;
+}
+
 /** Problems that stop a result from being recorded (checked on the Mac before any write). */
 export function resultProblems(r: ModuleResult, style: Style): string[] {
   const out: string[] = [];
@@ -123,7 +135,7 @@ export function resultProblems(r: ModuleResult, style: Style): string[] {
   for (const im of r.images ?? []) {
     if (!/^figures\/gen\/g\d+\/[0-9a-f]{16}-(q|opt-[A-F])\.png$/.test(im.image_path) || !im.image_path.startsWith(`figures/gen/${at}/`)) out.push(`${at}: bad key ${im.image_path}`);
     if (im.style_sha !== style.sha) out.push(`${at}: picture ${im.image_path} has style ${im.style_sha?.slice(0, 8)}, the repo's is ${style.sha.slice(0, 8)}`);
-    const want = im.slot === 'question' ? [1024, 640] : [512, 512];
+    const want = im.slot === 'question' ? [1024, 576] : [512, 512];
     if (im.width !== want[0] || im.height !== want[1]) out.push(`${at}: ${im.image_path} is ${im.width}×${im.height}, expected ${want.join('×')}`);
     if (!/^[0-9a-f]{64}$/.test(im.sha256 ?? '')) out.push(`${at}: ${im.image_path} has no sha256`);
   }

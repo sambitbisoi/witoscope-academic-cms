@@ -1,7 +1,7 @@
 // Images phase 1 (Sambit 18 Dec 2026, Route B; design §5–§6, §11): the pictures of one discovery group, reviewed together with
 // the group. Shows the current pictures (signed links), the automatic check's state and reason, the picture descriptions
 // (editable, explicit Save), Approve / Reject per picture (audited) and Regenerate (a job for the Mac worker, images:worker).
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { signedUrl } from './imageApi';
 import { approveImage, cancelJob, imagePanel, queueJob, rejectImage, saveMedia, type ImagePanel, type MediaEdit, type PanelCheck, type PanelImage, type PanelJob } from './discoveryImagesApi';
 import { estimateImages, IMAGE_MODELS, usd } from '../../shared/image-cost.ts';
@@ -36,7 +36,10 @@ function editOf(d: Draft, p: ImagePanel | null): MediaEdit {
 }
 const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 
-export function DiscoveryImages({ groupPk, q, rejected }: { groupPk: number; q: Q; rejected: boolean }) {
+/** status / onStatusChange: the group's image_status as the card knows it; when the panel reads a different one (a picture
+ *  approved or rejected, a job finished) the card reloads the group, so its Accept block (Sambit 18 Dec 2026) follows at once. */
+export function DiscoveryImages({ groupPk, q, rejected, status, onStatusChange }: { groupPk: number; q: Q; rejected: boolean;
+  status?: string | null; onStatusChange?: () => void }) {
   const [p, setP] = useState<ImagePanel | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -52,6 +55,12 @@ export function DiscoveryImages({ groupPk, q, rejected }: { groupPk: number; q: 
   }, [groupPk, q, editing]);
   useEffect(() => { void load(); }, [load]);
   const open = p?.jobs.find((j) => j.status === 'queued' || j.status === 'running') ?? null;
+  const told = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const now = p ? p.image_status ?? null : undefined;
+    if (now === undefined || !onStatusChange || now === (status ?? null) || told.current === now) return;
+    told.current = now; onStatusChange();
+  }, [p, status, onStatusChange]);
   // while a job is open: refresh every 5 s (the worker writes the result)
   useEffect(() => { if (!open) return; const t = setInterval(() => { void load(); }, 5000); return () => clearInterval(t); }, [open, load]);
 
@@ -209,7 +218,7 @@ function RegenDialog({ q, p, start, hasCurrent, onClose, onQueue }: { q: Q; p: I
         <DescEditor q={q} d={d} onChange={setD} only={scope === 'all' ? undefined : { question: scope === 'question', options: scope === 'options' ? keys : [] }} />
         <label className="small disc-inline"><input type="checkbox" checked={pro} onChange={(e) => setPro(e.target.checked)} /> Use the Pro image model ({IMAGE_MODELS.pro})</label>
         <p className="small"><strong>{n} picture{n === 1 ? '' : 's'}</strong> · estimated {usd(est.usd)} (at most {usd(est.worst_usd)} with the one redraw)
-          <span className="muted"> · prices assumed, not verified</span></p>
+          <span className="muted"> · listed Vertex prices of 18 Dec 2026</span></p>
         {p.worker?.alive ? <p className="small muted">The Mac worker is running.</p> : <p className="small warn">The Mac worker is not running: the job waits until <code>npm run images:worker</code> starts.</p>}
         {err && <p className="error small">{err}</p>}
         <div className="row-actions">

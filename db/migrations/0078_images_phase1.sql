@@ -28,8 +28,10 @@
 --            cms_image_job_fail
 --  Blockers  a production question version can't be approved while its image_status is generating, auto_checked or
 --            image_failed (new trigger; the existing needs_image / to_check blockers are unchanged).
+--            A discovery group whose question needs a picture can't be accepted until its pictures are approved
+--            (new trigger, step 2; groups already accepted are unchanged; Reject stays possible).
 --  Left out (phase 1): the style table (the style block is a versioned JSON file in the repo; its sha is stored on every
---            image), the bank-question screens, option-picture export to the app, and any block on Accept of a group.
+--            image), the bank-question screens and option-picture export to the app.
 
 -- ---------------------------------------------------------------- statuses
 alter table cms.cms_question_versions drop constraint cms_question_versions_image_status_check;
@@ -781,3 +783,33 @@ $$;
 revoke execute on function cms.cms_version_image_gen_block() from public;
 create trigger cms_version_image_gen_block before insert or update of status on cms.cms_question_versions
   for each row execute function cms.cms_version_image_gen_block();
+
+-- ---------------------------------------------------------------- Accept blocker for discovery groups (Sambit, 18 Dec 2026, step 2)
+-- A group whose question needs a picture (the question the screen shows: review_edits.question, else question; needs_picture
+-- true) can't be ACCEPTED (accepted or accepted_existing) until all its pictures are approved (image_status has_image).
+-- Fires only on a move into an accepted status, so groups already accepted are unchanged; Reject and Edit stay possible.
+create function cms.cms_discovery_image_accept_block()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+declare
+  q jsonb := case when coalesce(new.review_edits, '{}') ? 'question' then new.review_edits -> 'question' else new.question end;
+begin
+  if new.status in ('accepted', 'accepted_existing') and old.status not in ('accepted', 'accepted_existing')
+     and jsonb_typeof(q) = 'object' and q -> 'needs_picture' = 'true'::jsonb
+     and new.image_status is distinct from 'has_image' then
+    raise exception 'group % of % can''t be accepted yet: its question needs a picture and %.', new.group_id, new.concept_id,
+      case coalesce(new.image_status, 'needs_image')
+        when 'needs_image' then 'it has no picture yet'
+        when 'generating' then 'its pictures are being generated'
+        when 'to_check' then 'its pictures are not checked yet'
+        when 'auto_checked' then 'its pictures are auto-checked but not approved by Sambit'
+        else 'its pictures failed their check' end;
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function cms.cms_discovery_image_accept_block() from public;
+create trigger cms_discovery_image_accept_block before update of status on cms.cms_discovery_groups
+  for each row execute function cms.cms_discovery_image_accept_block();

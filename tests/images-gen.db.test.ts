@@ -68,7 +68,7 @@ function result(gpk: number, o: { job_id?: number | null; result?: 'auto_checked
   const pic = (attempt: number, [slot, key]: [string, string | null]): Pic => {
     const h = sha();
     return { attempt_no: attempt, slot: slot as Pic['slot'], option_key: key, image_path: `figures/gen/g${gpk}/${h.slice(0, 16)}-${slot === 'question' ? 'q' : `opt-${key}`}.png`,
-      width: slot === 'question' ? 1024 : 512, height: slot === 'question' ? 640 : 512, sha256: h, model: 'gemini-3.1-flash-image', prompt_sha: 'p'.repeat(64),
+      width: slot === 'question' ? 1024 : 512, height: slot === 'question' ? 576 : 512, sha256: h, model: 'gemini-3.1-flash-image', prompt_sha: 'p'.repeat(64),
       description: 'made-up', style_version: style.version, style_sha: style.sha, cost_usd: 0.034, final: true, check_state: null };
   };
   for (const s of slots) images.push(pic(1, s));
@@ -220,6 +220,30 @@ describe('images 0078: Regenerate button → Mac worker → review', () => {
       await expect(reader.unsafe(q), q).rejects.toThrow(/permission denied/);
   });
 
+  it('Accept of a group whose question needs a picture waits for approved pictures (step 2); Reject and already-accepted groups are unaffected', async () => {
+    if (!hasImages) return;
+    await rolledBack(async (tx) => {
+      const gpk = await aGroup(tx);
+      const [m] = await tx`select micro_id from cms.cms_micro_concepts order by micro_id limit 1`;
+      const accept = (sp: Tx) => sp`update cms.cms_discovery_groups set status = 'accepted_existing', result_micro_id = ${m!.micro_id}, decided_at = now() where group_pk = ${gpk}`;
+      await fails(tx, accept, /can't be accepted yet: its question needs a picture and it has no picture yet/);
+      for (const [st, re] of [['generating', /being generated/], ['to_check', /not checked yet/], ['auto_checked', /auto-checked but not approved/], ['image_failed', /failed their check/]] as const) {
+        await tx`update cms.cms_discovery_groups set image_status = ${st} where group_pk = ${gpk}`;
+        await fails(tx, accept, re);
+      }
+      // Sambit's edit that says no picture is needed (review_edits.question) lets it through
+      await tx`update cms.cms_discovery_groups set review_edits = ${tx.json({ question: { ...QUESTION, needs_picture: false } } as never)} where group_pk = ${gpk}`;
+      await tx.savepoint(async (sp) => { await accept(sp as unknown as Tx); throw new Done(); }).catch((e) => { if (!(e instanceof Done)) throw e; });
+      await tx`update cms.cms_discovery_groups set review_edits = null where group_pk = ${gpk}`;
+      // approved pictures: Accept works; afterwards a status change between accepted states and Reject stay possible
+      await tx`update cms.cms_discovery_groups set image_status = 'has_image' where group_pk = ${gpk}`;
+      await accept(tx);
+      await tx`update cms.cms_discovery_groups set image_status = 'auto_checked' where group_pk = ${gpk}`;
+      await tx`update cms.cms_discovery_groups set note = 'still accepted' where group_pk = ${gpk}`;
+      await tx`update cms.cms_discovery_groups set status = 'rejected', result_micro_id = null where group_pk = ${gpk}`;
+      await fails(tx, accept, /can't be accepted yet/);
+    });
+  });
   it('a production version cannot be approved while its picture is generating, auto-checked or failed', async () => {
     if (!hasImages) return;
     await rolledBack(async (tx) => {

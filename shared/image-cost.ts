@@ -1,20 +1,21 @@
 // Estimated cost of drawing and checking pictures (images phase 1, Sambit 18 Dec 2026). Used by the Regenerate dialog and
-// by images:plan. ASSUMED prices, not verified: they match image_prices_assumed in
-// ~/WitoScope/ContentResearch/_shared/images/config.json (1,120 output image tokens per 1K picture, measured by the ping of
-// 18 Dec). The real cost comes from the run ledger after the call.
+// by images:plan. LISTED Vertex prices (pricing page read 18 Dec 2026, Standard tier, global endpoint), as image_prices in
+// ~/WitoScope/ContentResearch/_shared/images/config.json: a 1K picture = 1,120 output image tokens = $0.067 (Flash Image),
+// $0.134 (Pro Image), $0.034 (Flash-Lite Image), plus the prompt and reference input (and Pro's ~245 thinking tokens at the
+// text price), rounded up below. The real cost comes from the run ledger after the call.
 
 export const IMAGE_MODELS = {
   cheap: 'gemini-3.1-flash-image',
   pro: 'gemini-3-pro-image',
 } as const;
 
-/** USD per picture (ASSUMED). */
+/** USD per picture (listed output price per 1K picture + input, rounded up). */
 export const DRAW_USD: Record<string, number> = {
-  'gemini-3.1-flash-lite-image': 0.017,
-  'gemini-3.1-flash-image': 0.034,
-  'gemini-3-pro-image': 0.165,
+  'gemini-3.1-flash-lite-image': 0.036,
+  'gemini-3.1-flash-image': 0.069,
+  'gemini-3-pro-image': 0.14,
 };
-/** USD per blind check of one question (ASSUMED: a Flash text model reading the pictures). */
+/** USD per blind check of one question (Gemini 3.8 Flash at the listed $0.75 / $3.75 per 1M tokens; a rounded-up allowance). */
 export const CHECK_USD = 0.01;
 
 export type ImageEstimate = { pictures: number; usd: number; worst_usd: number; model: string };

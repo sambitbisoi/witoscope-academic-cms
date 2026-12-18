@@ -29,7 +29,7 @@ try {
   const est = estimateImages(jobs.length, IMAGE_MODELS.cheap);
   console.log(`images:plan ${runId}: ${rows.length} group(s) ask for a picture; ${jobs.length} to draw; style ${style.version} (${style.sha.slice(0, 12)})`);
   for (const r of rows.filter((x) => x.why_not)) console.log(`  skip g${r.group_pk} ${r.group_id}: ${r.why_not}`);
-  console.log(`  estimate (ASSUMED prices): ${usd(est.usd)}, at most ${usd(est.worst_usd)} with every redraw; limit ${usd(limit)}`);
+  console.log(`  estimate (listed Vertex prices, 18 Dec 2026): ${usd(est.usd)}, at most ${usd(est.worst_usd)} with every redraw; limit ${usd(limit)}`);
   if (est.worst_usd > limit) { console.log(`STOP: the worst case is above the limit; nothing written.`); code = 2; }
   else {
     writeFileSync(resolve(out), JSON.stringify({ ...jobsFile(runId, jobs), estimate: est }, null, 1));

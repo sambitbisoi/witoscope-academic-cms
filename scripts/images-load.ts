@@ -5,14 +5,15 @@
 //   npx tsx [--env-file=.env.real] scripts/images-load.ts --run <run id> --out <module out folder> (--check | --dry-run | --confirm-real)
 //        [--bucket <folder>]  local rehearsal: the bucket folder the module wrote to (checks every file and its sha256)
 //        [--report <json>]
-// Exit 2 on a failed check; 3 when a table outside the picture tables changed (that unit is rolled back).
+// Exit 2 on a failed check; 3 when a table outside the picture tables changed (a group's own write: that unit is rolled back;
+// the whole-schema fingerprint before vs after the load: reported, the load is already committed).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { assertCmsOwner, connect, freshConnections, type Lease, takeLease, targetUrl } from './lib/db.ts';
 import { diffFingerprints, fingerprint, maxId } from './lib/fingerprint.ts';
-import { alreadyRecorded, filesProblems, loadStyle, readResults, record, recordInput, resultProblems } from './lib/images.ts';
+import { alreadyRecorded, filesProblems, loadStyle, readResults, record, recordInput, resultProblems, unitChanges } from './lib/images.ts';
 
 const args = process.argv.slice(2);
 const opt = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] ?? null : null);
@@ -25,6 +26,9 @@ if (!local && !check && !dryRun && !confirmReal) { console.error(`Refusing to wr
 
 // tables a picture result may change; everything else must stay as it was
 const PICTURE_TABLES = ['cms_version_images', 'cms_image_checks', 'cms_image_jobs', 'cms_image_media', 'cms_work_lease'];
+// per group (inside its transaction, cheap): the cms tables it wrote must be these; reviews only grow; the group changes only
+// in image_status. The whole-schema fingerprint is taken once before and once after the load (Sambit 18 Dec 2026, step 2).
+const UNIT_TABLES = [...PICTURE_TABLES, 'cms_reviews', 'cms_discovery_groups'];
 const style = loadStyle();
 // the module's run id is the discovery run's id, or that id + '-images' (the batch runner's ledger run); every group is also
 // checked to belong to the run in the CMS before anything is written
@@ -81,21 +85,23 @@ try {
                 ${sql.json({ results: todo.length } as never)}) returning import_id`;
       tally.import_id = Number(imp!.import_id);
     }
-    // one fingerprint per group: the state after a committed group is the "before" of the next (this script holds the lease)
-    // grow-only tables (reviews, imports) are compared up to one cut-off taken here, after this load's import row
+    // one whole-schema fingerprint before the load and one after it (this script holds the lease); grow-only tables
+    // (reviews, imports) are compared up to one cut-off taken here, after this load's import row
     const upTo = await growOnly();
-    let before = await fingerprint(sql, { upTo, exclude });
+    const before = await fingerprint(sql, { upTo, exclude });
     for (const r of todo) {
-      let after: Awaited<ReturnType<typeof fingerprint>> | null = null;
       try {
         await unit(`images ${r.target.label}`, (s) => s.begin(async (tx) => {
+          const groupRow = async () => (await tx`select md5((to_jsonb(g) - 'image_status')::text) as h from cms.cms_discovery_groups g where g.group_pk = ${r.target.group_pk}`)[0]?.h as string | undefined;
+          const g0 = await groupRow();
           const out = await record(tx, recordInput(r, { by_label: `images:load ${runId}`, import_id: tally.import_id, origin: 'batch' }));
-          after = await fingerprint(tx, { upTo, exclude });
-          const changed = diffFingerprints(before, after, PICTURE_TABLES);
+          const changed = unitChanges(await tx`select relname, n_tup_ins::int as ins, n_tup_upd::int as upd, n_tup_del::int as del
+                                                  from pg_stat_xact_user_tables where schemaname = 'cms'` as never, UNIT_TABLES);
+          if (g0 !== await groupRow()) changed.push('cms_discovery_groups: a column other than image_status');
           if (changed.length) throw new Rollback({ changed });
           if (dryRun) throw new Rollback({ out });
           return out;
-        }) as never).then((o) => { const out = o as { images?: number; checks?: number }; if (after) before = after; tally.recorded++; tally.images += out.images ?? 0; tally.checks += out.checks ?? 0; });
+        }) as never).then((o) => { const out = o as { images?: number; checks?: number }; tally.recorded++; tally.images += out.images ?? 0; tally.checks += out.checks ?? 0; });
       } catch (e) {
         if (!(e instanceof Rollback)) { tally.refused.push(`${r.target.label}: ${(e as Error).message}`); continue; }
         const x = e.r as { changed?: string[]; out?: { images?: number; checks?: number } };
@@ -103,11 +109,14 @@ try {
         tally.recorded++; tally.images += x.out?.images ?? 0; tally.checks += x.out?.checks ?? 0;
       }
     }
+    // the whole schema once after the load: anything outside the picture tables that changed is a STOP (exit 3)
+    const whole = diffFingerprints(before, await fingerprint(sql, { upTo, exclude }), PICTURE_TABLES);
+    if (whole.length) { tally.changed.push(`whole schema after the load: ${whole.join('; ')}`); code = 3; }
     if (tally.import_id) await sql`update cms.cms_imports set counts = ${sql.json({ results: todo.length, recorded: tally.recorded, images: tally.images, checks: tally.checks, refused: tally.refused.length } as never)}
                                    where import_id = ${tally.import_id}`;
     console.log(`${dryRun ? 'would record (rolled back)' : 'recorded'}: ${tally.recorded} group(s), ${tally.images} picture(s), ${tally.checks} check(s)${tally.import_id ? `; import ${tally.import_id}` : ''}`);
     for (const s of tally.refused) console.log(`  ✗ refused ${s}`);
-    for (const s of tally.changed) console.log(`  STOP: other tables changed (rolled back): ${s}`);
+    for (const s of tally.changed) console.log(`  STOP: other tables changed: ${s}`);
     if (tally.refused.length && !code) code = 2;
   }
   report.result = tally;
