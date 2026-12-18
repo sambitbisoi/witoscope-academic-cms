@@ -1,0 +1,13 @@
+{
+  "file_schema": "image-style/1",
+  "version": "math-v2",
+  "_comment": "Style v2 (Sambit 18 Dec 2026, 20:37): same drawing style and palette as v1; people now have an international, neutral look and are drawn only when the question needs them. Applies to Gemini-drawn pictures (code-drawn pictures never contain people). v1 stays for the pictures drawn with it.",
+  "block": {
+    "line": { "style": "flat, clean vector-like drawing with even outlines, no shading, no gradients, no 3D", "weight_px": 4 },
+    "palette": { "line": "#2B2B2B", "blue": "#5B8DEF", "orange": "#F5A623", "green": "#7ED321", "purple": "#BD10E0", "light grey": "#E6E6E6" },
+    "canvas": { "background": "#FFFFFF" },
+    "audience": "children aged 6 to 12",
+    "people": "draw a person (child, teacher, parent, shopkeeper) only when the question needs one, never as decoration; give people an international, neutral look: everyday modern casual clothing, a mix of skin tones and genders, simple friendly faces; no region-specific dress or marks (no saris, kurtas, bindis, turbans or similar) unless the question itself is about them",
+    "colour_rule": "Colour is never the only way to tell things apart: shapes, counts and positions carry the meaning."
+  }
+}

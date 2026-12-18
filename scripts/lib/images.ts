@@ -14,7 +14,7 @@ type Tx = Sql | postgres.TransactionSql;
 
 export const IMAGES_DIR = process.env.WITOSCOPE_IMAGES_DIR ?? join(homedir(), 'WitoScope', 'ContentResearch', '_shared', 'images');
 export const IMAGES_PY = join(IMAGES_DIR, '.venv', 'bin', 'python');
-export const STYLE_FILE = resolve(import.meta.dirname, '..', '..', 'shared', 'image-style.v1.json');
+export const STYLE_FILE = resolve(import.meta.dirname, '..', '..', 'shared', 'image-style.v2.json');   // v2 is the default since 18 Dec 2026 (Sambit 20:37); v1 stays for pictures drawn with it
 export const LOCAL_R2 = resolve(import.meta.dirname, '..', '..', '.r2-local', 'cms-sources');
 
 export type Style = { version: string; sha: string; block: Record<string, unknown> };

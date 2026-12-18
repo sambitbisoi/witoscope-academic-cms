@@ -1,6 +1,6 @@
 // Images phase 1 (Sambit 18 Dec 2026): the CMS side of the shared image module, without a database.
 import { describe, expect, it } from 'vitest';
-import { groupJob, loadStyle, onePerPicture, recordDescriptions, recordInput, resultProblems, unitChanges, type ModuleResult } from '../scripts/lib/images.ts';
+import { groupJob, loadStyle, STYLE_FILE, onePerPicture, recordDescriptions, recordInput, resultProblems, unitChanges, type ModuleResult } from '../scripts/lib/images.ts';
 import { drawnBy, pictureBlock } from '../web/src/discoveryLogic.ts';
 import { estimateImages, IMAGE_MODELS, TEXT_USD } from '../shared/image-cost.ts';
 
@@ -14,9 +14,17 @@ const res = (over: Partial<ModuleResult['images'][number]> = {}): ModuleResult =
 
 describe('images phase 1 (no database)', () => {
   it('the style file is versioned and its sha is the file sha256', () => {
-    expect(style.version).toBe('math-v1');
+    expect(style.version).toBe('math-v2');
     expect(style.sha).toMatch(/^[0-9a-f]{64}$/);
     expect(style.block).toHaveProperty('palette');
+  });
+  it('style v2 (Sambit 18 Dec 2026): the default; people neutral and only when needed; v1 still loads with the same palette', () => {
+    const v1 = loadStyle(STYLE_FILE.replace('image-style.v2.json', 'image-style.v1.json'));
+    expect(v1.version).toBe('math-v1');
+    expect(style.block.palette).toEqual(v1.block.palette);
+    const people = String((style.block as Record<string, unknown>).people);
+    expect(people).toMatch(/only when the question needs/);
+    expect(people).toMatch(/no saris, kurtas, bindis, turbans/);
   });
   it('a group job: options sorted, the key, the label; never the wrong-option tags', () => {
     const j = groupJob({ group_pk: 12, question: { stem: 'S', options: { B: 'two', A: 'one' }, correct: 'B', needs_picture: true, picture_description: 'x' } },
