@@ -22,9 +22,10 @@
 // retired) and Accept after all uses it.
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
+import { DiscoveryImages } from './DiscoveryImages';
 import { acceptExisting, acceptGroup, acceptTrap, conceptMicros, discConcept, discConcepts, discGroup, discGroups, discGroupsByPk, discItems, discRuns, editGroup, rejectGroup,
   type ConceptMicro } from './discoveryApi';
-import { anyDiscFilter, bulkPlan, currentQuestion, currentText, discHash, dupFlags, dupText, editsFrom, GROUP_STATUS_LABEL, groupMatches, highExisting, linkText, MAX_MICRO,
+import { anyDiscFilter, bulkPlan, currentQuestion, pictureBlock, currentText, discHash, dupFlags, dupText, editsFrom, GROUP_STATUS_LABEL, groupMatches, highExisting, linkText, MAX_MICRO,
   NO_DISC_FILTERS, outcomeText, over12, problemOf, questionProblems, RUN_STATUS_LABEL, examplesOf, exampleParts, namedByMerge, questionOptions, titleFromRecord, sampleOptions, samplesOf, sortGroups, SOURCE_LABEL,
   trapItemsOf, visibleRuns, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem, type DiscRoute, type DiscRun, type DupFlag, type ExampleRow,
   type GroupQuestion, type Sample } from './discoveryLogic';
@@ -308,14 +309,17 @@ function Actions({ g, busy, onAccept, onExisting, onEditAccept, onEdit, onReject
   onEditAccept: () => void; onEdit: () => void; onReject: () => void }) {
   const open = g.status === 'pending' || g.status === 'rejected';
   const high = highExisting(g);
+  const pic = pictureBlock(g);   // Sambit 18 Dec 2026: no Accept until the question's pictures are approved (Edit, then accept stays: untick "Needs a picture")
+  const picTitle = pic ? `Accept waits for the pictures: ${pic}. Approve them in Pictures below, or Reject.` : undefined;
   return (
     <div className="micro-actions">
-      {open && high && onExisting && <button className="approve" disabled={busy} onClick={onExisting}>Accept as existing ({g.existing_match_micro_id})…</button>}
-      {open && !high && <button className="approve" disabled={busy} onClick={onAccept}>{g.status === 'rejected' ? 'Accept after all' : 'Accept'}</button>}
-      {open && !high && onExisting && <button className="secondary" disabled={busy} onClick={onExisting}>Accept as existing…</button>}
+      {open && high && onExisting && <button className="approve" disabled={busy || !!pic} title={picTitle} onClick={onExisting}>Accept as existing ({g.existing_match_micro_id})…</button>}
+      {open && !high && <button className="approve" disabled={busy || !!pic} title={picTitle} onClick={onAccept}>{g.status === 'rejected' ? 'Accept after all' : 'Accept'}</button>}
+      {open && !high && onExisting && <button className="secondary" disabled={busy || !!pic} title={picTitle} onClick={onExisting}>Accept as existing…</button>}
       {open && <button className="secondary" disabled={busy} onClick={onEditAccept}>Edit, then accept…</button>}
       {(!open || g.status === 'rejected') && <button className="secondary" disabled={busy} onClick={onEdit}>Edit…</button>}
       {g.status !== 'rejected' && <button className="reject" disabled={busy} onClick={onReject}>Reject…</button>}
+      {open && pic && <span className="small muted disc-picblock">Accept waits for the pictures ({pic}).</span>}
     </div>
   );
 }
@@ -344,6 +348,7 @@ function RecordEditor({ g, fields, locked, mode, busy, onSave, onCancel }: { g: 
   const [note, setNote] = useState('');
   const edits = editsFrom(g, Object.fromEntries(Object.entries(draft).filter(([k]) => !locked.includes(k))), q);
   const qp = questionProblems(q);
+  const picWait = mode === 'accept' ? pictureBlock({ question: q, review_edits: null, image_status: g.image_status }) : null;
   const need = g.kind === 'micro_concept' ? ['name', 'statement'] : ['scenario', 'quick_way', 'rule'];
   const missing = need.filter((k) => !String(draft[k] ?? '').trim());
   const setOpt = (l: string, v: string) => setQ({ ...q!, options: { ...q!.options, [l]: v } });
@@ -378,7 +383,8 @@ function RecordEditor({ g, fields, locked, mode, busy, onSave, onCancel }: { g: 
         <textarea id={`ed-${g.group_pk}`} rows={1} value={note} onChange={(e) => setNote(e.target.value)} /></>}
       {mode === 'edit' && g.status === 'rejected' && <p className="small muted">This group is rejected: the edit is saved on the group only{g.result_micro_id || g.result_spt_id ? ` (${g.result_spt_id ?? g.result_micro_id} stays retired)` : ''}. It is used if you accept the group again.</p>}
       {mode === 'edit' && g.status === 'accepted' && <p className="small muted">Saving also updates {g.kind === 'speed_trap' ? g.result_spt_id : g.result_micro_id} (name, type, statement{g.kind === 'speed_trap' ? ', trap fields' : ''}); the example and question stay with the group.</p>}
-      <div><button className="approve" disabled={busy || missing.length > 0 || qp.length > 0 || (mode === 'edit' && Object.keys(edits).length === 0)} onClick={() => onSave(edits, note)}>
+      {picWait && <div className="small error">Accept waits for the pictures ({picWait}). Approve them first, or untick "Needs a picture".</div>}
+      <div><button className="approve" disabled={busy || missing.length > 0 || qp.length > 0 || !!picWait || (mode === 'edit' && Object.keys(edits).length === 0)} onClick={() => onSave(edits, note)}>
         {mode === 'accept' ? (Object.keys(edits).length ? 'Accept with edits' : 'Accept') : busy ? 'Saving…' : 'Save'}</button>{' '}
         <button className="link small" onClick={onCancel}>Cancel</button>
         {Object.keys(edits).length > 0 && <span className="small muted"> changed: {Object.keys(edits).join(', ')}</span>}</div>
@@ -420,6 +426,7 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone,
       {example && <ExampleLines text={example} />}
       <RecordFlags g={g} />
       {q && <QuestionBox q={q} />}
+      {q && (q.needs_picture || g.image_status) && <DiscoveryImages groupPk={g.group_pk} q={q} rejected={g.status === 'rejected'} status={g.image_status} onStatusChange={() => { void onDone(); }} />}
       <dl className="kv small disc-kv">
         <dt>Ceiling</dt><dd>{c.ceiling ?? '—'}{c.ceiling_reason ? ` — ${c.ceiling_reason}` : ''}</dd>
         {combines.length > 0 && <><dt>Combines</dt><dd>{combines.join('; ')}</dd></>}
@@ -548,6 +555,7 @@ function TrapGroupCard({ g, items, microName, dup, picked, onPick, onDone }: { g
       </dl>
       <RecordFlags g={g} />
       {q && <QuestionBox q={q} />}
+      {q && (q.needs_picture || g.image_status) && <DiscoveryImages groupPk={g.group_pk} q={q} rejected={g.status === 'rejected'} status={g.image_status} onStatusChange={() => { void onDone(); }} />}
       {link && <p className="small muted disc-link">Suggested link: {link}{microName(g.related_micro_id) ? ` (${microName(g.related_micro_id)})` : ''} — info only, stored as given</p>}
       <button className="link small disc-orig-toggle" aria-expanded={orig} onClick={() => setOrig(!orig)}>{orig ? '▾' : '▸'} Original texts</button>
       {orig && <div className={`disc-samples disc-orig n${its.length}`}>{its.map((i) => (

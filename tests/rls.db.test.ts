@@ -67,8 +67,8 @@ afterAll(async () => {
 });
 
 describe('catalog: every table is locked the same way', () => {
-  it('has 79 tables, all with RLS enabled', async () => {
-    expect(tables).toHaveLength(79); // 0072 the four discovery tables; 0068 the three micro-concept tables; 0066 cms_generation_passages, cms_passage_originality; 0064 cms_passages, cms_passage_versions; 0056 cms_item_types; 0052 cms_key_reservations; 0051 cms_work_lease; 0018 added cms_catalogue_proposals; 0032 the four Science tables; 0035 cms_row_misconceptions; 0038 cms_held_out; 0045 the 7 course tables; 0047 cms_generation_items; 0049 cms_version_images, cms_image_runs, cms_image_run_items
+  it('has 83 tables, all with RLS enabled', async () => {
+    expect(tables).toHaveLength(83); // 0078 cms_image_media, cms_image_jobs, cms_image_checks, cms_image_workers; 0072 the four discovery tables; 0068 the three micro-concept tables; 0066 cms_generation_passages, cms_passage_originality; 0064 cms_passages, cms_passage_versions; 0056 cms_item_types; 0052 cms_key_reservations; 0051 cms_work_lease; 0018 added cms_catalogue_proposals; 0032 the four Science tables; 0035 cms_row_misconceptions; 0038 cms_held_out; 0045 the 7 course tables; 0047 cms_generation_items; 0049 cms_version_images, cms_image_runs, cms_image_run_items
     const off = await su`select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
                          where n.nspname = 'cms' and c.relkind = 'r' and not c.relrowsecurity`;
     expect(off).toEqual([]);
@@ -121,6 +121,7 @@ describe('catalog: every table is locked the same way', () => {
       { proname: 'cms_accept_discovery_group_existing', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       // 0075 (discovery records): the 4-argument form (keep or replace the existing statement)
       { proname: 'cms_accept_discovery_group_existing', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_accept_discovery_group_existing', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0077: the five-argument overload (name); missing here since 0077, added with 0078
       { proname: 'cms_accept_trap_group', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_add_questions', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_apply_save', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
@@ -156,6 +157,7 @@ describe('catalog: every table is locked the same way', () => {
       // 0075 (discovery records): internal helpers
       { proname: 'cms_discovery_apply_edits', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_discovery_current', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_discovery_image_accept_block', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 step 2: the Accept blocker (trigger)
       { proname: 'cms_discovery_keys', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_discovery_question_ok', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_discovery_text', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
@@ -187,14 +189,31 @@ describe('catalog: every table is locked the same way', () => {
       // 0054 (English E2): Grammar concept import
       { proname: 'cms_grammar_concept_json', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_heartbeat_lease', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_image_approve', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_assert_script', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
       { proname: 'cms_image_audit', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_image_brief_problem', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_image_brief_text', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_image_cancel', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_claim', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_decide', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_job_fail', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_media_apply', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
       { proname: 'cms_image_open_version', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_image_panel', prosecdef: true, provolatile: 's', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_queue', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_record', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_refresh', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_reject', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0078 images phase 1
       { proname: 'cms_image_run_claim', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_image_run_close', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_image_run_item', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_image_run_open', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_image_save_media', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_status_of', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_target_label', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_target_problem', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
+      { proname: 'cms_image_worker_beat', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
       { proname: 'cms_import_grammar_concepts', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_import_key_blocks', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_is_admin', prosecdef: true, provolatile: 's', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
@@ -277,6 +296,7 @@ describe('catalog: every table is locked the same way', () => {
       { proname: 'cms_undo_image', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_version_flags', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_version_image_check', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_version_image_gen_block', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0078 images phase 1
       { proname: 'cms_version_keep_brief', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       // 0064–0065 (passage model)
       { proname: 'cms_version_passage', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
@@ -350,7 +370,7 @@ describe('an app user gets zero rows', () => {
       return out;
     });
     expect(Object.values(counts).every((n) => n === 0)).toBe(true);
-    expect(Object.keys(counts)).toHaveLength(78); // + the four discovery tables (0072) + the three micro-concept tables (0068) + cms_generation_passages, cms_passage_originality (0066) + cms_passages, cms_passage_versions (0064) + cms_item_types (0056) + cms_work_lease (0051), cms_key_reservations (0052) + the four Science tables (0032) + cms_row_misconceptions (0035) + cms_held_out (0038) + 7 course tables (0045) + cms_generation_items (0047) + 3 image tables (0049)
+    expect(Object.keys(counts)).toHaveLength(82); // + the four image tables (0078) + the four discovery tables (0072) + the three micro-concept tables (0068) + cms_generation_passages, cms_passage_originality (0066) + cms_passages, cms_passage_versions (0064) + cms_item_types (0056) + cms_work_lease (0051), cms_key_reservations (0052) + the four Science tables (0032) + cms_row_misconceptions (0035) + cms_held_out (0038) + 7 course tables (0045) + cms_generation_items (0047) + 3 image tables (0049)
   });
 
   it('SQL: zero rows from every cms view (views are security_invoker)', async () => {

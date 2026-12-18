@@ -88,7 +88,9 @@ try {
     'cms_gen_import_passage',  // 0066 (passage import)
     'cms_set_micro_concept_status', 'cms_flag_question_micro_concept',  // 0071 (micro-concept tree)
     'cms_accept_discovery_group', 'cms_accept_discovery_group_existing', 'cms_reject_discovery_group', 'cms_accept_trap_group',  // 0072 (micro-concept discovery)
-    'cms_edit_discovery_group'];  // 0075 (discovery records)
+    'cms_edit_discovery_group',  // 0075 (discovery records)
+    'cms_image_save_media', 'cms_image_queue', 'cms_image_cancel', 'cms_image_decide', 'cms_image_approve', 'cms_image_reject', 'cms_image_panel',
+    'cms_image_worker_beat', 'cms_image_claim', 'cms_image_record', 'cms_image_job_fail'];  // 0078 (images phase 1)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -377,6 +379,30 @@ try {
           + `${fx!.accepted_retired} accepted on a retired MCR, ${fx!.trap_retired} on a retired SPT`);
       }
     }
+  }
+
+  // Images phase 1 (0078, Sambit 18 Dec 2026): generated pictures of discovery groups, their checks and jobs
+  const [has78] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_image_jobs'`;
+  if (has78!.n) {
+    const [im] = await sql`
+      select (select count(*)::int from cms.cms_version_images where group_pk is not null) as n_images,
+        (select count(*)::int from cms.cms_version_images i where i.group_pk is not null and i.state = 'current'
+          and not exists (select 1 from cms.cms_image_media m where m.group_pk = i.group_pk and m.slot = i.slot and m.option_key is not distinct from i.option_key)) as no_media,
+        (select count(*)::int from cms.cms_version_images i where i.group_pk is not null and i.state = 'current' and i.check_state = 'rejected') as current_rejected,
+        (select count(*)::int from cms.cms_discovery_groups g where (g.image_status is not null or exists (select 1 from cms.cms_image_media m where m.group_pk = g.group_pk))
+          and g.image_status is distinct from cms.cms_image_status_of(null, g.group_pk)) as status_drift,
+        (select count(*)::int from cms.cms_image_checks c where exists (select 1 from unnest(c.image_ids) x where not exists (
+          select 1 from cms.cms_version_images i where i.image_id = x and i.group_pk is not distinct from c.group_pk and i.version_id is not distinct from c.version_id and i.job_id = c.job_id))) as check_foreign_image,
+        (select count(*)::int from cms.cms_image_jobs j where j.status = 'done' and not exists (select 1 from cms.cms_version_images i where i.job_id = j.job_id)) as done_without_image,
+        (select count(*)::int from cms.cms_image_jobs j where j.status = 'done' and exists (select 1 from cms.cms_version_images i where i.job_id = j.job_id and i.state = 'current' and i.check_state = 'failed')) as done_with_failed,
+        (select count(*)::int from cms.cms_image_jobs j where j.status = 'running' and j.lease_until < now() - interval '1 hour') as stale_running,
+        (select count(*)::int from cms.cms_image_media m join cms.cms_discovery_groups g on g.group_pk = m.group_pk where m.slot = 'option'
+          and not coalesce(g.question -> 'options', '{}') ? m.option_key) as media_bad_option`;
+    check('images (0078): every current group picture has its description; none current is rejected; group image_status matches its pictures and jobs; checks name only their own job\'s pictures; a done job has pictures and none failed; option pictures belong to real options',
+      im!.no_media + im!.current_rejected + im!.status_drift + im!.check_foreign_image + im!.done_without_image + im!.done_with_failed + im!.media_bad_option === 0,
+      `${im!.n_images} group pictures; ${im!.no_media} without description, ${im!.current_rejected} current rejected, ${im!.status_drift} status drift, `
+      + `${im!.check_foreign_image} checks with a foreign picture, ${im!.done_without_image} done jobs without pictures, ${im!.done_with_failed} done with a failed picture, ${im!.media_bad_option} bad option keys`);
+    check('info: picture jobs running with a lease that ran out over an hour ago (the worker re-queues them)', true, `${im!.stale_running}`);
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

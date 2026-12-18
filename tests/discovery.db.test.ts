@@ -293,6 +293,31 @@ const runRows = async (tx: Tx, run: string) => ({
 const copyRun = (src: string, edit: (dir: string) => void) => { const d = mkdtempSync(join(tmpdir(), 'disc2-')); cpSync(src, d, { recursive: true }); edit(d); return d; };
 const editJson2 = (p: string, f: (x: any) => void) => { const x = JSON.parse(readFileSync(p, 'utf8')); f(x); writeFileSync(p, JSON.stringify(x)); };   // eslint-disable-line @typescript-eslint/no-explicit-any
 
+describe('merge v5: dropped groups are not loaded', () => {
+  it('the items of a dropped group are not inserted; the import counts note merge_dropped; the rest loads as before', async () => {
+    await rolledBack(async (tx) => {
+      await tx`insert into cms.cms_micro_concepts (micro_id, concept_id, name, statement, type) values
+        ('MCR-9801', ${EQ}, 'Plain case: Equivalent fractions', 'Find equivalent fractions.', 'base_skill'),
+        ('MCR-9802', ${EQ}, 'Scale both terms by the same factor', 'Multiply or divide both terms by the same number; do not add.', 'misconception'),
+        ('MCR-9811', ${CU}, 'Plain case: Comparing unit fractions', 'Compare two unit fractions.', 'base_skill')`;
+      const d = copyRun(FIX, (dir) => {
+        editJson2(join(dir, `merge/${EQ}.json`), (m) => { m.groups = m.groups.filter((g: { group_id: string }) => g.group_id !== 'G5'); });
+        writeFileSync(join(dir, 'merge-dropped.json'), JSON.stringify({ run_id: 'FIXTURE-DR-1', dropped: [
+          { concept_id: EQ, group_id: 'D5', source: 'claude_only', items: [{ list: 'A', index: 3 }], covered_by: 'G1', reason: 'covered' }] }));
+      });
+      const inp = readRun(d);
+      expect(inp.stops).toEqual([]);
+      const res = await writeRun(tx, inp, { gitCommit: null, reason: 'test' });
+      expect(res.inserted).toMatchObject({ runs: 1, items: 15, groups: 10, imports: 1 });
+      expect((await tx`select count(*)::int n from cms.cms_discovery_items where run_id = 'FIXTURE-DR-1' and concept_id = ${EQ} and model = 'claude' and kind = 'micro_concept' and idx = 3`)[0]!.n).toBe(0);
+      expect((await tx`select counts from cms.cms_imports where import_id = ${res.importId}`)[0]!.counts).toMatchObject({ merge_dropped: 1, items: 15 });
+      const again = await writeRun(tx, readRun(d), { gitCommit: null, reason: 'test' });
+      expect(again.inserted).toEqual({ runs: 0, items: 0, groups: 0, reviews: 0, imports: 0 });
+      expect(again.skipped).toEqual({ items: 15, groups: 10 });
+    });
+  });
+});
+
 describe('step 6: duplicate flags and superseded runs', () => {
   it('loads dup_of on both groups of a pair (other concept, group, reason, owner, group_pk); unflagged groups get []; rejected pairs are not loaded', async () => {
     await rolledBack(async (tx) => {
@@ -502,15 +527,30 @@ const trapG = async (tx: Tx, concept: string, gid: string) =>
 const QT = (stem: string, correct = 'B') => ({ ...Q(stem, correct), quick_check: 'halve, then halve again' });
 const recRow = (g: Record<string, unknown>, final: Record<string, unknown>, question: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
   ({ group_pk: Number(g.group_pk), group_id: g.group_id, concept_id: g.concept_id, kind: g.kind, final, question, problem: '', flags: [] as string[], ...extra });
-const recFile = (rows: unknown[], runId = R3, v = 'v1') => { const d = mkdtempSync(join(tmpdir(), 'dr-')); const f = join(d, 'records.json');
+const recFile = (rows: unknown[], runId = R3, v = 'v1', extra: Record<string, unknown> = {}) => { const d = mkdtempSync(join(tmpdir(), 'dr-')); const f = join(d, 'records.json');
   writeFileSync(f, JSON.stringify({ run_id: runId, status: 'ok', prompts: { record: { version: v, sha256: v === 'v1' ? 'r1' : `r${v}` }, trap: { version: v, sha256: v === 'v1' ? 't1' : `t${v}` } },
-    model: 'claude-sonnet-5-5', effort: 'low', at: '2026-12-17T18:00:00Z', records: rows }));
+    model: 'claude-sonnet-5-5', effort: 'low', at: '2026-12-17T18:00:00Z', records: rows, ...extra }));
   return readRecords(f, runId); };
 const MERGED = 'Know how to add the same number to both terms? No: multiply both terms by the same number, because adding changes the size.';
 async function setup3(tx: Tx) { await setup(tx); await writeRun(tx, readRun(FIX3), { gitCommit: null, reason: 'test' }); }
 const one = async (tx: Tx, q: postgres.PendingQuery<postgres.Row[]>) => (await q)[0]!.r;
 
 describe('step 8 / 0075: merged records and questions', () => {
+  it('STEP 11: a Gemini records file: the model id on every stored record and record_model in the import note (no migration)', async () => {
+    await rolledBack(async (tx) => {
+      await setup3(tx);
+      const gp = await g3(tx, EQ, 'G3');
+      const inp = recFile([{ ...recRow(gp, { statement: 'When the terms get smaller, divide both by the same number.', example: 'Fill 6/9 = ?/3: 2.', note: '' }, Q('6/9 = ?/3', 'C')),
+        record_model: 'gemini-flash', model_id: 'gemini-3.8-flash' }], R3, 'v1', { model: 'gemini-3.8-flash', record_model: 'gemini-flash' });
+      expect(inp.stops).toEqual([]);
+      const res = await writeRecords(tx, inp, { gitCommit: null, reason: 'test', write: true });
+      expect(res.groups).toBe(1);
+      const g = await g3(tx, EQ, 'G3');
+      expect([g.final.model, g.question.model]).toEqual(['gemini-3.8-flash', 'gemini-3.8-flash']);
+      expect((await tx`select options from cms.cms_imports where import_id = ${res.importId}`)[0]!.options)
+        .toMatchObject({ step: 'records', model: 'gemini-3.8-flash', record_model: 'gemini-flash' });
+    });
+  });
   it('loads final + question on pending, accepted and trap groups (only where NULL, audited, one import row); rejected groups are left out; a re-run writes nothing; the micro-concept is not changed', async () => {
     await rolledBack(async (tx, h) => {
       await setup3(tx);
@@ -537,6 +577,8 @@ describe('step 8 / 0075: merged records and questions', () => {
       expect(inp.stops).toEqual([]);
       const res = await writeRecords(tx, inp, { gitCommit: null, reason: 'test', write: true });
       expect(res).toMatchObject({ groups: 3, set_final: 3, set_question: 3, skipped_rejected: 1, skipped_has_both: 0, reviews: 3, stops: [] });
+      expect((await tx`select options from cms.cms_imports where import_id = ${res.importId}`)[0]!.options)
+        .toMatchObject({ step: 'records', model: 'claude-sonnet-5-5', record_model: 'claude' });   // STEP 11: older files (no record_model) are Claude
       const a = await g3(tx, EQ, 'G2');
       expect(a.final).toMatchObject({ statement: MERGED, note: 'the two items disagree on the example', flags: ['note'], prompt_version: 'v1', prompt_sha256: 'r1', model: 'claude-sonnet-5-5' });
       expect(a.question).toMatchObject({ stem: 'Which is equal to 2/5?', correct: 'D' });

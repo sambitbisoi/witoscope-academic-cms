@@ -61,6 +61,8 @@ export interface DiscGroup { group_pk: number; run_id: string; concept_id: strin
   possible_match: { group_id: string; reason?: string }[]; existing_match_micro_id: string | null; existing_match: { confidence?: string; reason?: string } | null;
   related_micro_id: string | null; link_strength: 'mapped' | 'partial' | null; reason: string | null; status: string; edited: Record<string, unknown> | null;
   decided_at: string | null; note: string | null; result_micro_id: string | null; result_spt_id: string | null;
+  /** 0078 images phase 1: the group's picture state (null = no picture asked for) */
+  image_status?: string | null;
   /** 0073: NULL = the run had no duplicate check; [] = checked, no flag */
   dup_of?: DupFlag[] | null;
   /** 0074 / 0075: the question written with the merged record (any group not rejected); NULL / absent = none yet */
@@ -186,6 +188,15 @@ export function currentQuestion(g: Pick<DiscGroup, 'question' | 'review_edits'>)
   const re = g.review_edits ?? {};
   return 'question' in re ? (re.question as GroupQuestion | null) : g.question ?? null;
 }
+/** Why Accept is blocked by pictures (Sambit 18 Dec 2026; the same rule as 0078's trigger): the question the screen shows needs a
+ *  picture and its pictures are not all approved. Null = not blocked. Reject and Edit stay possible. */
+export function pictureBlock(g: Pick<DiscGroup, 'question' | 'review_edits' | 'image_status'>): string | null {
+  const q = currentQuestion(g);
+  if (!q || q.needs_picture !== true || g.image_status === 'has_image') return null;
+  const s = g.image_status ?? 'needs_image';
+  return s === 'needs_image' ? 'picture needed: none yet' : s === 'generating' ? 'pictures being generated'
+    : s === 'to_check' ? 'pictures not checked yet' : s === 'auto_checked' ? 'pictures auto-checked, not approved yet' : 'pictures failed their check';
+}
 /** The record's note and the problem (record or question): the "Has problem or note" filter and the bulk skip. */
 export function problemOf(g: Pick<DiscGroup, 'final' | 'question'>): string[] {
   const out: string[] = [];
@@ -230,8 +241,8 @@ export const shortLine = (s: string, max = 160) => (s.length <= max ? s : `${s.s
 
 export interface BulkPlan { asNew: DiscGroup[]; asExisting: DiscGroup[]; skipped: { g: DiscGroup; why: string[] }[] }
 /** "Accept selected": high existing matches → Accept as existing (text kept), the rest → Accept; skipped and listed: a duplicate flag,
- *  a medium or unsure existing match, a possible-match note, a record note or problem, and a base-skill group of a concept that has
- *  two base-skill groups. `concept` = every group of the concept (to count base-skill groups). */
+ *  a medium or unsure existing match, a possible-match note, a record note or problem, a base-skill group of a concept that has
+ *  two base-skill groups, and a question whose pictures are not approved yet. `concept` = every group of the concept (to count base-skill groups). */
 export function bulkPlan(picked: DiscGroup[], concept: DiscGroup[]): BulkPlan {
   const plan: BulkPlan = { asNew: [], asExisting: [], skipped: [] };
   const bases = concept.filter((x) => x.kind === 'micro_concept' && x.status !== 'rejected' && currentText(x, 'type') === 'base_skill').length;
@@ -243,6 +254,8 @@ export function bulkPlan(picked: DiscGroup[], concept: DiscGroup[]): BulkPlan {
     if (g.kind === 'micro_concept' && g.possible_match?.length) why.push('possible match');
     why.push(...problemOf(g).map((p) => (p.startsWith('Note') ? 'record note' : 'problem')));
     if (g.kind === 'micro_concept' && currentText(g, 'type') === 'base_skill' && bases > 1) why.push('the concept has two base-skill groups');
+    const pic = pictureBlock(g);
+    if (pic) why.push(pic);
     if (why.length) plan.skipped.push({ g, why: [...new Set(why)] });
     else if (highExisting(g)) plan.asExisting.push(g);
     else plan.asNew.push(g);

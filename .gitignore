@@ -8,5 +8,6 @@ supabase/.temp/
 web/.vite/
 .r2-local/
 .dev-access/
+.images-worker/
 .wrangler/
 .local-import/

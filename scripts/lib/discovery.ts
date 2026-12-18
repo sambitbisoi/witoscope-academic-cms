@@ -84,7 +84,11 @@ export interface DupPair { kind: GroupKind; a: DupRef; b: DupRef; reason: string
 export interface DupFile { run_id?: string; status: string; prompt?: { version: string; sha256: string }; pairs: DupPair[]; rejected?: unknown[]; checks?: { ok: boolean; failures: string[] } }
 export interface DupEntry { group_id: string; concept_id: string; reason: string; suggested_owner: string; group_pk?: number }
 export interface RunInput { dir: string; run: RunFile; answers: Partial<Record<'claude' | 'gemini', ModelAnswer>>; merges: MergeFile[]; dupcheck: DupFile | null;
-  hash: string; stops: string[]; warnings: string[] }
+  hash: string; stops: string[]; warnings: string[]; dropped?: DroppedEntry[] }
+/** merge v5 (Sambit 18 Dec 2026): single-source Simple/Medium micro-concept groups that the merge dropped because other groups
+ *  of the concept already cover them. They are in merge-dropped.json only: never loaded (their items are not inserted) and
+ *  never shown; the loader only checks that each dropped item is a real item that is in no kept group. */
+export interface DroppedEntry { concept_id: string; group_id: string; items: { list: 'A' | 'B'; index: number }[]; covered_by?: string; reason?: string }
 
 const readJson = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
 const LIST_MODEL = { A: 'claude', B: 'gemini' } as const;
@@ -110,12 +114,22 @@ export function readRun(dir: string): RunInput {
   const mdir = join(dir, 'merge');
   const files = existsSync(mdir) ? readdirSync(mdir).filter((f) => /^[^.]+\.json$/.test(f)).sort() : [];
   for (const f of files) merges.push(rd(`merge/${f}`) as MergeFile);
+  let dropped: DroppedEntry[] = [];
+  if (existsSync(join(dir, 'merge-dropped.json'))) {
+    const d = rd('merge-dropped.json') as { run_id?: string; dropped?: DroppedEntry[] };
+    if (d.run_id !== run.run_id) stops.push(`merge-dropped.json: run_id ${d.run_id} is not ${run.run_id}`);
+    dropped = Array.isArray(d.dropped) ? d.dropped : [];
+    if (!Array.isArray(d.dropped)) stops.push('merge-dropped.json: "dropped" is not a list');
+  }
   for (const c of run.scope?.concepts ?? []) {
     const m = merges.find((x) => x.concept_id === c);
     if (!m) { stops.push(`merge/${c}.json is missing`); continue; }
     if (m.checks && !m.checks.ok) stops.push(`merge/${c}.json failed its script checks: ${m.checks.failures.join('; ')}`);
-    for (const s of mergeChecks(m, answers, { multiBaseOk: (run.allow_multi_base ?? []).includes(c) })) stops.push(`merge/${c}.json: ${s}`);
+    const dc = dropped.filter((d) => d.concept_id === c);
+    for (const s of mergeChecks(m, answers, { multiBaseOk: (run.allow_multi_base ?? []).includes(c), dropped: dc })) stops.push(`merge/${c}.json: ${s}`);
   }
+  for (const d of dropped) if (!(run.scope?.concepts ?? []).includes(d.concept_id)) stops.push(`merge-dropped.json: ${d.concept_id} ${d.group_id} is not in the run's scope`);
+  if (dropped.length) warnings.push(`merge-dropped.json: ${dropped.length} group(s) dropped by merge v5 (their items are not loaded)`);
   for (const m of merges) if (!(run.scope?.concepts ?? []).includes(m.concept_id)) warnings.push(`merge/${m.concept_id}.json is not in the run's scope (ignored)`);
   const inScope = merges.filter((m) => (run.scope?.concepts ?? []).includes(m.concept_id));
   let dupcheck: DupFile | null = null;
@@ -127,7 +141,7 @@ export function readRun(dir: string): RunInput {
   } else if (run.prompt_versions?.dupcheck) stops.push('dupcheck/dupcheck.json is missing (the run has a duplicate-check step; run dupcheck.py first)');
   else warnings.push('no duplicate check in this run: dup_of stays empty (NULL)');
   if (run.supersedes != null && (typeof run.supersedes !== 'string' || run.supersedes === run.run_id)) stops.push(`run.json: bad "supersedes" ${JSON.stringify(run.supersedes)}`);
-  return { dir, run, answers, merges: inScope, dupcheck, hash: h.digest('hex'), stops, warnings };
+  return { dir, run, answers, merges: inScope, dupcheck, hash: h.digest('hex'), stops, warnings, dropped };
 }
 
 const listOf = (answers: RunInput['answers'], conceptId: string, list: 'A' | 'B', kind: 'micro_concepts' | 'speed_traps') =>
@@ -135,10 +149,23 @@ const listOf = (answers: RunInput['answers'], conceptId: string, list: 'A' | 'B'
 
 /** The merge-prompt script checks: every item in exactly one group, chosen text copied from a grouped item, a valid source;
  *  every micro-concept group named (at most 12 words) and typed by the merge, with exactly one base skill per concept. */
-export function mergeChecks(m: MergeFile, answers: RunInput['answers'], o: { multiBaseOk?: boolean } = {}): string[] {
+export function mergeChecks(m: MergeFile, answers: RunInput['answers'], o: { multiBaseOk?: boolean; dropped?: DroppedEntry[] } = {}): string[] {
   const out: string[] = [];
   const one = (kind: 'micro_concepts' | 'speed_traps', groups: (MergeGroup | MergeTrapGroup)[], fields: readonly string[], label: string) => {
     const seen = new Map<string, string>();
+    if (kind === 'micro_concepts') {   // merge v5: a dropped entry's items count as placed (each item in one group or one dropped entry)
+      for (const d of o.dropped ?? []) {
+        if (!Array.isArray(d.items) || !d.items.length) { out.push(`dropped ${d.group_id} has no items`); continue; }
+        if ((m.groups ?? []).some((g) => g.group_id === d.group_id)) out.push(`dropped ${d.group_id}: the same id is also a kept group`);
+        for (const i of d.items) {
+          const items = listOf(answers, m.concept_id, i.list, kind);
+          if (!(i.list in LIST_MODEL) || !Number.isInteger(i.index) || i.index < 0 || i.index >= items.length) { out.push(`dropped ${d.group_id}: item ${i.list}${i.index} does not exist (invented)`); continue; }
+          const k = `${i.list}${i.index}`;
+          if (seen.has(k)) out.push(`item ${k} is in ${seen.get(k)} and ${d.group_id}`);
+          seen.set(k, `dropped ${d.group_id}`);
+        }
+      }
+    }
     const ids = new Set<string>();
     for (const g of groups) {
       if (ids.has(g.group_id)) out.push(`${label} ${g.group_id} appears twice`);
@@ -273,6 +300,11 @@ export interface LoadResult { inserted: { runs: number; items: number; groups: n
   dup: { set: number; flagged: number; pairs: number }; superseded: string | null }
 
 /** The add-only write inside the caller's transaction. Re-running writes nothing (no audit rows either). */
+/** merge v5: the keys (concept|model|kind|idx) of the items of dropped groups; they are not inserted. */
+export function droppedItemKeys(dropped: DroppedEntry[] | undefined): Set<string> {
+  return new Set((dropped ?? []).flatMap((d) => (d.items ?? []).map((i) => `${d.concept_id}|${LIST_MODEL[i.list]}|micro_concept|${i.index}`)));
+}
+
 export async function writeRun(tx: Tx, inp: RunInput, o: { gitCommit: string | null; reason: string }): Promise<LoadResult> {
   const res: LoadResult = { inserted: { runs: 0, items: 0, groups: 0, reviews: 0, imports: 0 }, skipped: { items: 0, groups: 0 }, importId: null,
     dup: { set: 0, flagged: 0, pairs: inp.dupcheck?.pairs.length ?? 0 }, superseded: null };
@@ -291,13 +323,14 @@ export async function writeRun(tx: Tx, inp: RunInput, o: { gitCommit: string | n
   const exRun = (await tx`select run_id from cms.cms_discovery_runs where run_id = ${runId}`).length > 0;
   const exItems = new Set((await tx`select concept_id || '|' || model || '|' || kind || '|' || idx as k from cms.cms_discovery_items where run_id = ${runId}`).map((r) => r.k as string));
   const exGroups = new Set((await tx`select concept_id || '|' || kind || '|' || group_id as k from cms.cms_discovery_groups where run_id = ${runId}`).map((r) => r.k as string));
-  const newItems = items.filter((i) => !exItems.has(`${i.concept_id}|${i.model}|${i.kind}|${i.idx}`));
+  const dropKeys = droppedItemKeys(inp.dropped);
+  const newItems = items.filter((i) => !exItems.has(`${i.concept_id}|${i.model}|${i.kind}|${i.idx}`) && !dropKeys.has(`${i.concept_id}|${i.model}|${i.kind}|${i.idx}`));
   const allGroups = inp.merges.flatMap((m) => [
     ...(m.groups ?? []).map((g) => ({ concept_id: m.concept_id, kind: 'micro_concept', g })),
     ...(m.trap_groups ?? []).map((g) => ({ concept_id: m.concept_id, kind: 'speed_trap', g })),
   ]);
   const newGroups = allGroups.filter((x) => !exGroups.has(`${x.concept_id}|${x.kind}|${x.g.group_id}`));
-  res.skipped = { items: items.length - newItems.length, groups: allGroups.length - newGroups.length };
+  res.skipped = { items: items.length - dropKeys.size - newItems.length, groups: allGroups.length - newGroups.length };
   const dups = dupOf(inp);
   const dupPending = !!dups && exRun && (await tx`select count(*)::int n from cms.cms_discovery_groups where run_id = ${runId} and dup_of is null`)[0]!.n > 0;
   const old = inp.run.supersedes ?? null;
@@ -306,7 +339,8 @@ export async function writeRun(tx: Tx, inp: RunInput, o: { gitCommit: string | n
 
   const counts = { concepts: inp.run.scope.concepts.length, items: newItems.length, groups: newGroups.length, skipped: res.skipped,
     by_source: Object.fromEntries(SOURCES.map((s) => [s, newGroups.filter((x) => x.kind === 'micro_concept' && x.g.source === s).length])),
-    traps: newGroups.filter((x) => x.kind === 'speed_trap').length, dup_pairs: res.dup.pairs, supersedes: old };
+    traps: newGroups.filter((x) => x.kind === 'speed_trap').length, dup_pairs: res.dup.pairs, supersedes: old,
+    ...(inp.dropped?.length ? { merge_dropped: inp.dropped.length } : {}) };
   const [imp] = await tx`insert into cms.cms_imports (kind, file_path, git_commit, file_hash, options, finished_at, result, counts)
     values ('discovery', ${inp.dir}, ${o.gitCommit}, ${inp.hash}, ${tx.json({ run_id: runId, what: o.reason } as never)}, now(), 'ok', ${tx.json(counts as never)}) returning import_id`;
   res.importId = Number(imp!.import_id); res.inserted.imports = 1;

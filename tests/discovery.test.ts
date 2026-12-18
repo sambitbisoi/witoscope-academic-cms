@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { discHash, dupFlags, dupText, editsOf, examplesOf, groupMatches, questionOptions, linkText, namedByMerge, NO_DISC_FILTERS, outcomeText, over12, parseDiscRoute, sampleOptions, samplesOf, sortGroups, visibleRuns,
   type DiscConcept, type DiscGroup, type DiscItem, type DiscRun } from '../web/src/discoveryLogic.ts';
 import { parseRoute } from '../web/src/logic.ts';
-import { classRange, dupChecks, dupOf, groupChosen, mergeChecks, questionShape, readQuestions, readRun, type MergeFile } from '../scripts/lib/discovery.ts';
-import { cpSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { classRange, droppedItemKeys, dupChecks, dupOf, groupChosen, mergeChecks, questionShape, readQuestions, readRun, type MergeFile } from '../scripts/lib/discovery.ts';
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 const g = (o: Partial<DiscGroup>): DiscGroup => ({ group_pk: 1, run_id: 'R1', concept_id: 'C1', kind: 'micro_concept', group_id: 'G1', source: 'both',
@@ -352,5 +352,46 @@ describe('step 10 UI: the example in four lines and the title from the record', 
     expect(titleFromRecord({ final: { name: 'T' } as never, review_edits: { name: 'Mine' } })).toBe(false);
     expect(titleFromRecord({ final: { statement: 's' } as never, review_edits: null })).toBe(false);
     expect(titleFromRecord({ final: null, review_edits: null })).toBe(false);
+  });
+});
+
+describe('merge v5 (Sambit 18 Dec 2026): dropped groups in merge-dropped.json', () => {
+  const FIX3 = join(import.meta.dirname, 'fixtures/discovery-run-3');
+  const C = 'G4-FRC-C1';
+  /** A copy of fixture run 3 where the merge dropped G5 (claude_only, A3) of G4-FRC-C1, covered by G1. */
+  const withDrop = (edit?: (d: { run_id: string; dropped: unknown[] }) => void, keepInGroups = false) => {
+    const d = mkdtempSync(join(tmpdir(), 'v5-'));
+    cpSync(FIX3, d, { recursive: true });
+    const mp = join(d, `merge/${C}.json`);
+    const m = JSON.parse(readFileSync(mp, 'utf8')) as MergeFile;
+    if (!keepInGroups) m.groups = m.groups.filter((g) => g.group_id !== 'G5');
+    writeFileSync(mp, JSON.stringify(m));
+    const run = JSON.parse(readFileSync(join(d, 'run.json'), 'utf8')) as { run_id: string };
+    const f = { run_id: run.run_id, dropped: [{ concept_id: C, group_id: 'D5', source: 'claude_only', items: [{ list: 'A', index: 3 }], covered_by: 'G1', reason: 'covered by the base skill' }] };
+    edit?.(f);
+    writeFileSync(join(d, 'merge-dropped.json'), JSON.stringify(f));
+    return d;
+  };
+  it('a run with merge-dropped.json passes; the dropped item counts as placed; a warning gives the count', () => {
+    const r = readRun(withDrop());
+    expect(r.stops).toEqual([]);
+    expect(r.dropped).toHaveLength(1);
+    expect(r.warnings).toContain('merge-dropped.json: 1 group(s) dropped by merge v5 (their items are not loaded)');
+    expect([...droppedItemKeys(r.dropped)]).toEqual([`${C}|claude|micro_concept|3`]);
+  });
+  it('without merge-dropped.json the item is still "in no group (dropped)"', () => {
+    const d = withDrop();
+    writeFileSync(join(d, 'merge-dropped.json'), JSON.stringify({ run_id: 'X', dropped: [] }));
+    const out = readRun(d).stops.join('\n');
+    expect(out).toContain('micro-concept A3 is in no group (dropped)');
+    expect(out).toContain('merge-dropped.json: run_id X is not');
+  });
+  it('an item both kept and dropped, an invented item, an id also kept, a concept outside the scope are stopped', () => {
+    expect(readRun(withDrop(undefined, true)).stops.join('\n')).toContain('item A3 is in dropped D5 and G5');
+    expect(readRun(withDrop((f) => { (f.dropped[0] as { items: unknown[] }).items = [{ list: 'A', index: 9 }]; })).stops.join('\n'))
+      .toContain('dropped D5: item A9 does not exist (invented)');
+    expect(readRun(withDrop((f) => { (f.dropped[0] as { group_id: string }).group_id = 'G1'; })).stops.join('\n')).toContain('dropped G1: the same id is also a kept group');
+    expect(readRun(withDrop((f) => { f.dropped.push({ concept_id: 'NOPE', group_id: 'D1', items: [{ list: 'A', index: 0 }] }); })).stops.join('\n'))
+      .toContain('merge-dropped.json: NOPE D1 is not in the run\'s scope');
   });
 });
