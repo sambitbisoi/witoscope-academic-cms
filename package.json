@@ -60,7 +60,8 @@
     "discovery:batch-info": "tsx scripts/discovery-batch-info.ts",
     "images:plan": "tsx scripts/images-plan.ts",
     "images:load": "tsx scripts/images-load.ts",
-    "images:worker": "tsx scripts/images-worker.ts"
+    "images:worker": "tsx scripts/images-worker.ts",
+    "images:seed": "tsx scripts/images-seed.ts"
   },
   "devDependencies": {
     "@types/node": "22.9.0",

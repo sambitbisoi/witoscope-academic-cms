@@ -1,8 +1,8 @@
 // Images phase 1 (Sambit 18 Dec 2026): the CMS side of the shared image module, without a database.
 import { describe, expect, it } from 'vitest';
-import { groupJob, loadStyle, onePerPicture, recordInput, resultProblems, unitChanges, type ModuleResult } from '../scripts/lib/images.ts';
-import { pictureBlock } from '../web/src/discoveryLogic.ts';
-import { estimateImages, IMAGE_MODELS } from '../shared/image-cost.ts';
+import { groupJob, loadStyle, onePerPicture, recordDescriptions, recordInput, resultProblems, unitChanges, type ModuleResult } from '../scripts/lib/images.ts';
+import { drawnBy, pictureBlock } from '../web/src/discoveryLogic.ts';
+import { estimateImages, IMAGE_MODELS, TEXT_USD } from '../shared/image-cost.ts';
 
 const style = loadStyle();
 const res = (over: Partial<ModuleResult['images'][number]> = {}): ModuleResult => ({
@@ -62,4 +62,47 @@ describe('images phase 1 (no database)', () => {
     expect(recordInput(r, { by_label: 't', origin: 'batch' }).images).toHaveLength(2);
     expect(onePerPicture(res().images)).toHaveLength(1);
   });
+
+  // 0080 (Sambit 18 Dec 2026): geometric pictures by script
+  const code = { method: 'code' as const, source: 'svg_render' as const, classification: 'geometric' as const, classification_reason: 'only a strip',
+    spec: { template: 'strip', strips: [{ parts: 8, shaded: [1, 2, 3, 4] }] }, spec_sha: 'e'.repeat(64), model: 'svg-render/geo-v1' };
+  it('0080 result checks: a code picture needs source svg_render, a spec with a template and its sha; a Gemini one has no spec', () => {
+    expect(resultProblems(res(code), style)).toEqual([]);
+    expect(resultProblems(res({ ...code, source: 'generated' }), style).join()).toMatch(/source is generated/);
+    expect(resultProblems(res({ ...code, spec: null }), style).join()).toMatch(/without a spec/);
+    expect(resultProblems(res({ ...code, spec_sha: null }), style).join()).toMatch(/spec sha256/);
+    expect(resultProblems(res({ method: 'gemini', spec: { template: 'grid' } }), style).join()).toMatch(/Gemini picture with a spec/);
+    expect(resultProblems(res({ method: 'gemini', source: 'generated' }), style)).toEqual([]);
+  });
+  it('0080 record input: the method of a batch job and each picture\'s route reach the database; the local path does not', () => {
+    const r = recordInput({ ...res({ ...code, local_path: '/Users/x/out/png/a.png' }), method: 'auto' }, { by_label: 't', origin: 'batch' });
+    expect(r).toMatchObject({ origin: 'batch', method: 'auto' });
+    expect(r.images[0]).toMatchObject({ method: 'code', source: 'svg_render', spec_sha: 'e'.repeat(64), classification: 'geometric' });
+    expect(r.images[0]).not.toHaveProperty('local_path');
+    expect(recordInput(res(), { by_label: 't', origin: 'button' })).not.toHaveProperty('method');
+  });
+  it('0080 jobs carry the method (default auto) and the attempts setting', () => {
+    const q = { stem: 'S', options: { A: 'one' }, correct: 'A', needs_picture: true, picture_description: 'x' };
+    expect(groupJob({ group_pk: 1, question: q }, { style, descriptions: { question: 'x', options: {} } }).method).toBe('auto');
+    expect(groupJob({ group_pk: 1, question: q }, { style, descriptions: { question: 'x', options: {} }, method: 'gemini', attempts: 1 })).toMatchObject({ method: 'gemini', attempts: 1 });
+  });
+  it('0080 record descriptions: the question picture, plus option pictures only for real options when the record gives them', () => {
+    const q = { stem: 'S', options: { A: '1', B: '2' }, correct: 'A', needs_picture: true, picture_description: ' four circles ' };
+    expect(recordDescriptions(q)).toEqual({ question: 'four circles', options: {} });
+    expect(recordDescriptions({ ...q, option_pictures: { A: 'a circle in 6 parts', B: ' ', C: 'no such option', a: 'lower case' } }))
+      .toEqual({ question: 'four circles', options: { A: 'a circle in 6 parts' } });
+  });
+  it('0080 estimate: code costs only the text calls; auto is an upper bound; attempts 1 has no redraw', () => {
+    expect(estimateImages(2, IMAGE_MODELS.cheap, 'code').method).toBe('code');
+    expect(estimateImages(2, IMAGE_MODELS.cheap, 'code').usd).toBeCloseTo(2 * TEXT_USD + 0.01, 3);
+    expect(estimateImages(1, IMAGE_MODELS.cheap, 'auto').usd).toBeCloseTo(0.069 + TEXT_USD + 0.01, 3);
+    expect(estimateImages(1, IMAGE_MODELS.cheap, 'gemini', 1).worst_usd).toBe(estimateImages(1).usd);
+  });
+  it('0080 the screen says how a picture was drawn', () => {
+    expect(drawnBy({ method: 'code', spec: { template: 'grid' } })).toBe('Drawn by code (grid)');
+    expect(drawnBy({ method: 'gemini', classification: 'representative' })).toBe('Drawn by Gemini — classified representative');
+    expect(drawnBy({ method: 'gemini', classification: 'geometric', route_note: 'no_template: needs cups' })).toBe('Drawn by Gemini — no_template: needs cups');
+    expect(drawnBy({ method: null })).toBe('Drawn by Gemini');
+  });
 });
+

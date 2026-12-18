@@ -18,13 +18,21 @@ export const DRAW_USD: Record<string, number> = {
 /** USD per blind check of one question (Gemini 3.8 Flash at the listed $0.75 / $3.75 per 1M tokens; a rounded-up allowance). */
 export const CHECK_USD = 0.01;
 
-export type ImageEstimate = { pictures: number; usd: number; worst_usd: number; model: string };
+/** The code route's text calls per picture (0080, Sambit 18 Dec 2026): the classifier (method auto) and the spec writer, once or
+ *  twice (a mismatch). Gemini 3.8 Flash; the pilot's 26 descriptions cost $0.0012-0.0026 each (18 Dec 2026); rounded up. */
+export const TEXT_USD = 0.004;
 
-/** One attempt = every picture once + one check; the worst case adds the one automatic redraw of every picture. */
-export function estimateImages(pictures: number, model: string = IMAGE_MODELS.cheap): ImageEstimate {
-  const per = DRAW_USD[model] ?? DRAW_USD[IMAGE_MODELS.pro]!;
+export type ImageMethod = 'auto' | 'code' | 'gemini';
+export type ImageEstimate = { pictures: number; usd: number; worst_usd: number; model: string; method: ImageMethod };
+
+/** One attempt = every picture once + one check; the worst case adds the one automatic redraw of every picture (attempts 2).
+ *  gemini: image-model pictures. code: text calls only (the picture is drawn on the Mac). auto: an upper bound, as if every
+ *  picture went to Gemini after the classifier (a geometric picture costs only the text calls). */
+export function estimateImages(pictures: number, model: string = IMAGE_MODELS.cheap, method: ImageMethod = 'gemini', attempts = 2): ImageEstimate {
+  const draw = DRAW_USD[model] ?? DRAW_USD[IMAGE_MODELS.pro]!;
+  const per = method === 'code' ? TEXT_USD : method === 'auto' ? draw + TEXT_USD : draw;
   const one = pictures > 0 ? pictures * per + CHECK_USD : 0;
-  return { pictures, model, usd: round(one), worst_usd: round(2 * one) };
+  return { pictures, model, method, usd: round(one), worst_usd: round(attempts >= 2 ? 2 * one : one) };
 }
 
 const round = (x: number) => Math.round(x * 1000) / 1000;

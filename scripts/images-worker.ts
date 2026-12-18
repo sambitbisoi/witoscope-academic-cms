@@ -12,7 +12,7 @@ import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import type postgres from 'postgres';
 import { assertCmsOwner, connect, takeLease, targetUrl } from './lib/db.ts';
-import { filesProblems, groupJob, type GroupQuestion, jobsFile, LOCAL_R2, loadStyle, readResults, record, recordInput, resultProblems, runModule } from './lib/images.ts';
+import { filesProblems, groupJob, type GroupQuestion, jobsFile, type Method, LOCAL_R2, loadStyle, readResults, record, recordInput, resultProblems, runModule } from './lib/images.ts';
 
 const args = process.argv.slice(2);
 const opt = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] ?? null : null);
@@ -69,12 +69,12 @@ async function underLease<T>(what: string, fn: (tx: postgres.TransactionSql) => 
 }
 
 type Claimed = { job: { job_id: number; group_pk: number; scope: 'all' | 'question' | 'options'; option_keys: string[] | null;
-  descriptions: { question: string | null; options: Record<string, string> }; image_model: string | null };
+  descriptions: { question: string | null; options: Record<string, string> }; image_model: string | null; method?: Method | null };
   group: { group_pk: number; run_id: string; group_id: string; question: GroupQuestion } };
 
 async function runJob(c: Claimed, style: ReturnType<typeof loadStyle>) {
   const { job, group } = c;
-  say(`job ${job.job_id}: g${group.group_pk} ${group.group_id}, scope ${job.scope}${job.option_keys?.length ? ` (${job.option_keys.join(', ')})` : ''}`);
+  say(`job ${job.job_id}: g${group.group_pk} ${group.group_id}, method ${job.method ?? 'auto'}, scope ${job.scope}${job.option_keys?.length ? ` (${job.option_keys.join(', ')})` : ''}`);
   const existing = await sql<{ slot: 'question' | 'option'; option_key: string | null; image_path: string }[]>`
     select slot, option_key, image_path from cms.cms_version_images where group_pk = ${group.group_pk} and state = 'current' order by image_id`;
   const dir = join(WORK, `job-${job.job_id}`);
@@ -82,7 +82,7 @@ async function runJob(c: Claimed, style: ReturnType<typeof loadStyle>) {
   const jobsPath = join(dir, 'jobs.json');
   const runId = `images-job-${job.job_id}`;
   writeFileSync(jobsPath, JSON.stringify(jobsFile(runId, [groupJob(group, {
-    job_id: job.job_id, scope: job.scope, option_keys: job.option_keys, style, image_model: job.image_model,
+    job_id: job.job_id, scope: job.scope, option_keys: job.option_keys, style, image_model: job.image_model, method: job.method ?? 'auto',
     descriptions: { question: job.descriptions?.question ?? null, options: job.descriptions?.options ?? {} }, existing: [...existing],
   })]), null, 1));
   let exit: number;
@@ -103,7 +103,14 @@ async function runJob(c: Claimed, style: ReturnType<typeof loadStyle>) {
     return;
   }
   const out = await underLease(`images job ${job.job_id}`, (tx) => record(tx, recordInput(res, { by_label: 'images:worker', origin: 'button' })));
-  say(`job ${job.job_id}: ${res.result}, ${out.images} picture(s), ${out.checks} check(s), $${res.cost_usd.toFixed(3)}${res.reason ? ` (${res.reason})` : ''}`);
+  if (!out.changed) {
+    // never leave a job running: a result the database did not take closes the job as failed
+    const why = `result not recorded: ${out.reason ?? 'unchanged'}`;
+    await underLease(`images job ${job.job_id} failed`, (tx) => tx`select cms.cms_image_job_fail(${job.job_id}, ${why}, ${res.cost_usd}, ${'images:worker'})`);
+    say(`job ${job.job_id}: ${why}`);
+    return;
+  }
+  say(`job ${job.job_id}: ${res.result}, ${out.images ?? 0} new picture(s)${out.kept ? `, ${out.kept} kept (same picture)` : ''}, ${out.checks ?? 0} check(s), $${res.cost_usd.toFixed(3)}${res.reason ? ` (${res.reason})` : ''}`);
 }
 
 let code = 0;

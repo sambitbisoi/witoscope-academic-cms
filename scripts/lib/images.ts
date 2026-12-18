@@ -29,7 +29,19 @@ export function loadStyle(file = STYLE_FILE): Style {
 export type GroupQuestion = {
   stem: string; options: Record<string, string>; correct: string;
   needs_picture?: boolean; picture_description?: string | null;
+  /** PROPOSED record field (not produced by record-prompt v2 yet): one description per option picture */
+  option_pictures?: Record<string, string> | null;
 };
+
+/** A group question's picture descriptions as the record carries them: the question picture, plus the option pictures when
+ *  the record gives them (option_pictures; the record prompt does not yet, see the 18 Dec 2026 report). */
+export function recordDescriptions(q: GroupQuestion): Descriptions {
+  const options: Record<string, string> = {};
+  for (const [k, v] of Object.entries(q.option_pictures ?? {})) {
+    if (/^[A-F]$/.test(k) && typeof v === 'string' && v.trim() && k in (q.options ?? {})) options[k] = v.trim();
+  }
+  return { question: q.picture_description?.trim() || null, options };
+}
 export type Descriptions = { question: string | null; options: Record<string, string> };
 export type Existing = { slot: 'question' | 'option'; option_key: string | null; image_path: string };
 export type ImageJob = {
@@ -37,11 +49,15 @@ export type ImageJob = {
   job_id: number | null; stem: string; options: { key: string; text: string }[]; key: string;
   scope: 'all' | 'question' | 'options'; option_keys: string[] | null; descriptions: Descriptions;
   existing: Existing[]; style: Style; image_model: string | null;
+  /** 0080 (Sambit 18 Dec 2026): auto = classify, then code (geometric) or Gemini (representative); code; gemini */
+  method: Method; attempts?: number;
 };
+export type Method = 'auto' | 'code' | 'gemini';
+export const METHODS: Method[] = ['auto', 'code', 'gemini'];
 
 export function groupJob(g: { group_pk: number; question: GroupQuestion }, o: {
   scope?: ImageJob['scope']; option_keys?: string[] | null; descriptions: Descriptions; existing?: Existing[];
-  job_id?: number | null; image_model?: string | null; style: Style;
+  job_id?: number | null; image_model?: string | null; style: Style; method?: Method | null; attempts?: number;
 }): ImageJob {
   const q = g.question;
   return {
@@ -56,6 +72,8 @@ export function groupJob(g: { group_pk: number; question: GroupQuestion }, o: {
     existing: o.existing ?? [],
     style: o.style,
     image_model: o.image_model ?? null,
+    method: o.method ?? 'auto',
+    ...(o.attempts ? { attempts: o.attempts } : {}),
   };
 }
 
@@ -98,12 +116,15 @@ export function runModule(a: { jobs: string; out: string; r2: string; runId: str
   });
 }
 
-export type ModuleImage = { attempt_no: number; slot: 'question' | 'option'; option_key: string | null; image_path: string; width: number; height: number;
+export type ModuleImage = { attempt_no: number; local_path?: string; slot: 'question' | 'option'; option_key: string | null; image_path: string; width: number; height: number;
   sha256: string; model: string; prompt_sha: string; description: string; style_version: string | null; style_sha: string | null; cost_usd: number;
-  final?: boolean; check_state: string | null };
+  final?: boolean; check_state: string | null;
+  // 0080: how it was drawn
+  method?: 'code' | 'gemini'; source?: 'svg_render' | 'generated'; classification?: 'geometric' | 'representative' | null;
+  classification_reason?: string | null; spec?: Record<string, unknown> | null; spec_sha?: string | null; spec_model?: string | null; route_note?: string | null };
 export type ModuleResult = {
   target: { kind: string; group_pk: number; label: string }; job_id: number | null; run_id: string; image_model: string; scope: string;
-  descriptions: Descriptions; result: 'auto_checked' | 'failed' | 'error'; reason: string | null; attempts: number; cost_usd: number;
+  descriptions: Descriptions; result: 'auto_checked' | 'failed' | 'error'; reason: string | null; attempts: number; cost_usd: number; method?: Method;
   images: ModuleImage[]; checks: Record<string, unknown>[]; stop_run?: boolean;
 };
 
@@ -138,6 +159,12 @@ export function resultProblems(r: ModuleResult, style: Style): string[] {
     const want = im.slot === 'question' ? [1024, 576] : [512, 512];
     if (im.width !== want[0] || im.height !== want[1]) out.push(`${at}: ${im.image_path} is ${im.width}×${im.height}, expected ${want.join('×')}`);
     if (!/^[0-9a-f]{64}$/.test(im.sha256 ?? '')) out.push(`${at}: ${im.image_path} has no sha256`);
+    if (im.method === 'code') {
+      if (im.source !== 'svg_render') out.push(`${at}: ${im.image_path} is drawn by code but its source is ${im.source}`);
+      if (!im.spec || typeof im.spec.template !== 'string') out.push(`${at}: ${im.image_path} is drawn by code without a spec`);
+      if (!/^[0-9a-f]{64}$/.test(im.spec_sha ?? '')) out.push(`${at}: ${im.image_path} has no spec sha256`);
+    } else if (im.method !== undefined && im.method !== 'gemini') out.push(`${at}: ${im.image_path} has method ${im.method}`);
+    else if (im.spec) out.push(`${at}: ${im.image_path} is a Gemini picture with a spec`);
   }
   return out;
 }
@@ -168,17 +195,17 @@ export function onePerPicture(images: ModuleResult['images']): ModuleResult['ima
 
 export function recordInput(r: ModuleResult, o: { by_label: string; import_id?: number | null; origin: 'batch' | 'button' }) {
   return {
-    ...(o.origin === 'button' ? { job_id: r.job_id } : { origin: 'batch', run_id: r.run_id, group_pk: r.target.group_pk }),
+    ...(o.origin === 'button' ? { job_id: r.job_id } : { origin: 'batch', run_id: r.run_id, group_pk: r.target.group_pk, method: r.method ?? 'auto' }),
     scope: r.scope, descriptions: r.descriptions, image_model: r.image_model,
     result: r.result, reason: r.reason, attempts: r.attempts, cost_usd: r.cost_usd, by_label: o.by_label, import_id: o.import_id ?? null,
-    images: onePerPicture(r.images).map(({ final: _f, ...im }) => ({ ...im, check_state: im.check_state ?? (r.result === 'auto_checked' ? 'auto_checked' : 'failed') })),
+    images: onePerPicture(r.images).map(({ final: _f, local_path: _l, ...im }) => ({ ...im, check_state: im.check_state ?? (r.result === 'auto_checked' ? 'auto_checked' : 'failed') })),
     checks: r.checks,
   };
 }
 
 export async function record(tx: Tx, input: ReturnType<typeof recordInput>) {
   const [row] = await tx`select cms.cms_image_record(${tx.json(input as never)}) as r`;
-  return row!.r as { changed: boolean; job_id?: number; images?: number; checks?: number; image_status?: string; reason?: string };
+  return row!.r as { changed: boolean; job_id?: number; images?: number; kept?: number; checks?: number; image_status?: string; reason?: string };
 }
 
 export async function alreadyRecorded(tx: Tx, r: ModuleResult) {
