@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { connect } from '../scripts/lib/db.ts';
 import { readRun, writeRun } from '../scripts/lib/discovery.ts';
-import { groupJob, loadStyle, recordInput, type ModuleResult } from '../scripts/lib/images.ts';
+import { groupJob, loadStyle, plannable, recordDescriptions, recordInput, savedQuestion, type ModuleResult } from '../scripts/lib/images.ts';
 import { assertLocal, LOCAL_CMS_OWNER_URL, LOCAL_CMS_READER_URL, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
 
 assertLocal(LOCAL_SUPERUSER_URL);
@@ -372,6 +372,28 @@ describe('images 0080: geometric pictures by script (Sambit 18 Dec 2026)', () =>
       expect((await call(tx, 'select cms.cms_image_panel($1) as r', gpk)).jobs[0]).toMatchObject({ job_id: q.job_id, method: 'code', kept: 1 });
       const rows = await tx`select state from cms.cms_version_images where group_pk = ${gpk}`;
       expect(rows.map((r) => r.state)).toEqual(['current']);
+    });
+  });
+
+  it('pictures are drawn and checked against the SAVED question (Sambit\'s edit), not the stored original: plannable, savedQuestion, the job', async () => {
+    if (!has80) return;
+    await rolledBack(async (tx) => {
+      const gpk = await aGroup(tx);
+      const [g] = await tx`select run_id from cms.cms_discovery_groups where group_pk = ${gpk}`;
+      const edited = { ...QUESTION, stem: 'An EDITED stem: a strip of 8 parts, 4 shaded. Which part is shaded?', options: { ...QUESTION.options, C: 'three quarters' },
+        picture_description: 'EDITED: a strip of 8 equal parts with 4 shaded.' };
+      await tx`update cms.cms_discovery_groups set review_edits = ${tx.json({ question: edited } as never)} where group_pk = ${gpk}`;
+      expect((await savedQuestion(tx, gpk))!.stem).toBe(edited.stem);
+      const row = (await plannable(tx, g!.run_id)).find((r) => Number(r.group_pk) === gpk)!;
+      expect(row.question.stem).toBe(edited.stem);
+      const j = groupJob({ group_pk: gpk, question: row.question }, { style, descriptions: recordDescriptions(row.question) });
+      expect(j.stem).toBe(edited.stem);
+      expect(j.options.find((o) => o.key === 'C')!.text).toBe('three quarters');
+      expect(j.descriptions.question).toBe(edited.picture_description);
+      // the stored original is untouched; without an edit the original is what is read
+      expect((await tx`select question ->> 'stem' as s from cms.cms_discovery_groups where group_pk = ${gpk}`)[0]!.s).toBe(QUESTION.stem);
+      await tx`update cms.cms_discovery_groups set review_edits = null where group_pk = ${gpk}`;
+      expect((await savedQuestion(tx, gpk))!.stem).toBe(QUESTION.stem);
     });
   });
 

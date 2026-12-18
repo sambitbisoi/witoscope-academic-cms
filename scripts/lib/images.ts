@@ -79,19 +79,27 @@ export function groupJob(g: { group_pk: number; question: GroupQuestion }, o: {
 
 export const jobsFile = (runId: string, jobs: ImageJob[]) => ({ file_schema: 'image-jobs/1', run_id: runId, created_at: new Date().toISOString(), jobs });
 
-/** Groups of a discovery run whose question asks for a picture and has none yet (batch step after the load). */
+/** The question as the Discovery screen shows it: Sambit's saved edit (review_edits.question) over the stored original.
+ *  Pictures are drawn and checked against this text (Sambit 18 Dec 2026), never against a superseded original. */
+export async function savedQuestion(sql: Tx, groupPk: number): Promise<GroupQuestion | null> {
+  const [r] = await sql<{ q: GroupQuestion | null }[]>`select coalesce(review_edits -> 'question', question) as q from cms.cms_discovery_groups where group_pk = ${groupPk}`;
+  return r?.q ?? null;
+}
+
+/** Groups of a discovery run whose (saved) question asks for a picture and has none yet (batch step after the load). */
 export async function plannable(sql: Tx, runId: string) {
   return sql<{ group_pk: string; group_id: string; concept_id: string; status: string; question: GroupQuestion; why_not: string | null }[]>`
-    select g.group_pk, g.group_id, g.concept_id, g.status, g.question,
+    select g.group_pk, g.group_id, g.concept_id, g.status, coalesce(g.review_edits -> 'question', g.question) as question,
            case when g.status = 'rejected' then 'group rejected'
                 when exists (select 1 from cms.cms_image_jobs j where j.group_pk = g.group_pk and j.status in ('queued', 'running')) then 'a job is open'
                 when exists (select 1 from cms.cms_version_images i where i.group_pk = g.group_pk and i.state = 'current') then 'has pictures'
                 when exists (select 1 from cms.cms_image_jobs j where j.group_pk = g.group_pk and j.origin = 'batch') then 'batch tried before'
            end as why_not
       from cms.cms_discovery_groups g
-     where g.run_id = ${runId} and g.question is not null
-       and (g.question ->> 'needs_picture')::boolean is true
-       and nullif(btrim(g.question ->> 'picture_description'), '') is not null
+     where g.run_id = ${runId} and coalesce(g.review_edits -> 'question', g.question) is not null
+       and (coalesce(g.review_edits -> 'question', g.question) ->> 'needs_picture')::boolean is true
+       and (nullif(btrim(coalesce(g.review_edits -> 'question', g.question) ->> 'picture_description'), '') is not null
+            or coalesce(g.review_edits -> 'question', g.question) -> 'option_pictures' <> '{}'::jsonb)
      order by g.group_pk`;
 }
 
