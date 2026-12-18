@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type postgres from 'postgres';
+import { withOptionPictures } from '../../shared/option-pictures.ts';
 
 type Tx = postgres.Sql | postgres.TransactionSql;
 export const BY_LABEL = 'discovery:load';
@@ -444,7 +445,7 @@ export const readRunJson = readJson;
 export const QUESTIONS_BY_LABEL = 'discovery:load-questions';
 export const LETTERS = ['A', 'B', 'C', 'D'] as const;
 export interface QuestionBody { stem: string; options: Record<string, string>; correct: string; wrong_tags: Record<string, string>;
-  needs_picture?: boolean; picture_description?: string; problem?: string }
+  needs_picture?: boolean; picture_description?: string; option_pictures?: Record<string, string>; problem?: string }
 export interface QuestionRow { group_pk: number; group_id: string; concept_id: string; question: QuestionBody; flags?: string[]; call?: string }
 export interface QuestionsFile { run_id: string; status: string; prompt: { version: string; sha256: string }; model: string; at?: string; questions: QuestionRow[] }
 export interface QuestionsInput { file: string; data: QuestionsFile; hash: string; stops: string[]; warnings: string[] }
@@ -513,7 +514,8 @@ export async function writeQuestions(tx: Tx, inp: QuestionsInput, o: { gitCommit
   const at = inp.data.at ?? new Date().toISOString();
   const payload = todo.map((r) => ({ group_pk: r.group_pk, id: `${runId} · ${r.concept_id} · ${r.group_id}`,
     q: { stem: r.question.stem, options: r.question.options, correct: r.question.correct, wrong_tags: r.question.wrong_tags,
-      needs_picture: !!r.question.needs_picture, picture_description: r.question.picture_description ?? '', problem: (r.question.problem ?? '').trim(),
+      needs_picture: !!r.question.needs_picture, picture_description: r.question.picture_description ?? '', ...withOptionPictures(r.question.option_pictures, r.question.options),
+      problem: (r.question.problem ?? '').trim(),
       flags: r.flags ?? [], model: inp.data.model, prompt_version: inp.data.prompt.version, prompt_sha256: inp.data.prompt.sha256, written_at: at } }));
   const [imp] = await tx`insert into cms.cms_imports (kind, file_path, git_commit, file_hash, options, finished_at, result, counts)
     values ('discovery', ${inp.file}, ${o.gitCommit}, ${inp.hash}, ${tx.json({ run_id: runId, what: o.reason, step: 'questions' } as never)}, now(), 'ok',

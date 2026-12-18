@@ -1,3 +1,4 @@
+import { withOptionPictures } from '../../shared/option-pictures.ts';
 // Micro-concepts build step 5 (16 Dec 2026): pure logic of the Discovery review screen (filters, labels, route, samples).
 // Step 6 (0073): the possible-duplicate flags (dup_of), their filter and jump link, and superseded runs hidden by default.
 // Step 6 design v1.6 (17 Dec 2026): items carry a worked example (no sample); the merge picks one item ("use") whose text the
@@ -74,7 +75,7 @@ export interface GroupFinal { name?: string; statement?: string; example?: strin
   note?: string; problem?: string; flags?: string[]; model?: string; prompt_version?: string; written_at?: string }
 /** 0074: a group's written question (questions-prompt.md v1): options A to D, the correct letter, a tag on every wrong option. */
 export interface GroupQuestion { stem: string; options: Record<string, string>; correct: string; wrong_tags: Record<string, string>; needs_picture?: boolean;
-  picture_description?: string; quick_check?: string; problem?: string; flags?: string[]; model?: string; prompt_version?: string; written_at?: string }
+  picture_description?: string; option_pictures?: Record<string, string>; quick_check?: string; problem?: string; flags?: string[]; model?: string; prompt_version?: string; written_at?: string }
 export interface DupFlag { group_pk: number | null; group_id: string; concept_id: string; reason: string; suggested_owner: string }
 
 export interface DiscFilters { source: string; type: string; ceiling: string; pending: boolean; possible: boolean; existing: boolean; dup: boolean; noRecord: boolean; problem: boolean }
@@ -222,6 +223,7 @@ export function normQ(q: GroupQuestion): GroupQuestion {
   const out: GroupQuestion = { stem: String(q.stem ?? '').trim(), options: Object.fromEntries(['A', 'B', 'C', 'D'].map((l) => [l, String(q.options?.[l] ?? '').trim()])),
     correct: q.correct, wrong_tags: wrong, needs_picture: !!q.needs_picture, picture_description: String(q.picture_description ?? '').trim() };
   if (q.quick_check != null) out.quick_check = String(q.quick_check).trim();
+  Object.assign(out, withOptionPictures(q.option_pictures, out.options));   // kept through an edit (18 Dec 2026)
   return out;
 }
 /** Problems that stop a question edit from being saved (the server checks the same). */

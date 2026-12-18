@@ -12,7 +12,7 @@ import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import type postgres from 'postgres';
 import { assertCmsOwner, connect, takeLease, targetUrl } from './lib/db.ts';
-import { filesProblems, groupJob, type GroupQuestion, jobsFile, type Method, LOCAL_R2, loadStyle, readResults, record, recordInput, resultProblems, runModule } from './lib/images.ts';
+import { filesProblems, groupJob, type GroupQuestion, jobsFile, type Method, LOCAL_R2, loadStyle, readResults, record, recordInput, resultProblems, runModule, savedQuestion } from './lib/images.ts';
 
 const args = process.argv.slice(2);
 const opt = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] ?? null : null);
@@ -73,7 +73,9 @@ type Claimed = { job: { job_id: number; group_pk: number; scope: 'all' | 'questi
   group: { group_pk: number; run_id: string; group_id: string; question: GroupQuestion } };
 
 async function runJob(c: Claimed, style: ReturnType<typeof loadStyle>) {
-  const { job, group } = c;
+  const { job } = c;
+  // the claim returns the stored question; draw and check against the saved (edited) one the screen shows
+  const group = { ...c.group, question: (await savedQuestion(sql, c.group.group_pk)) ?? c.group.question };
   say(`job ${job.job_id}: g${group.group_pk} ${group.group_id}, method ${job.method ?? 'auto'}, scope ${job.scope}${job.option_keys?.length ? ` (${job.option_keys.join(', ')})` : ''}`);
   const existing = await sql<{ slot: 'question' | 'option'; option_key: string | null; image_path: string }[]>`
     select slot, option_key, image_path from cms.cms_version_images where group_pk = ${group.group_pk} and state = 'current' order by image_id`;

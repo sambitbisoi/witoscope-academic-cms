@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type postgres from 'postgres';
 import { LETTERS, questionShape } from './discovery.ts';
+import { withOptionPictures } from '../../shared/option-pictures.ts';
 
 type Tx = postgres.Sql | postgres.TransactionSql;
 export const RECORDS_BY_LABEL = 'discovery:load-records';
@@ -116,6 +117,7 @@ export function storedObjects(r: RecordRow, d: RecordsFile) {
   const q = r.question;
   const question: Record<string, unknown> = { stem: String(q.stem).trim(), options: Object.fromEntries(LETTERS.map((l) => [l, String((q.options as Record<string, string>)[l]).trim()])),
     correct: q.correct, wrong_tags: q.wrong_tags, needs_picture: !!q.needs_picture, picture_description: String(q.picture_description ?? '').trim(),
+    ...withOptionPictures(q.option_pictures, q.options),
     ...(r.kind === 'speed_trap' ? { quick_check: String(q.quick_check ?? '').trim() } : {}), problem, flags: r.flags ?? [], ...meta };
   return { final, question };
 }
