@@ -256,7 +256,7 @@ function ConceptGroups({ run, concept, concepts, tab, jump, onConceptRow }: { ru
 function DupRows({ g, ctx, tab }: { g: DiscGroup; ctx: DupCtx; tab: 'micro' | 'traps' }) {
   const flags = dupFlags(g);
   if (!flags.length) return null;
-  const name = (pk: number | null) => { const o = ctx.other(pk); return o ? String((g.kind === 'speed_trap' ? o.chosen.scenario : o.chosen.name) ?? o.group_id) : undefined; };
+  const name = (pk: number | null) => { const o = ctx.other(pk); return o ? (currentText(o, g.kind === 'speed_trap' ? 'scenario' : 'name') || o.group_id) : undefined; };
   return <><dt>Possible duplicate</dt><dd className="disc-dup">{flags.map((f: DupFlag) => {
     const t = dupText(f, ctx.conceptName, name);
     return <div key={`${f.concept_id}-${f.group_id}`}>
@@ -559,7 +559,8 @@ function TrapGroupCard({ g, items, microName, dup, picked, onPick, onDone }: { g
 }
 
 // ---------------------------------------------------------------- dialogs
-/** Accept as existing: the merged statement and the existing one side by side; Sambit chooses to keep the existing text or replace its statement. */
+/** Accept as existing: the merged title + statement and the existing ones side by side; Sambit chooses to keep the existing
+ *  text or replace its title and statement (0077: only the fields that differ are sent). */
 function ExistingDialog({ g, micros, onClose, onDone }: { g: DiscGroup; micros: ConceptMicro[]; onClose: () => void; onDone: () => Promise<void> }) {
   const [id, setId] = useState(g.existing_match_micro_id ?? micros[0]?.micro_id ?? '');
   const [note, setNote] = useState('');
@@ -567,12 +568,14 @@ function ExistingDialog({ g, micros, onClose, onDone }: { g: DiscGroup; micros: 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const m = micros.find((x) => x.micro_id === id);
-  const merged = currentText(g, 'statement');
-  const same = (m?.statement ?? '').trim() === merged.trim();
+  const merged = currentText(g, 'statement'), mergedName = currentText(g, 'name');
+  const sameStmt = (m?.statement ?? '').trim() === merged.trim(), sameName = (m?.name ?? '').trim() === mergedName.trim();
+  const same = sameStmt && sameName;
   const ready = !!id && (same || choice !== null);
   const run = async () => {
     setBusy(true); setErr(null);
-    try { await acceptExisting(g.group_pk, id, note, choice === 'replace' && !same ? merged : null); await onDone(); }
+    const rep = choice === 'replace' && !same;
+    try { await acceptExisting(g.group_pk, id, note, rep && !sameStmt ? merged : null, rep && !sameName ? mergedName : null); await onDone(); }
     catch (e) { setErr((e as Error).message); setBusy(false); }
   };
   return (
@@ -590,18 +593,18 @@ function ExistingDialog({ g, micros, onClose, onDone }: { g: DiscGroup; micros: 
               <span className={`tag mtype mt-${m.type}`}>{TYPE_LABEL[m.type] ?? m.type}</span></> : <p className="muted">Choose one.</p>}
           </label>
           <label className={`disc-choice ${choice === 'replace' ? 'on' : ''}`}>
-            <div><input type="radio" name={`ch-${g.group_pk}`} disabled={same} checked={choice === 'replace'} onChange={() => setChoice('replace')} /> <strong>Replace its statement with the merged one</strong></div>
+            <div><input type="radio" name={`ch-${g.group_pk}`} disabled={same} checked={choice === 'replace'} onChange={() => setChoice('replace')} /> <strong>Replace its title and statement with the merged ones</strong></div>
             <div className="muted">This group ({SOURCE_LABEL[g.source]}){g.final ? ', merged record' : ', merge text'}</div>
             <strong>{currentText(g, 'name')}</strong><p>{merged}</p>
             <span className={`tag mtype mt-${currentText(g, 'type')}`}>{TYPE_LABEL[currentText(g, 'type')] ?? currentText(g, 'type')}</span>
           </label>
         </div>
-        {same && <p className="small muted">The two statements are the same: nothing to choose.</p>}
+        {same && <p className="small muted">The titles and statements are the same: nothing to choose.</p>}
         {g.existing_match?.reason && <p className="small muted">Merge's reason: {g.existing_match.reason}{g.existing_match.confidence ? ` (confidence ${g.existing_match.confidence})` : ''}</p>}
         <label className="small" htmlFor={`ex-${g.group_pk}`}>Note (optional, kept in the log)</label>
         <textarea id={`ex-${g.group_pk}`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} style={{ width: '100%' }} />
         {err && <p className="error small">{err}</p>}
-        <div><button className="approve" disabled={busy || !ready} onClick={run}>{busy ? 'Saving…' : choice === 'replace' && !same ? `Accept as ${id}, replace its statement` : `Accept as ${id || '…'}`}</button>{' '}
+        <div><button className="approve" disabled={busy || !ready} onClick={run}>{busy ? 'Saving…' : choice === 'replace' && !same ? `Accept as ${id}, replace its ${sameName ? 'statement' : sameStmt ? 'title' : 'title and statement'}` : `Accept as ${id || '…'}`}</button>{' '}
           <button className="link small" onClick={onClose}>Cancel</button>{!ready && id && <span className="small muted"> Choose keep or replace.</span>}</div>
       </div>
     </div>

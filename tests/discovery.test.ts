@@ -231,7 +231,12 @@ import { bulkPlan, currentQuestion, currentText, editsFrom, highExisting, proble
 import { readRecords, recordShape, type RecordRow } from '../scripts/lib/discovery-records.ts';
 describe('step 8: the merged record and question on the card', () => {
   const Q = { stem: 'Which is equal to 2/5?', options: { A: '4/10', B: '4/7', C: '3/6', D: '2/10' }, correct: 'A', wrong_tags: { B: 'adds 2', C: 'adds 1', D: 'top only' } };
-  it('shows Sambit\'s edit, else the merged record, else the merge text; name and type never come from the record', () => {
+  it('0077: the record v2 title (final.name) is the name; the type never comes from the record', () => {
+    const x = g({ chosen: { name: 'merge name', type: 'misconception' }, final: { name: 'When you add fractions, add the tops only.', type: 'base_skill' } as never });
+    expect([currentText(x, 'name'), currentText(x, 'type')]).toEqual(['When you add fractions, add the tops only.', 'misconception']);
+    expect(currentText({ ...x, review_edits: { name: 'my title' } }, 'name')).toBe('my title');
+  });
+  it('shows Sambit\'s edit, else the merged record, else the merge text; a v1 record has no name, so the merge name shows', () => {
     const x = g({ chosen: { name: 'merge name', statement: 'merge statement', example: 'merge example', type: 'misconception' },
       final: { statement: 'merged statement', example: '' }, question: Q });
     expect([currentText(x, 'statement'), currentText(x, 'example'), currentText(x, 'name')]).toEqual(['merged statement', 'merge example', 'merge name']);
@@ -303,6 +308,19 @@ describe('step 8: the records file checks (no database)', () => {
       .toEqual(['statement has 31 words (max 30)', 'example has 81 words (max 80)']);
     expect(recordShape(row({ kind: 'speed_trap', final: { scenario: 's', quick_way: 'q' } }))).toEqual(['no rule', 'question has no quick_check']);
     expect(recordShape(row({ question: { ...Q, correct: 'E' } }))).toEqual(['question: correct must be a letter A to D (got "E")']);
+  });
+  it('step 10: v2 limits (title 24, statement 60, example 100; trap scenario 35, rule 40, example 110); v1 limits unchanged', () => {
+    const w = (n: number) => Array(n).fill('w').join(' ');
+    expect(recordShape(row({ final: { statement: w(31), example: 'e' } }), 'v2')).toEqual(['no name (title)']);
+    expect(recordShape(row({ final: { name: w(24), statement: w(60), example: w(100) } }), 'v2')).toEqual([]);
+    expect(recordShape(row({ final: { name: w(25), statement: w(61), example: w(101) } }), 'v2'))
+      .toEqual(['name has 25 words (max 24)', 'statement has 61 words (max 60)', 'example has 101 words (max 100)']);
+    expect(recordShape(row({ final: { name: w(25), statement: w(31), example: 'e' } }), 'v1')).toEqual(['statement has 31 words (max 30)']);
+    const T = { ...Q, quick_check: 'k' };
+    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(35), quick_way: 'q', rule: w(40), example: w(110) }, question: T }), 'v2')).toEqual([]);
+    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(36), quick_way: 'q', rule: w(41), example: w(111) }, question: T }), 'v2'))
+      .toEqual(['scenario has 36 words (max 35)', 'rule has 41 words (max 40)', 'example has 111 words (max 110)']);
+    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(36), quick_way: 'q', rule: w(41), example: w(111) }, question: T }), 'v1')).toEqual([]);
   });
   it('the file: run id, prompts, duplicates', () => {
     const d = mkdtempSync(join(tmpdir(), 'rec-'));

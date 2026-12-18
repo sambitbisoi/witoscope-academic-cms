@@ -68,7 +68,7 @@ export interface DiscGroup { group_pk: number; run_id: string; concept_id: strin
   /** 0075: the merged record as the model wrote it (never edited) and Sambit's edits over it */
   final?: GroupFinal | null; review_edits?: Record<string, unknown> | null }
 /** 0075: the merged record (record-prompt.md / trap-record-prompt.md v1). */
-export interface GroupFinal { statement?: string; example?: string; scenario?: string; clue?: string; lengthy_way?: string; quick_way?: string; holds_when?: string; rule?: string;
+export interface GroupFinal { name?: string; statement?: string; example?: string; scenario?: string; clue?: string; lengthy_way?: string; quick_way?: string; holds_when?: string; rule?: string;
   note?: string; problem?: string; flags?: string[]; model?: string; prompt_version?: string; written_at?: string }
 /** 0074: a group's written question (questions-prompt.md v1): options A to D, the correct letter, a tag on every wrong option. */
 export interface GroupQuestion { stem: string; options: Record<string, string>; correct: string; wrong_tags: Record<string, string>; needs_picture?: boolean;
@@ -163,11 +163,12 @@ export function dupText(f: DupFlag, conceptName: (id: string) => string | undefi
 export const MICRO_EDIT_KEYS = ['name', 'type', 'statement', 'example'] as const;
 export const TRAP_EDIT_KEYS = ['scenario', 'clue', 'lengthy_way', 'quick_way', 'holds_when', 'example', 'rule'] as const;
 const nonEmpty = (v: unknown) => v != null && String(v).trim() !== '';
-/** What the screen shows for a field: Sambit's edit, else the merged record, else the merge text (name and type: edit, else merge). Same rule as cms_discovery_current. */
+/** What the screen shows for a field: Sambit's edit, else the merged record, else the merge text. Same rule as
+ *  cms_discovery_current (0077): the record v2 title (final.name) is used for the name; the type always comes from the merge. */
 export function currentText(g: Pick<DiscGroup, 'chosen' | 'final' | 'review_edits'>, k: string): string {
   const re = g.review_edits ?? {};
   if (k in re) return String(re[k] ?? '');
-  if (k !== 'name' && k !== 'type' && g.final && nonEmpty((g.final as Record<string, unknown>)[k])) return String((g.final as Record<string, unknown>)[k]);
+  if (k !== 'type' && g.final && nonEmpty((g.final as Record<string, unknown>)[k])) return String((g.final as Record<string, unknown>)[k]);
   return String(g.chosen[k] ?? '');
 }
 export function currentQuestion(g: Pick<DiscGroup, 'question' | 'review_edits'>): GroupQuestion | null {

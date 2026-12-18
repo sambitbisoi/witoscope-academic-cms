@@ -357,7 +357,8 @@ try {
       const [has75] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_discovery_groups' and column_name = 'final'`;
       if (has75!.n) {
         const [fx] = await sql`select count(*) filter (where final is not null)::int as n,
-            count(*) filter (where final is not null and kind = 'micro_concept' and coalesce(btrim(final ->> 'statement'), '') = '')::int as bad_micro,
+            count(*) filter (where final is not null and kind = 'micro_concept' and (coalesce(btrim(final ->> 'statement'), '') = ''
+                             or (substring(final ->> 'prompt_version' from '^v([0-9]+)')::int >= 2 and coalesce(btrim(final ->> 'name'), '') = '')))::int as bad_micro,
             count(*) filter (where final is not null and kind = 'speed_trap'
                              and (coalesce(btrim(final ->> 'scenario'), '') = '' or coalesce(btrim(final ->> 'quick_way'), '') = '' or coalesce(btrim(final ->> 'rule'), '') = ''))::int as bad_trap,
             count(*) filter (where final is not null and (coalesce(final ->> 'prompt_sha256', '') = '' or coalesce(final ->> 'model', '') = ''))::int as no_source,
@@ -370,7 +371,7 @@ try {
             count(*) filter (where status = 'accepted' and kind = 'speed_trap'
                              and not exists (select 1 from cms.cms_speed_traps s where s.spt_id = result_spt_id and s.status <> 'retired'))::int as trap_retired
           from cms.cms_discovery_groups`;
-        check('discovery records (0075): each merged record has its text and its source (model, prompt); Sambit\'s edits use allowed fields and valid questions; an accepted group points to a live MCR / SPT',
+        check('discovery records (0075; record v2 since 0077 also a title): each merged record has its text and its source (model, prompt); Sambit\'s edits use allowed fields and valid questions; an accepted group points to a live MCR / SPT',
           fx!.bad_micro + fx!.bad_trap + fx!.no_source + fx!.bad_edit_key + fx!.bad_edit_q + fx!.accepted_retired + fx!.trap_retired === 0,
           `${fx!.n} records; bad: ${fx!.bad_micro} micro, ${fx!.bad_trap} trap, ${fx!.no_source} no source, ${fx!.bad_edit_key} edit keys, ${fx!.bad_edit_q} edited questions; `
           + `${fx!.accepted_retired} accepted on a retired MCR, ${fx!.trap_retired} on a retired SPT`);
