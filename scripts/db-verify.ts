@@ -89,7 +89,7 @@ try {
     'cms_set_micro_concept_status', 'cms_flag_question_micro_concept',  // 0071 (micro-concept tree)
     'cms_accept_discovery_group', 'cms_accept_discovery_group_existing', 'cms_reject_discovery_group', 'cms_accept_trap_group',  // 0072 (micro-concept discovery)
     'cms_edit_discovery_group',  // 0075 (discovery records)
-    'cms_image_save_media', 'cms_image_queue', 'cms_image_cancel', 'cms_image_decide', 'cms_image_approve', 'cms_image_reject', 'cms_image_panel',
+    'cms_image_save_media', 'cms_image_queue', 'cms_image_cancel', 'cms_image_decide', 'cms_image_approve', 'cms_image_reject', 'cms_image_panel', 'cms_image_restore',
     'cms_image_worker_beat', 'cms_image_claim', 'cms_image_record', 'cms_image_job_fail'];  // 0078 (images phase 1)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));

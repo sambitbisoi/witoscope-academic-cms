@@ -154,12 +154,24 @@ export function filesProblems(r: ModuleResult, bucketDir: string): string[] {
 }
 
 /** cms_image_record's input from a module result. */
+/** One row per picture: a redraw that came back byte-identical (same key; the fixed seed before 18 Dec 2026, step 3) is not a
+ *  second picture. The earlier row is kept and takes the later one's check state and final flag; the checks still name its key. */
+export function onePerPicture(images: ModuleResult['images']): ModuleResult['images'] {
+  const out: ModuleResult['images'] = [];
+  for (const im of images) {
+    const i = out.findIndex((x) => x.image_path === im.image_path);
+    if (i < 0) out.push({ ...im });
+    else out[i] = { ...out[i]!, check_state: im.check_state ?? out[i]!.check_state, final: im.final ?? out[i]!.final };
+  }
+  return out;
+}
+
 export function recordInput(r: ModuleResult, o: { by_label: string; import_id?: number | null; origin: 'batch' | 'button' }) {
   return {
     ...(o.origin === 'button' ? { job_id: r.job_id } : { origin: 'batch', run_id: r.run_id, group_pk: r.target.group_pk }),
     scope: r.scope, descriptions: r.descriptions, image_model: r.image_model,
     result: r.result, reason: r.reason, attempts: r.attempts, cost_usd: r.cost_usd, by_label: o.by_label, import_id: o.import_id ?? null,
-    images: r.images.map(({ final: _f, ...im }) => ({ ...im, check_state: im.check_state ?? (r.result === 'auto_checked' ? 'auto_checked' : 'failed') })),
+    images: onePerPicture(r.images).map(({ final: _f, ...im }) => ({ ...im, check_state: im.check_state ?? (r.result === 'auto_checked' ? 'auto_checked' : 'failed') })),
     checks: r.checks,
   };
 }
