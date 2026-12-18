@@ -22,6 +22,7 @@
 // retired) and Accept after all uses it.
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
+import { DiscoveryImages } from './DiscoveryImages';
 import { acceptExisting, acceptGroup, acceptTrap, conceptMicros, discConcept, discConcepts, discGroup, discGroups, discGroupsByPk, discItems, discRuns, editGroup, rejectGroup,
   type ConceptMicro } from './discoveryApi';
 import { anyDiscFilter, bulkPlan, currentQuestion, currentText, discHash, dupFlags, dupText, editsFrom, GROUP_STATUS_LABEL, groupMatches, highExisting, linkText, MAX_MICRO,
@@ -420,6 +421,7 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone,
       {example && <ExampleLines text={example} />}
       <RecordFlags g={g} />
       {q && <QuestionBox q={q} />}
+      {q && (q.needs_picture || g.image_status) && <DiscoveryImages groupPk={g.group_pk} q={q} rejected={g.status === 'rejected'} />}
       <dl className="kv small disc-kv">
         <dt>Ceiling</dt><dd>{c.ceiling ?? '—'}{c.ceiling_reason ? ` — ${c.ceiling_reason}` : ''}</dd>
         {combines.length > 0 && <><dt>Combines</dt><dd>{combines.join('; ')}</dd></>}
@@ -548,6 +550,7 @@ function TrapGroupCard({ g, items, microName, dup, picked, onPick, onDone }: { g
       </dl>
       <RecordFlags g={g} />
       {q && <QuestionBox q={q} />}
+      {q && (q.needs_picture || g.image_status) && <DiscoveryImages groupPk={g.group_pk} q={q} rejected={g.status === 'rejected'} />}
       {link && <p className="small muted disc-link">Suggested link: {link}{microName(g.related_micro_id) ? ` (${microName(g.related_micro_id)})` : ''} — info only, stored as given</p>}
       <button className="link small disc-orig-toggle" aria-expanded={orig} onClick={() => setOrig(!orig)}>{orig ? '▾' : '▸'} Original texts</button>
       {orig && <div className={`disc-samples disc-orig n${its.length}`}>{its.map((i) => (

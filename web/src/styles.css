@@ -1359,3 +1359,33 @@ table.disc-runs tr.clickable:hover { background: var(--hover); }
 .disc-qopt label.check { display: flex; }
 .disc-choice { display: block; border: 1px solid var(--row-line); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
 .disc-choice.on { border-color: var(--ok); background: var(--bg); }
+
+/* Images phase 1 (18 Dec 2026): pictures of a discovery group */
+.disc-images { border: 1px solid var(--row-line); border-left: 3px solid var(--accent, #5b8def); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--bg); }
+.disc-images-head { display: flex; align-items: center; gap: 6px; }
+.disc-images-head .spacer { flex: 1; }
+.tag.img-auto_checked, .tag.img-has_image { background: var(--chip); color: var(--ok); font-weight: 600; }
+.tag.img-image_failed, .tag.img-needs_image { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+.tag.cs-failed, .tag.cs-rejected { background: var(--warn-bg); color: var(--warn); }
+.tag.cs-approved, .tag.cs-auto_checked { color: var(--ok); }
+.disc-pics { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; align-items: flex-start; }
+.disc-pic-tile { margin: 0; border: 1px solid var(--row-line); border-radius: 6px; padding: 6px; background: var(--card); }
+.disc-pic-tile img { display: block; height: auto; border: 1px solid var(--row-line); border-radius: 4px; background: #fff; }
+.disc-pic-tile.question img { width: 384px; }
+.disc-pic-tile.option img { width: 160px; }
+.small-pics .disc-pic-tile.question img { width: 192px; }
+.small-pics .disc-pic-tile.option img { width: 96px; }
+.disc-pic-tile.cs-failed { border-color: var(--warn); }
+.disc-pic-missing { width: 160px; height: 100px; display: flex; align-items: center; justify-content: center; }
+.disc-pic-reject textarea { width: 100%; }
+.disc-check { margin: 4px 0; }
+.disc-check.fail { color: var(--warn); }
+.disc-job { margin: 4px 0; }
+.disc-job .warn, .modal .warn { color: var(--warn); }
+.disc-job.failed { color: var(--warn); }
+.disc-desc-edit label { display: block; margin: 6px 0; }
+.disc-desc-edit textarea, .disc-desc-edit input { display: block; width: 100%; margin-top: 2px; }
+.disc-scope { border: none; padding: 0; margin: 6px 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.disc-optpick { margin-left: -6px; }
+.disc-scope label, .modal label.disc-inline { display: inline-flex; align-items: center; gap: 4px; }
+.disc-scope input, .modal label.disc-inline input { width: auto; margin: 0; }

@@ -61,6 +61,8 @@ export interface DiscGroup { group_pk: number; run_id: string; concept_id: strin
   possible_match: { group_id: string; reason?: string }[]; existing_match_micro_id: string | null; existing_match: { confidence?: string; reason?: string } | null;
   related_micro_id: string | null; link_strength: 'mapped' | 'partial' | null; reason: string | null; status: string; edited: Record<string, unknown> | null;
   decided_at: string | null; note: string | null; result_micro_id: string | null; result_spt_id: string | null;
+  /** 0078 images phase 1: the group's picture state (null = no picture asked for) */
+  image_status?: string | null;
   /** 0073: NULL = the run had no duplicate check; [] = checked, no flag */
   dup_of?: DupFlag[] | null;
   /** 0074 / 0075: the question written with the merged record (any group not rejected); NULL / absent = none yet */

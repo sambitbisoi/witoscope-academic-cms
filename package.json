@@ -57,7 +57,10 @@
     "discovery:load-questions": "tsx scripts/discovery-load-questions.ts",
     "discovery:export-open": "tsx scripts/discovery-export-open.ts",
     "discovery:load-records": "tsx scripts/discovery-load-records.ts",
-    "discovery:batch-info": "tsx scripts/discovery-batch-info.ts"
+    "discovery:batch-info": "tsx scripts/discovery-batch-info.ts",
+    "images:plan": "tsx scripts/images-plan.ts",
+    "images:load": "tsx scripts/images-load.ts",
+    "images:worker": "tsx scripts/images-worker.ts"
   },
   "devDependencies": {
     "@types/node": "22.9.0",
