@@ -498,3 +498,45 @@ export async function writeQuestions(tx: Tx, inp: QuestionsInput, o: { gitCommit
   res.reviews = a.length;
   return res;
 }
+
+// ---------------------------------------------------------------- batch info (step 9, Sambit 17 Dec 2026; read-only)
+// For the Mac batch runner (pipeline/batch_run.py --plan / --list-chapters): every active chapter of a subject with its
+// non-retired concepts (the same set discovery:export-concepts exports for --chapters), their class range (classRange, as
+// the export), and per concept the discovery runs that are NOT superseded and name it in their scope (those chapters are
+// refused, so a loaded run is never repeated). SELECT only; the caller runs it in a READ ONLY transaction as cms_reader.
+export interface BatchInfoRun { run_id: string; status: string }
+export interface BatchInfoConcept { concept_id: string; class: number; class_low: number; class_high: number; topic_id: string; runs: BatchInfoRun[] }
+export interface BatchInfoChapter { chapter_id: string; name: string; strand: string | null; sort: number; n_concepts: number;
+  class_low: number | null; class_high: number | null; concepts: BatchInfoConcept[]; runs: BatchInfoRun[] }
+export async function batchInfo(tx: Tx, subject: string): Promise<{ kind: 'discovery_batch_info'; subject: string; exported_at: string; chapters: BatchInfoChapter[] }> {
+  const prefix = subject === 'math' ? 'MC' : subject === 'science' ? 'SC' : 'GC';
+  const chapters = await tx`select ch.chapter_id, ch.name, s.name as strand, ch.sort from cms.cms_chapters ch left join cms.cms_strands s on s.strand_id = ch.strand_id
+     where ch.status = 'active' and left(ch.chapter_id, 2) = ${prefix} order by ch.sort, ch.chapter_id`;
+  const concepts = await tx`select c.concept_id, c.class, c.topic_id, t.chapter_id,
+         (select max(tc.class) from cms.cms_topic_classes tc where tc.topic_id = c.topic_id)::int as topic_max_class
+       from cms.cms_concepts c join cms.cms_topics t on t.topic_id = c.topic_id
+      where c.subject = ${subject} and c.status <> 'retired' order by t.chapter_id, c.class, c.concept_id`;
+  const runs = await tx`select r.run_id, r.status, x.concept_id from cms.cms_discovery_runs r
+       cross join lateral jsonb_array_elements_text(coalesce(r.scope -> 'concepts', '[]')) as x(concept_id)
+      where r.status <> 'superseded' order by r.run_id`;
+  const runsOf = new Map<string, BatchInfoRun[]>();
+  for (const r of runs) {
+    const l = runsOf.get(r.concept_id as string) ?? [];
+    l.push({ run_id: r.run_id as string, status: r.status as string });
+    runsOf.set(r.concept_id as string, l);
+  }
+  return {
+    kind: 'discovery_batch_info', subject, exported_at: new Date().toISOString(),
+    chapters: chapters.map((ch) => {
+      const cs: BatchInfoConcept[] = concepts.filter((c) => c.chapter_id === ch.chapter_id).map((c) => {
+        const r = classRange({ class: c.class as number, topic_max_class: c.topic_max_class as number | null });
+        return { concept_id: c.concept_id as string, class: c.class as number, class_low: r.low, class_high: r.high, topic_id: c.topic_id as string,
+          runs: runsOf.get(c.concept_id as string) ?? [] };
+      });
+      const rs = [...new Map(cs.flatMap((c) => c.runs).map((r) => [r.run_id, r])).values()];
+      return { chapter_id: ch.chapter_id as string, name: ch.name as string, strand: (ch.strand as string | null) ?? null, sort: ch.sort as number,
+        n_concepts: cs.length, class_low: cs.length ? Math.min(...cs.map((c) => c.class_low)) : null,
+        class_high: cs.length ? Math.max(...cs.map((c) => c.class_high)) : null, concepts: cs, runs: rs };
+    }),
+  };
+}

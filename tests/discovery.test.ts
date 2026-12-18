@@ -231,7 +231,12 @@ import { bulkPlan, currentQuestion, currentText, editsFrom, highExisting, proble
 import { readRecords, recordShape, type RecordRow } from '../scripts/lib/discovery-records.ts';
 describe('step 8: the merged record and question on the card', () => {
   const Q = { stem: 'Which is equal to 2/5?', options: { A: '4/10', B: '4/7', C: '3/6', D: '2/10' }, correct: 'A', wrong_tags: { B: 'adds 2', C: 'adds 1', D: 'top only' } };
-  it('shows Sambit\'s edit, else the merged record, else the merge text; name and type never come from the record', () => {
+  it('0077: the record v2 title (final.name) is the name; the type never comes from the record', () => {
+    const x = g({ chosen: { name: 'merge name', type: 'misconception' }, final: { name: 'When you add fractions, add the tops only.', type: 'base_skill' } as never });
+    expect([currentText(x, 'name'), currentText(x, 'type')]).toEqual(['When you add fractions, add the tops only.', 'misconception']);
+    expect(currentText({ ...x, review_edits: { name: 'my title' } }, 'name')).toBe('my title');
+  });
+  it('shows Sambit\'s edit, else the merged record, else the merge text; a v1 record has no name, so the merge name shows', () => {
     const x = g({ chosen: { name: 'merge name', statement: 'merge statement', example: 'merge example', type: 'misconception' },
       final: { statement: 'merged statement', example: '' }, question: Q });
     expect([currentText(x, 'statement'), currentText(x, 'example'), currentText(x, 'name')]).toEqual(['merged statement', 'merge example', 'merge name']);
@@ -304,6 +309,19 @@ describe('step 8: the records file checks (no database)', () => {
     expect(recordShape(row({ kind: 'speed_trap', final: { scenario: 's', quick_way: 'q' } }))).toEqual(['no rule', 'question has no quick_check']);
     expect(recordShape(row({ question: { ...Q, correct: 'E' } }))).toEqual(['question: correct must be a letter A to D (got "E")']);
   });
+  it('step 10: v2 limits (title 24, statement 60, example 100; trap scenario 35, rule 40, example 110); v1 limits unchanged', () => {
+    const w = (n: number) => Array(n).fill('w').join(' ');
+    expect(recordShape(row({ final: { statement: w(31), example: 'e' } }), 'v2')).toEqual(['no name (title)']);
+    expect(recordShape(row({ final: { name: w(24), statement: w(60), example: w(100) } }), 'v2')).toEqual([]);
+    expect(recordShape(row({ final: { name: w(25), statement: w(61), example: w(101) } }), 'v2'))
+      .toEqual(['name has 25 words (max 24)', 'statement has 61 words (max 60)', 'example has 101 words (max 100)']);
+    expect(recordShape(row({ final: { name: w(25), statement: w(31), example: 'e' } }), 'v1')).toEqual(['statement has 31 words (max 30)']);
+    const T = { ...Q, quick_check: 'k' };
+    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(35), quick_way: 'q', rule: w(40), example: w(110) }, question: T }), 'v2')).toEqual([]);
+    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(36), quick_way: 'q', rule: w(41), example: w(111) }, question: T }), 'v2'))
+      .toEqual(['scenario has 36 words (max 35)', 'rule has 41 words (max 40)', 'example has 111 words (max 110)']);
+    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(36), quick_way: 'q', rule: w(41), example: w(111) }, question: T }), 'v1')).toEqual([]);
+  });
   it('the file: run id, prompts, duplicates', () => {
     const d = mkdtempSync(join(tmpdir(), 'rec-'));
     const f = join(d, 'records.json');
@@ -311,5 +329,28 @@ describe('step 8: the records file checks (no database)', () => {
     const r = readRecords(f, 'R2');
     expect(r.stops).toEqual(['run_id R1 is not R2', 'no trap prompt version / sha256', 'C1/G1 (group 1): appears twice'].map((x) => (x.startsWith('C1') ? x : `${f}: ${x}`)));
     expect(r.warnings[0]).toContain('status partial');
+  });
+});
+
+import { exampleParts, titleFromRecord } from '../web/src/discoveryLogic.ts';
+describe('step 10 UI: the example in four lines and the title from the record', () => {
+  it('splits a record v2 example into Question, Answer, Right way, Common wrong way', () => {
+    const p = exampleParts('Question: A hall has 640 seats and 85% are filled. How many? Answer: 85 × 640 ÷ 100 = 544 seats. Right way: Find 85% of the total. Common wrong way: subtracts 85 from 640, which gives 555, because "per cent" sounds like "take away".');
+    expect(p!.map((x) => x.label)).toEqual(['Question', 'Answer', 'Right way', 'Common wrong way']);
+    expect(p![1]!.text).toBe('85 × 640 ÷ 100 = 544 seats.');
+    expect(p![3]!.text).toMatch(/^subtracts 85 from 640/);
+  });
+  it('takes the base-skill shape (Watch for) as the fourth line', () => {
+    expect(exampleParts('Question: q. Answer: a. Right way: r. Watch for: w.')!.map((x) => x.label)).toEqual(['Question', 'Answer', 'Right way', 'Watch for']);
+  });
+  it('falls back to one paragraph for any other shape', () => {
+    for (const t of ['3/4 + 1/4 = 1, not 4/8.', 'Question: q. Answer: a.', 'Answer: a. Question: q. Right way: r. Common wrong way: w.', 'Question: q. Answer: a. Right way: r. Common wrong way: ', ''])
+      expect(exampleParts(t)).toBeNull();
+  });
+  it('the title comes from the record unless Sambit edited it', () => {
+    expect(titleFromRecord({ final: { name: 'When you find a per cent increase, divide by the old price.' } as never, review_edits: null })).toBe(true);
+    expect(titleFromRecord({ final: { name: 'T' } as never, review_edits: { name: 'Mine' } })).toBe(false);
+    expect(titleFromRecord({ final: { statement: 's' } as never, review_edits: null })).toBe(false);
+    expect(titleFromRecord({ final: null, review_edits: null })).toBe(false);
   });
 });

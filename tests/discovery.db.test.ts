@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect } from '../scripts/lib/db.ts';
-import { checkRunAgainstDb, mergeChecks, readQuestions, readRun, writeQuestions, writeRun } from '../scripts/lib/discovery.ts';
+import { batchInfo, checkRunAgainstDb, mergeChecks, readQuestions, readRun, writeQuestions, writeRun } from '../scripts/lib/discovery.ts';
 import { exportOpenGroups, readRecords, writeRecords } from '../scripts/lib/discovery-records.ts';
 import { assertLocal, LOCAL_CMS_READER_URL, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
 
@@ -84,6 +84,28 @@ describe('discovery loader', () => {
         ('MCR-9802', ${EQ}, 'x', 'y', 'slip'), ('MCR-9811', ${CU}, 'x', 'y', 'base_skill')`;
       const r2 = await checkRunAgainstDb(tx, inp);
       expect(r2.stops).toEqual([`${EQ} G1: existing_match MCR-9801 belongs to ${CU}`]);
+    });
+  });
+});
+
+describe('batch info (step 9, read-only)', () => {
+  it('lists each math chapter with its concepts and class range, and the runs that are not superseded', async () => {
+    await rolledBack(async (tx) => {
+      await setup(tx);
+      const info = await batchInfo(tx, 'math');
+      expect(info.chapters.every((c) => c.chapter_id.startsWith('MC'))).toBe(true);
+      const ch = info.chapters.find((c) => c.concepts.some((x) => x.concept_id === EQ))!;
+      const n = Number((await tx`select count(*)::int n from cms.cms_concepts c join cms.cms_topics t on t.topic_id = c.topic_id
+        where t.chapter_id = ${ch.chapter_id} and c.subject = 'math' and c.status <> 'retired'`)[0]!.n);
+      expect(ch.n_concepts).toBe(n);
+      expect(ch.class_low).toBe(Math.min(...ch.concepts.map((c) => c.class_low)));
+      const eq = ch.concepts.find((c) => c.concept_id === EQ)!;
+      expect(eq.runs).toEqual([{ run_id: 'FIXTURE-DR-1', status: 'loaded' }]);
+      expect(ch.runs.map((r) => r.run_id)).toContain('FIXTURE-DR-1');
+      await tx`insert into cms.cms_discovery_runs (run_id, subject, scope, models, prompt_versions) values ('OTHER-RUN', 'math', '{"chapters": [], "concepts": []}', '{}', '{}')`;
+      await tx`update cms.cms_discovery_runs set status = 'superseded', superseded_by = 'OTHER-RUN', superseded_at = now() where run_id = 'FIXTURE-DR-1'`;
+      const after = await batchInfo(tx, 'math');
+      expect(after.chapters.find((c) => c.chapter_id === ch.chapter_id)!.concepts.find((c) => c.concept_id === EQ)!.runs).toEqual([]);
     });
   });
 });
@@ -480,8 +502,8 @@ const trapG = async (tx: Tx, concept: string, gid: string) =>
 const QT = (stem: string, correct = 'B') => ({ ...Q(stem, correct), quick_check: 'halve, then halve again' });
 const recRow = (g: Record<string, unknown>, final: Record<string, unknown>, question: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
   ({ group_pk: Number(g.group_pk), group_id: g.group_id, concept_id: g.concept_id, kind: g.kind, final, question, problem: '', flags: [] as string[], ...extra });
-const recFile = (rows: unknown[], runId = R3) => { const d = mkdtempSync(join(tmpdir(), 'dr-')); const f = join(d, 'records.json');
-  writeFileSync(f, JSON.stringify({ run_id: runId, status: 'ok', prompts: { record: { version: 'v1', sha256: 'r1' }, trap: { version: 'v1', sha256: 't1' } },
+const recFile = (rows: unknown[], runId = R3, v = 'v1') => { const d = mkdtempSync(join(tmpdir(), 'dr-')); const f = join(d, 'records.json');
+  writeFileSync(f, JSON.stringify({ run_id: runId, status: 'ok', prompts: { record: { version: v, sha256: v === 'v1' ? 'r1' : `r${v}` }, trap: { version: v, sha256: v === 'v1' ? 't1' : `t${v}` } },
     model: 'claude-sonnet-5-5', effort: 'low', at: '2026-12-17T18:00:00Z', records: rows }));
   return readRecords(f, runId); };
 const MERGED = 'Know how to add the same number to both terms? No: multiply both terms by the same number, because adding changes the size.';
@@ -708,6 +730,84 @@ describe('step 8 / 0075: merged records and questions', () => {
       await h.owner();
       expect(Number((await tx`select count(*)::int n from cms.cms_questions`)[0]!.n)).toBe(q0);
       expect((await g3(tx, EQ, 'G2')).review_edits.question.stem).toBe('Which is equal to 2/5?');
+    });
+  });
+});
+
+describe('step 10 / 0077: record v2 titles and --replace', () => {
+  const TRAP2 = { scenario: 'When the new denominator is a multiple of the old one, find the multiplier first instead of listing multiples.',
+    clue: 'The bigger denominator is a multiple.', lengthy_way: 'List multiples.', quick_way: 'Divide the denominators.', holds_when: 'Works when: a multiple. Does not work when: not a multiple.',
+    example: 'Question: 2/3 = ?/12. Lengthy way: list. Quick way: 12 ÷ 3 = 4, 2 × 4 = 8. Both give 8.', rule: 'Find the multiplier first.', note: '' };
+  const V2 = (name: string) => ({ name, statement: 'Know how to keep a fraction equal: multiply the top and the bottom by the same number, because that keeps the size.',
+    example: 'Question: 2/5 = ?/10. Answer: 4. Right way: times 2 on both. Common wrong way: adds 5, which gives 7, because a child adds.', note: '' });
+
+  it('--replace: only older records of groups without edits (pending, accepted, trap); new groups get one; audited before → after; the MCR is untouched; a re-run writes nothing', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup3(tx);
+      const [gp, ga, ge, g1, t1] = [await g3(tx, EQ, 'G3'), await g3(tx, EQ, 'G2'), await g3(tx, EQ, 'G5'), await g3(tx, EQ, 'G1'), await trapG(tx, EQ, 'T1')];
+      const v1 = recFile([recRow(gp, { statement: 'old p', example: 'e', note: '' }, Q('p?')), recRow(ga, { statement: 'old a', example: 'e', note: '' }, Q('a?')),
+        recRow(ge, { statement: 'old e', example: 'e', note: '' }, Q('e?')), recRow(t1, { ...TRAP2, scenario: 'old trap' }, QT('t?'))]);
+      expect((await writeRecords(tx, v1, { gitCommit: null, reason: 'v1', write: true })).groups).toBe(4);
+      await h.as();
+      const acc = await one(tx, tx`select cms.cms_accept_discovery_group(${ga.group_pk}, '{}'::jsonb) as r`);
+      await tx`select cms.cms_edit_discovery_group(${ge.group_pk}, ${tx.json({ statement: 'my own statement' } as never)}, null)`;
+      await h.owner();
+      const [m0] = await tx`select to_jsonb(m) j from cms.cms_micro_concepts m where micro_id = ${acc.micro_id}`;
+      const v2 = recFile([recRow(gp, V2('When a fraction must stay equal, multiply the top and bottom by the same number.'), Q('p2?', 'A')),
+        recRow(ga, V2('When you scale a fraction, never add the same number to the top and bottom.'), Q('a2?', 'C')),
+        recRow(ge, V2('An edited group keeps its record.'), Q('e2?')), recRow(g1, V2('Plain case: two equal parts make halves.'), Q('g1?')),
+        recRow(t1, TRAP2, QT('t2?', 'D'))], R3, 'v2');
+      expect(v2.stops).toEqual([]);
+      const plain = await writeRecords(tx, v2, { gitCommit: null, reason: 'no replace', write: false });
+      expect(plain).toMatchObject({ skipped_has_both: 4, replaced: 0 });
+      const chk = await writeRecords(tx, v2, { gitCommit: null, reason: 'check', write: false, replace: true });
+      expect(chk).toMatchObject({ replaced: 3, skipped_edited: 1, skipped_not_older: 0, stops: [] });
+      const rev0 = await maxReview(tx);
+      const res = await writeRecords(tx, v2, { gitCommit: null, reason: 'v1 → v2', write: true, replace: true });
+      expect(res).toMatchObject({ groups: 4, replaced: 3, skipped_edited: 1, reviews: 4 });
+      expect((await g3(tx, EQ, 'G3')).final).toMatchObject({ name: 'When a fraction must stay equal, multiply the top and bottom by the same number.', prompt_version: 'v2' });
+      expect((await g3(tx, EQ, 'G3')).question).toMatchObject({ stem: 'p2?', prompt_version: 'v2' });
+      expect((await g3(tx, EQ, 'G1')).final).toMatchObject({ name: 'Plain case: two equal parts make halves.' });
+      expect((await g3(tx, EQ, 'G5')).final).toMatchObject({ statement: 'old e', prompt_version: 'v1' });
+      expect((await trapG(tx, EQ, 'T1')).final).toMatchObject({ scenario: TRAP2.scenario, prompt_version: 'v2' });
+      const [m1] = await tx`select to_jsonb(m) j from cms.cms_micro_concepts m where micro_id = ${acc.micro_id}`;
+      expect(m1!.j).toEqual(m0!.j);
+      const ra = await tx`select field_diff from cms.cms_reviews where review_id > ${rev0} and field_diff ? 'replace' order by review_id`;
+      expect(ra).toHaveLength(3);
+      expect(ra[0]!.field_diff.final.before).toMatchObject({ statement: expect.any(String), prompt_version: 'v1' });
+      expect(ra[0]!.field_diff.replace).toEqual({ from: 'v1', to: 'v2' });
+      const again = await writeRecords(tx, v2, { gitCommit: null, reason: 'again', write: true, replace: true });
+      expect(again).toMatchObject({ groups: 0, replaced: 0, skipped_edited: 1, skipped_not_older: 4, importId: null });
+      const exp = await exportOpenGroups(tx, R3);
+      expect(exp.groups.find((g) => g.group_pk === Number(ge.group_pk))).toMatchObject({ final_prompt_version: 'v1', has_edits: true });
+      expect(exp.groups.find((g) => g.group_pk === Number(gp.group_pk))).toMatchObject({ final_prompt_version: 'v2', has_edits: false });
+    });
+  });
+
+  it('0077: Accept names the micro-concept from the v2 title (an edited title wins); Accept as existing can replace the title and the statement (audited); the 4-argument form keeps the name', async () => {
+    await rolledBack(async (tx, h) => {
+      await setup3(tx);
+      const [gp, g1, g6] = [await g3(tx, EQ, 'G3'), await g3(tx, EQ, 'G1'), await g3(tx, EQ, 'G6')];
+      const T3 = 'When a fraction must stay equal, multiply the top and bottom by the same number.';
+      await writeRecords(tx, recFile([recRow(gp, V2(T3), Q('p?')), recRow(g1, V2('Plain case: halves are two equal parts of one whole.'), Q('g1?')),
+        recRow(g6, V2('When you compare, look at the size of the parts.'), Q('g6?'))], R3, 'v2'), { gitCommit: null, reason: 'v2', write: true });
+      await h.as();
+      const a = await one(tx, tx`select cms.cms_accept_discovery_group(${gp.group_pk}, '{}'::jsonb) as r`);
+      await tx`select cms.cms_edit_discovery_group(${g6.group_pk}, ${tx.json({ name: 'My own title' } as never)}, null)`;
+      const b = await one(tx, tx`select cms.cms_accept_discovery_group(${g6.group_pk}, '{}'::jsonb) as r`);
+      await h.owner();
+      expect((await tx`select name from cms.cms_micro_concepts where micro_id = ${a.micro_id}`)[0]!.name).toBe(T3);
+      expect((await tx`select name from cms.cms_micro_concepts where micro_id = ${b.micro_id}`)[0]!.name).toBe('My own title');
+      await h.as();
+      const k = await one(tx, tx`select cms.cms_accept_discovery_group_existing(${g1.group_pk}, null, null, 'Know how to find a half.') as r`);
+      expect(k).toMatchObject({ statement_replaced: true, name_replaced: false });
+      await tx`select cms.cms_reject_discovery_group(${g1.group_pk}, null)`;
+      const r = await one(tx, tx`select cms.cms_accept_discovery_group_existing(${g1.group_pk}, null, null, null, 'Plain case: halves are two equal parts of one whole.') as r`);
+      await h.owner();
+      expect(r).toMatchObject({ status: 'accepted_existing', micro_id: 'MCR-9801', statement_replaced: false, name_replaced: true });
+      expect((await tx`select name, statement from cms.cms_micro_concepts where micro_id = 'MCR-9801'`)[0]).toEqual({ name: 'Plain case: halves are two equal parts of one whole.', statement: 'Know how to find a half.' });
+      const [au] = await tx`select field_diff from cms.cms_reviews where target_id = 'MCR-9801' order by review_id desc limit 1`;
+      expect(Object.keys(au!.field_diff).sort()).toEqual(['discovery', 'name']);
     });
   });
 });

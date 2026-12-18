@@ -20,12 +20,12 @@
 // stay). Filters "No merged record yet" and "Has problem or note". No bank question is ever created here.
 // 0076 (Sambit, 17 Dec 2026): Edit also on a rejected group; the edit is saved on the group only (a retired MCR / SPT stays
 // retired) and Accept after all uses it.
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
 import { acceptExisting, acceptGroup, acceptTrap, conceptMicros, discConcept, discConcepts, discGroup, discGroups, discGroupsByPk, discItems, discRuns, editGroup, rejectGroup,
   type ConceptMicro } from './discoveryApi';
 import { anyDiscFilter, bulkPlan, currentQuestion, currentText, discHash, dupFlags, dupText, editsFrom, GROUP_STATUS_LABEL, groupMatches, highExisting, linkText, MAX_MICRO,
-  NO_DISC_FILTERS, outcomeText, over12, problemOf, questionProblems, RUN_STATUS_LABEL, examplesOf, namedByMerge, questionOptions, sampleOptions, samplesOf, sortGroups, SOURCE_LABEL,
+  NO_DISC_FILTERS, outcomeText, over12, problemOf, questionProblems, RUN_STATUS_LABEL, examplesOf, exampleParts, namedByMerge, questionOptions, titleFromRecord, sampleOptions, samplesOf, sortGroups, SOURCE_LABEL,
   trapItemsOf, visibleRuns, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem, type DiscRoute, type DiscRun, type DupFlag, type ExampleRow,
   type GroupQuestion, type Sample } from './discoveryLogic';
 import { TYPE_LABEL } from './microLogic';
@@ -256,7 +256,7 @@ function ConceptGroups({ run, concept, concepts, tab, jump, onConceptRow }: { ru
 function DupRows({ g, ctx, tab }: { g: DiscGroup; ctx: DupCtx; tab: 'micro' | 'traps' }) {
   const flags = dupFlags(g);
   if (!flags.length) return null;
-  const name = (pk: number | null) => { const o = ctx.other(pk); return o ? String((g.kind === 'speed_trap' ? o.chosen.scenario : o.chosen.name) ?? o.group_id) : undefined; };
+  const name = (pk: number | null) => { const o = ctx.other(pk); return o ? (currentText(o, g.kind === 'speed_trap' ? 'scenario' : 'name') || o.group_id) : undefined; };
   return <><dt>Possible duplicate</dt><dd className="disc-dup">{flags.map((f: DupFlag) => {
     const t = dupText(f, ctx.conceptName, name);
     return <div key={`${f.concept_id}-${f.group_id}`}>
@@ -354,10 +354,11 @@ function RecordEditor({ g, fields, locked, mode, busy, onSave, onCancel }: { g: 
         const off = locked.includes(k);
         if (k === 'type') return <label key={k} className="small">{label} <select disabled={off} value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })}>
           {Object.entries(TYPE_LABEL).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>;
-        const hint = k === 'name' ? ` (${wordCount(draft.name ?? "")} words; at most 12)` : k === 'statement' ? ` (${wordCount(draft.statement ?? "")} words; aim for 15–25, at most 30)`
-          : k === 'example' && g.kind === 'micro_concept' ? ` (${wordCount(draft.example ?? "")} words; 30–70, at most 80)` : '';
+        // step 10: the record v2 word ranges, as hints only (nothing is blocked)
+        const hint = g.kind !== 'micro_concept' ? '' : k === 'name' ? ` (${wordCount(draft.name ?? "")} words; 12–20)` : k === 'statement' ? ` (${wordCount(draft.statement ?? "")} words; 30–50)`
+          : k === 'example' ? ` (${wordCount(draft.example ?? "")} words; 40–80)` : '';
         return <label key={k} className="small">{label}<span className="muted">{hint}</span>
-          <textarea disabled={off} rows={k === 'example' ? 3 : k === 'name' ? 1 : 2} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} /></label>;
+          <textarea disabled={off} rows={k === 'example' ? 4 : 2} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} /></label>;
       })}
       {locked.length > 0 && <p className="small muted">Accepted as existing: the name, type and statement of {g.result_micro_id} are edited on the Micro-concepts screen.</p>}
       {q ? <fieldset className="disc-qedit small"><legend>Question</legend>
@@ -386,7 +387,7 @@ function RecordEditor({ g, fields, locked, mode, busy, onSave, onCancel }: { g: 
 }
 
 // ---------------------------------------------------------------- a micro-concept group
-const MICRO_FIELDS: [string, string][] = [['name', 'Name'], ['type', 'Type'], ['statement', 'Statement'], ['example', 'Example']];
+const MICRO_FIELDS: [string, string][] = [['name', 'Title'], ['type', 'Type'], ['statement', 'Statement'], ['example', 'Example']];
 function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone, onExisting }: { g: DiscGroup; items: DiscItem[]; all: DiscGroup[];
   microName: (id: string | null) => string | undefined; dup: DupCtx; picked: boolean; onPick: (v: boolean) => void; onDone: () => Promise<void>; onExisting: () => void }) {
   const c = g.chosen as Record<string, string | string[] | undefined>;
@@ -395,7 +396,7 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone,
   const { busy, err, act } = useAct(async () => { setMode('none'); await onDone(); });
   const examples = examplesOf(g, items);
   const samples = examples.length ? [] : samplesOf(g, items);
-  const byMerge = namedByMerge(g, items);
+  const byMerge = namedByMerge(g, items) && !titleFromRecord(g);
   const pending = g.status === 'pending';
   const combines = Array.isArray(c.combines) ? c.combines : [];
   const name = currentText(g, 'name'), type = currentText(g, 'type'), statement = currentText(g, 'statement'), example = currentText(g, 'example');
@@ -416,7 +417,7 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone,
       </div>
       <RecordSource g={g} />
       <p className="micro-statement">{statement}</p>
-      {example && <p className="small disc-example-line"><strong>Example:</strong> {example}</p>}
+      {example && <ExampleLines text={example} />}
       <RecordFlags g={g} />
       {q && <QuestionBox q={q} />}
       <dl className="kv small disc-kv">
@@ -436,6 +437,8 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone,
       </dl>
       <button className="link small disc-orig-toggle" aria-expanded={orig} onClick={() => setOrig(!orig)}>{orig ? '▾' : '▸'} Original texts</button>
       {orig && <div className="disc-orig">
+        {titleFromRecord(g) && String(c.name ?? '').trim() && String(c.name).trim() !== name.trim()
+          && <div className="small"><span className="muted">Merge name (before the record's title):</span> {String(c.name)}</div>}
         <div className="small"><span className="muted">Merge text (kept item):</span> {String(c.statement ?? '')}</div>
         {c.failure && <div className="small"><span className="muted">Failure:</span> {String(c.failure)}</div>}
         {'needs_picture' in g.chosen && <div className="small"><span className="muted">Needs picture (item):</span> {g.chosen.needs_picture === true ? 'Yes' : 'No'}</div>}
@@ -458,6 +461,13 @@ const itemStatement = (items: DiscItem[], x: ExampleRow) => {
   const it = items.find((i) => i.model === x.model && i.idx === x.idx && i.kind === 'micro_concept');
   return it ? String(it.payload.statement ?? '') : '';
 };
+
+/** The example as four lines (record v2 shape), else one paragraph as before. */
+function ExampleLines({ text }: { text: string }) {
+  const parts = exampleParts(text);
+  if (!parts) return <p className="small disc-example-line"><strong>Example:</strong> {text}</p>;
+  return <dl className="small disc-example-parts">{parts.map((p) => <Fragment key={p.label}><dt>{p.label}</dt><dd>{p.text}</dd></Fragment>)}</dl>;
+}
 
 function ExampleBox({ x, statement }: { x: ExampleRow; statement?: string }) {
   return (
@@ -559,7 +569,8 @@ function TrapGroupCard({ g, items, microName, dup, picked, onPick, onDone }: { g
 }
 
 // ---------------------------------------------------------------- dialogs
-/** Accept as existing: the merged statement and the existing one side by side; Sambit chooses to keep the existing text or replace its statement. */
+/** Accept as existing: the merged title + statement and the existing ones side by side; Sambit chooses to keep the existing
+ *  text or replace its title and statement (0077: only the fields that differ are sent). */
 function ExistingDialog({ g, micros, onClose, onDone }: { g: DiscGroup; micros: ConceptMicro[]; onClose: () => void; onDone: () => Promise<void> }) {
   const [id, setId] = useState(g.existing_match_micro_id ?? micros[0]?.micro_id ?? '');
   const [note, setNote] = useState('');
@@ -567,12 +578,14 @@ function ExistingDialog({ g, micros, onClose, onDone }: { g: DiscGroup; micros: 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const m = micros.find((x) => x.micro_id === id);
-  const merged = currentText(g, 'statement');
-  const same = (m?.statement ?? '').trim() === merged.trim();
+  const merged = currentText(g, 'statement'), mergedName = currentText(g, 'name');
+  const sameStmt = (m?.statement ?? '').trim() === merged.trim(), sameName = (m?.name ?? '').trim() === mergedName.trim();
+  const same = sameStmt && sameName;
   const ready = !!id && (same || choice !== null);
   const run = async () => {
     setBusy(true); setErr(null);
-    try { await acceptExisting(g.group_pk, id, note, choice === 'replace' && !same ? merged : null); await onDone(); }
+    const rep = choice === 'replace' && !same;
+    try { await acceptExisting(g.group_pk, id, note, rep && !sameStmt ? merged : null, rep && !sameName ? mergedName : null); await onDone(); }
     catch (e) { setErr((e as Error).message); setBusy(false); }
   };
   return (
@@ -590,18 +603,18 @@ function ExistingDialog({ g, micros, onClose, onDone }: { g: DiscGroup; micros: 
               <span className={`tag mtype mt-${m.type}`}>{TYPE_LABEL[m.type] ?? m.type}</span></> : <p className="muted">Choose one.</p>}
           </label>
           <label className={`disc-choice ${choice === 'replace' ? 'on' : ''}`}>
-            <div><input type="radio" name={`ch-${g.group_pk}`} disabled={same} checked={choice === 'replace'} onChange={() => setChoice('replace')} /> <strong>Replace its statement with the merged one</strong></div>
+            <div><input type="radio" name={`ch-${g.group_pk}`} disabled={same} checked={choice === 'replace'} onChange={() => setChoice('replace')} /> <strong>Replace its title and statement with the merged ones</strong></div>
             <div className="muted">This group ({SOURCE_LABEL[g.source]}){g.final ? ', merged record' : ', merge text'}</div>
             <strong>{currentText(g, 'name')}</strong><p>{merged}</p>
             <span className={`tag mtype mt-${currentText(g, 'type')}`}>{TYPE_LABEL[currentText(g, 'type')] ?? currentText(g, 'type')}</span>
           </label>
         </div>
-        {same && <p className="small muted">The two statements are the same: nothing to choose.</p>}
+        {same && <p className="small muted">The titles and statements are the same: nothing to choose.</p>}
         {g.existing_match?.reason && <p className="small muted">Merge's reason: {g.existing_match.reason}{g.existing_match.confidence ? ` (confidence ${g.existing_match.confidence})` : ''}</p>}
         <label className="small" htmlFor={`ex-${g.group_pk}`}>Note (optional, kept in the log)</label>
         <textarea id={`ex-${g.group_pk}`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} style={{ width: '100%' }} />
         {err && <p className="error small">{err}</p>}
-        <div><button className="approve" disabled={busy || !ready} onClick={run}>{busy ? 'Saving…' : choice === 'replace' && !same ? `Accept as ${id}, replace its statement` : `Accept as ${id || '…'}`}</button>{' '}
+        <div><button className="approve" disabled={busy || !ready} onClick={run}>{busy ? 'Saving…' : choice === 'replace' && !same ? `Accept as ${id}, replace its ${sameName ? 'statement' : sameStmt ? 'title' : 'title and statement'}` : `Accept as ${id || '…'}`}</button>{' '}
           <button className="link small" onClick={onClose}>Cancel</button>{!ready && id && <span className="small muted"> Choose keep or replace.</span>}</div>
       </div>
     </div>

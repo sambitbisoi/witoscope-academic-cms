@@ -32,9 +32,10 @@ const rpc = async (fn: string, args: Record<string, unknown>) => {
   return data as { changed: boolean; micro_id?: string; spt_id?: string; status: string };
 };
 export const acceptGroup = (group: number, edited: Record<string, unknown>) => rpc('cms_accept_discovery_group', { p_group: group, p_edited: Object.keys(edited).length ? edited : null });
-/** 0075: statement null = keep the existing micro-concept's text; otherwise its statement is replaced (audited). */
-export const acceptExisting = (group: number, microId: string, note: string, statement: string | null = null) =>
-  rpc('cms_accept_discovery_group_existing', { p_group: group, p_micro_id: microId, p_note: note.trim() || null, p_statement: statement?.trim() || null });
+/** 0075 / 0077: statement and name null = keep the existing micro-concept's text; otherwise that field is replaced (audited). */
+export const acceptExisting = (group: number, microId: string, note: string, statement: string | null = null, name: string | null = null) =>
+  rpc('cms_accept_discovery_group_existing', { p_group: group, p_micro_id: microId, p_note: note.trim() || null, p_statement: statement?.trim() || null,
+    p_name: name?.trim() || null });
 export const rejectGroup = (group: number, note: string) => rpc('cms_reject_discovery_group', { p_group: group, p_note: note.trim() || null });
 export const acceptTrap = (group: number, edited: Record<string, unknown>) => rpc('cms_accept_trap_group', { p_group: group, p_edited: Object.keys(edited).length ? edited : null });
 /** 0075: Edit (any status but rejected): the record, the question, and on an accepted group the MCR / SPT it created. */
