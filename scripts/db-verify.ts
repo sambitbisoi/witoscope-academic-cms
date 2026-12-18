@@ -90,7 +90,8 @@ try {
     'cms_accept_discovery_group', 'cms_accept_discovery_group_existing', 'cms_reject_discovery_group', 'cms_accept_trap_group',  // 0072 (micro-concept discovery)
     'cms_edit_discovery_group',  // 0075 (discovery records)
     'cms_image_save_media', 'cms_image_queue', 'cms_image_cancel', 'cms_image_decide', 'cms_image_approve', 'cms_image_reject', 'cms_image_panel', 'cms_image_restore',
-    'cms_image_worker_beat', 'cms_image_claim', 'cms_image_record', 'cms_image_job_fail'];  // 0078 (images phase 1)
+    'cms_image_worker_beat', 'cms_image_claim', 'cms_image_record', 'cms_image_job_fail',  // 0078 (images phase 1)
+    'cms_image_seed'];  // 0080 (geometric pictures by script)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -392,17 +393,34 @@ try {
         (select count(*)::int from cms.cms_discovery_groups g where (g.image_status is not null or exists (select 1 from cms.cms_image_media m where m.group_pk = g.group_pk))
           and g.image_status is distinct from cms.cms_image_status_of(null, g.group_pk)) as status_drift,
         (select count(*)::int from cms.cms_image_checks c where exists (select 1 from unnest(c.image_ids) x where not exists (
-          select 1 from cms.cms_version_images i where i.image_id = x and i.group_pk is not distinct from c.group_pk and i.version_id is not distinct from c.version_id and i.job_id = c.job_id))) as check_foreign_image,
-        (select count(*)::int from cms.cms_image_jobs j where j.status = 'done' and not exists (select 1 from cms.cms_version_images i where i.job_id = j.job_id)) as done_without_image,
+          select 1 from cms.cms_version_images i where i.image_id = x and i.group_pk is not distinct from c.group_pk and i.version_id is not distinct from c.version_id
+          and (i.job_id = c.job_id or exists (select 1 from cms.cms_image_jobs kj where kj.job_id = c.job_id and coalesce(to_jsonb(kj) -> 'kept_image_ids', '[]') @> to_jsonb(x)))))) as check_foreign_image,
+        (select count(*)::int from cms.cms_image_jobs j where j.status = 'done' and not exists (select 1 from cms.cms_version_images i where i.job_id = j.job_id)
+          and coalesce(jsonb_array_length(to_jsonb(j) -> 'kept_image_ids'), 0) = 0) as done_without_image,
         (select count(*)::int from cms.cms_image_jobs j where j.status = 'done' and exists (select 1 from cms.cms_version_images i where i.job_id = j.job_id and i.state = 'current' and i.check_state = 'failed')) as done_with_failed,
         (select count(*)::int from cms.cms_image_jobs j where j.status = 'running' and j.lease_until < now() - interval '1 hour') as stale_running,
         (select count(*)::int from cms.cms_image_media m join cms.cms_discovery_groups g on g.group_pk = m.group_pk where m.slot = 'option'
           and not coalesce(g.question -> 'options', '{}') ? m.option_key) as media_bad_option`;
-    check('images (0078): every current group picture has its description; none current is rejected; group image_status matches its pictures and jobs; checks name only their own job\'s pictures; a done job has pictures and none failed; option pictures belong to real options',
+    check('images (0078): every current group picture has its description; none current is rejected; group image_status matches its pictures and jobs; checks name only their own job\'s pictures (or one it kept, 0080); a done job has pictures (or kept one) and none failed; option pictures belong to real options',
       im!.no_media + im!.current_rejected + im!.status_drift + im!.check_foreign_image + im!.done_without_image + im!.done_with_failed + im!.media_bad_option === 0,
       `${im!.n_images} group pictures; ${im!.no_media} without description, ${im!.current_rejected} current rejected, ${im!.status_drift} status drift, `
       + `${im!.check_foreign_image} checks with a foreign picture, ${im!.done_without_image} done jobs without pictures, ${im!.done_with_failed} done with a failed picture, ${im!.media_bad_option} bad option keys`);
     check('info: picture jobs running with a lease that ran out over an hour ago (the worker re-queues them)', true, `${im!.stale_running}`);
+    // 0080 (Sambit 18 Dec 2026): geometric pictures drawn by code from a spec; representative ones by Gemini
+    const [has80] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_version_images' and column_name = 'spec_sha'`;
+    if (has80!.n) {
+      const [gx] = await sql`
+        select count(*) filter (where group_pk is not null and method = 'code')::int as code,
+               count(*) filter (where group_pk is not null and method = 'gemini')::int as gemini,
+               count(*) filter (where group_pk is not null and method is null)::int as before_0080,
+               count(*) filter (where group_pk is not null and method = 'code' and (spec ->> 'template') is null)::int as code_no_template,
+               count(*) filter (where group_pk is not null and method is not null and method <> 'code' and spec is not null)::int as spec_on_gemini,
+               count(*) filter (where group_pk is not null and classification is not null and method is null)::int as class_without_method
+          from cms.cms_version_images`;
+      check('images (0080): a code-drawn group picture carries its spec (with a template) and is source svg_render; a Gemini one has no spec',
+        gx!.code_no_template + gx!.spec_on_gemini + gx!.class_without_method === 0,
+        `${gx!.code} by code, ${gx!.gemini} by Gemini, ${gx!.before_0080} before 0080; bad: ${gx!.code_no_template} code without template, ${gx!.spec_on_gemini} Gemini with a spec, ${gx!.class_without_method} classified without a method`);
+    }
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

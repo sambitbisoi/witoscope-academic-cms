@@ -18,9 +18,11 @@ const owner = connect(LOCAL_CMS_OWNER_URL);
 const reader = connect(LOCAL_CMS_READER_URL);
 let adminId = '';
 let hasImages = false;
+let has80 = false;
 beforeAll(async () => {
   adminId = (await su`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`)[0]!.id;
   hasImages = (await su`select to_regclass('cms.cms_image_jobs') is not null as ok`)[0]!.ok;
+  has80 = (await su`select exists (select 1 from pg_proc where proname = 'cms_image_seed') as ok`)[0]!.ok;
 });
 afterAll(async () => { await Promise.all([su.end(), owner.end(), reader.end()]); });
 
@@ -285,5 +287,121 @@ describe('images 0078: Regenerate button → Mac worker → review', () => {
       await tx`update cms.cms_question_versions set image_status = 'auto_checked' where version_id = ${v.version_id}`;
       await fails(tx, (sp) => sp`update cms.cms_question_versions set status = 'approved' where version_id = ${v.version_id}`, /auto-checked but not approved/);
     });
+  });
+});
+
+describe('images 0080: geometric pictures by script (Sambit 18 Dec 2026)', () => {
+  const spec = { template: 'strip', strips: [{ parts: 8, shaded: [1, 2, 3, 4] }] };
+  const asCode = (r: ModuleResult): ModuleResult => ({ ...r, method: 'auto', images: r.images.map((i) => ({ ...i, method: 'code' as const, source: 'svg_render' as const,
+    classification: 'geometric' as const, classification_reason: 'a strip only', spec, spec_sha: 'e'.repeat(64), model: 'svg-render/geo-v1' })) });
+
+  it('a batch result drawn by code: source svg_render, provider svg, its spec, sha and classification stored; the job keeps its method; the panel shows them', async () => {
+    if (!has80) return;
+    await rolledBack(async (tx, h) => {
+      const gpk = await aGroup(tx);
+      const out = await call(tx, 'select cms.cms_image_record($1::jsonb) as r', rec(asCode(result(gpk)), 'batch'));
+      expect(out).toMatchObject({ changed: true, images: 1, image_status: 'auto_checked' });
+      const [im] = await tx`select source, provider, method, classification, classification_reason, spec, spec_sha, model from cms.cms_version_images where group_pk = ${gpk}`;
+      expect(im).toMatchObject({ source: 'svg_render', provider: 'svg', method: 'code', classification: 'geometric', spec, spec_sha: 'e'.repeat(64), model: 'svg-render/geo-v1' });
+      expect((await tx`select method from cms.cms_image_jobs where group_pk = ${gpk}`)[0]!.method).toBe('auto');
+      const [rv] = await tx`select field_diff from cms.cms_reviews where action = 'image_generated' and target_id = cms.cms_image_target_label(null, ${gpk}) order by review_id desc limit 1`;
+      expect(rv!.field_diff.methods).toEqual({ code: 1 });
+      await h.as();
+      const panel = await call(tx, 'select cms.cms_image_panel($1) as r', gpk);
+      expect(panel.images[0]).toMatchObject({ method: 'code', source: 'svg_render', classification: 'geometric', spec_sha: 'e'.repeat(64) });
+      expect(panel.jobs[0]).toMatchObject({ method: 'auto' });
+    });
+  });
+
+  it('a Gemini picture stays source generated with no spec; a code picture without a spec, or a Gemini one with a spec, is refused by the table', async () => {
+    if (!has80) return;
+    await rolledBack(async (tx) => {
+      const gpk = await aGroup(tx);
+      const r0 = result(gpk);
+      await call(tx, 'select cms.cms_image_record($1::jsonb) as r', rec({ ...r0, images: r0.images.map((i) => ({ ...i, method: 'gemini' as const, classification: 'representative' as const })) }, 'batch'));
+      const [im] = await tx`select image_id, source, provider, method, classification, spec from cms.cms_version_images where group_pk = ${gpk}`;
+      expect(im).toMatchObject({ source: 'generated', provider: 'vertex', method: 'gemini', classification: 'representative', spec: null });
+      await fails(tx, (sp) => sp`update cms.cms_version_images set method = 'code' where image_id = ${im!.image_id}`, /cms_version_images_method_source/);
+      await fails(tx, (sp) => sp`update cms.cms_version_images set spec = '{"template":"grid"}' where image_id = ${im!.image_id}`, /cms_version_images_method_source/);
+      await fails(tx, (sp) => sp`update cms.cms_version_images set source = 'upload' where image_id = ${im!.image_id}`, /group_provenance|method_source/);
+    });
+  });
+
+  it('Regenerate with a method: stored on the job and in the audit row, returned to the worker by claim; an unknown method is refused; no method = auto', async () => {
+    if (!has80) return;
+    await rolledBack(async (tx, h) => {
+      const gpk = await aGroup(tx);
+      await h.as();
+      await fails(tx, (sp) => sp`select cms.cms_image_queue(${sp.json({ group_pk: gpk, scope: 'question', method: 'svg', question: { description: 'A strip of 8 equal parts.' } } as never)})`, /not auto, code or gemini/);
+      const q = await call(tx, 'select cms.cms_image_queue($1::jsonb) as r', { group_pk: gpk, scope: 'question', method: 'code', estimate_usd: 0.014, question: { description: 'A strip of 8 equal parts; 4 shaded.' } });
+      const [j] = await tx`select method from cms.cms_image_jobs where job_id = ${q.job_id}`;
+      expect(j!.method).toBe('code');
+      const [rv] = await tx`select field_diff from cms.cms_reviews where action = 'image_job' order by review_id desc limit 1`;
+      expect(rv!.field_diff.method).toBe('code');
+      await h.owner();
+      const c = await call(tx, 'select cms.cms_image_claim($1, 15) as r', 'test-worker');
+      expect(c.job).toMatchObject({ job_id: q.job_id, method: 'code' });
+    });
+    await rolledBack(async (tx, h) => {
+      const gpk = await aGroup(tx);
+      await h.as();
+      const q = await call(tx, 'select cms.cms_image_queue($1::jsonb) as r', { group_pk: gpk, scope: 'question', question: { description: 'A strip of 8 equal parts.' } });
+      expect((await tx`select method from cms.cms_image_jobs where job_id = ${q.job_id}`)[0]!.method).toBe('auto');
+    });
+  });
+
+  it('a code redraw that comes back byte-identical (same spec, same path) closes the job as done and keeps the one picture current; a batch re-load stays a no-op', async () => {
+    if (!has80) return;
+    await rolledBack(async (tx, h) => {
+      const gpk = await aGroup(tx);
+      const first = asCode(result(gpk));
+      await call(tx, 'select cms.cms_image_record($1::jsonb) as r', rec(first, 'batch'));
+      expect(await call(tx, 'select cms.cms_image_record($1::jsonb) as r', rec(first, 'batch'))).toMatchObject({ changed: false, reason: 'already recorded' });
+      await h.as();
+      const q = await call(tx, 'select cms.cms_image_queue($1::jsonb) as r', { group_pk: gpk, scope: 'question', method: 'code', question: { description: 'A strip of 8 equal parts; 4 shaded.' } });
+      await h.owner();
+      await call(tx, 'select cms.cms_image_claim($1, 15) as r', 'test-worker');
+      const again = { ...first, job_id: q.job_id, checks: first.checks.map((c) => ({ ...c, image_paths: [first.images[0]!.image_path] })) };
+      const out = await call(tx, 'select cms.cms_image_record($1::jsonb) as r', rec(again, 'button'));
+      expect(out).toMatchObject({ changed: true, images: 0, kept: 1, image_status: 'auto_checked' });
+      const [kept] = await tx`select image_id from cms.cms_version_images where group_pk = ${gpk}`;
+      expect((await tx`select status, result, kept_image_ids from cms.cms_image_jobs where job_id = ${q.job_id}`)[0]).toMatchObject({ status: 'done', result: 'auto_checked', kept_image_ids: [kept!.image_id] });
+      const [ck] = await tx`select image_ids from cms.cms_image_checks where job_id = ${q.job_id}`;
+      expect(ck!.image_ids).toEqual([kept!.image_id]);
+      await h.as();
+      expect((await call(tx, 'select cms.cms_image_panel($1) as r', gpk)).jobs[0]).toMatchObject({ job_id: q.job_id, method: 'code', kept: 1 });
+      const rows = await tx`select state from cms.cms_version_images where group_pk = ${gpk}`;
+      expect(rows.map((r) => r.state)).toEqual(['current']);
+    });
+  });
+
+  it('images:seed: the batch records the descriptions when it loads a group, so it is needs_image before drawing (and stays so after an error); options too; idempotent; Sambit\'s text wins; script only', async () => {
+    if (!has80) return;
+    await rolledBack(async (tx, h) => {
+      const gpk = await aGroup(tx);
+      const [g] = await tx`select run_id from cms.cms_discovery_groups where group_pk = ${gpk}`;
+      const p = { group_pk: gpk, run_id: g!.run_id, descriptions: { question: 'A strip of 8 equal parts; 4 shaded.', options: { A: 'A strip of 4 parts, 1 shaded.', Z: 'no such option' } }, by_label: 'images:seed test' };
+      await fails(tx, (sp) => sp`select cms.cms_image_seed(${sp.json({ ...p, run_id: 'another-run' } as never)})`, /is not of run/);
+      await fails(tx, (sp) => sp`select cms.cms_image_seed(${sp.json(p as never)})`, /Option Z is not an option/);
+      const p2 = { ...p, descriptions: { ...p.descriptions, options: { A: 'A strip of 4 parts, 1 shaded.' } } };
+      const out = await call(tx, 'select cms.cms_image_seed($1::jsonb) as r', p2);
+      expect(out).toMatchObject({ changed: true, image_status: 'needs_image' });
+      const media = await tx`select slot, option_key, description from cms.cms_image_media where group_pk = ${gpk} order by slot desc, option_key`;
+      expect(media.map((m) => [m.slot, m.option_key])).toEqual([['question', null], ['option', 'A']]);
+      expect((await tx`select count(*)::int as n from cms.cms_reviews where action = 'image_media' and by_label = 'images:seed test'`)[0]!.n).toBe(1);
+      expect(await call(tx, 'select cms.cms_image_seed($1::jsonb) as r', p2)).toMatchObject({ changed: false });
+      // Sambit's saved text wins over a later seed
+      await tx`update cms.cms_image_media set description = 'Sambit wrote this.' where group_pk = ${gpk} and slot = 'question'`;
+      await call(tx, 'select cms.cms_image_seed($1::jsonb) as r', { ...p2, descriptions: { question: 'other text', options: {} } });
+      expect((await tx`select description from cms.cms_image_media where group_pk = ${gpk} and slot = 'question'`)[0]!.description).toBe('Sambit wrote this.');
+    });
+    // the admin (authenticated) and cms_reader cannot run the script function
+    await su.begin(async (tx) => {
+      await tx.unsafe('set local role authenticated');
+      await claims(tx, adminId);
+      await expect(tx.savepoint((sp) => sp.unsafe("select cms.cms_image_seed('{}'::jsonb)"))).rejects.toThrow(/permission denied|Mac script session/);
+      throw new Done();
+    }).catch((e) => { if (!(e instanceof Done)) throw e; });
+    await expect(reader.unsafe("select cms.cms_image_seed('{}'::jsonb)")).rejects.toThrow(/permission denied/);
   });
 });
