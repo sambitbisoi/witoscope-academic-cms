@@ -20,12 +20,12 @@
 // stay). Filters "No merged record yet" and "Has problem or note". No bank question is ever created here.
 // 0076 (Sambit, 17 Dec 2026): Edit also on a rejected group; the edit is saved on the group only (a retired MCR / SPT stays
 // retired) and Accept after all uses it.
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Id } from './Id';
 import { acceptExisting, acceptGroup, acceptTrap, conceptMicros, discConcept, discConcepts, discGroup, discGroups, discGroupsByPk, discItems, discRuns, editGroup, rejectGroup,
   type ConceptMicro } from './discoveryApi';
 import { anyDiscFilter, bulkPlan, currentQuestion, currentText, discHash, dupFlags, dupText, editsFrom, GROUP_STATUS_LABEL, groupMatches, highExisting, linkText, MAX_MICRO,
-  NO_DISC_FILTERS, outcomeText, over12, problemOf, questionProblems, RUN_STATUS_LABEL, examplesOf, namedByMerge, questionOptions, sampleOptions, samplesOf, sortGroups, SOURCE_LABEL,
+  NO_DISC_FILTERS, outcomeText, over12, problemOf, questionProblems, RUN_STATUS_LABEL, examplesOf, exampleParts, namedByMerge, questionOptions, titleFromRecord, sampleOptions, samplesOf, sortGroups, SOURCE_LABEL,
   trapItemsOf, visibleRuns, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem, type DiscRoute, type DiscRun, type DupFlag, type ExampleRow,
   type GroupQuestion, type Sample } from './discoveryLogic';
 import { TYPE_LABEL } from './microLogic';
@@ -354,10 +354,11 @@ function RecordEditor({ g, fields, locked, mode, busy, onSave, onCancel }: { g: 
         const off = locked.includes(k);
         if (k === 'type') return <label key={k} className="small">{label} <select disabled={off} value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })}>
           {Object.entries(TYPE_LABEL).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>;
-        const hint = k === 'name' ? ` (${wordCount(draft.name ?? "")} words; at most 12)` : k === 'statement' ? ` (${wordCount(draft.statement ?? "")} words; aim for 15–25, at most 30)`
-          : k === 'example' && g.kind === 'micro_concept' ? ` (${wordCount(draft.example ?? "")} words; 30–70, at most 80)` : '';
+        // step 10: the record v2 word ranges, as hints only (nothing is blocked)
+        const hint = g.kind !== 'micro_concept' ? '' : k === 'name' ? ` (${wordCount(draft.name ?? "")} words; 12–20)` : k === 'statement' ? ` (${wordCount(draft.statement ?? "")} words; 30–50)`
+          : k === 'example' ? ` (${wordCount(draft.example ?? "")} words; 40–80)` : '';
         return <label key={k} className="small">{label}<span className="muted">{hint}</span>
-          <textarea disabled={off} rows={k === 'example' ? 3 : k === 'name' ? 1 : 2} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} /></label>;
+          <textarea disabled={off} rows={k === 'example' ? 4 : 2} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} /></label>;
       })}
       {locked.length > 0 && <p className="small muted">Accepted as existing: the name, type and statement of {g.result_micro_id} are edited on the Micro-concepts screen.</p>}
       {q ? <fieldset className="disc-qedit small"><legend>Question</legend>
@@ -386,7 +387,7 @@ function RecordEditor({ g, fields, locked, mode, busy, onSave, onCancel }: { g: 
 }
 
 // ---------------------------------------------------------------- a micro-concept group
-const MICRO_FIELDS: [string, string][] = [['name', 'Name'], ['type', 'Type'], ['statement', 'Statement'], ['example', 'Example']];
+const MICRO_FIELDS: [string, string][] = [['name', 'Title'], ['type', 'Type'], ['statement', 'Statement'], ['example', 'Example']];
 function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone, onExisting }: { g: DiscGroup; items: DiscItem[]; all: DiscGroup[];
   microName: (id: string | null) => string | undefined; dup: DupCtx; picked: boolean; onPick: (v: boolean) => void; onDone: () => Promise<void>; onExisting: () => void }) {
   const c = g.chosen as Record<string, string | string[] | undefined>;
@@ -395,7 +396,7 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone,
   const { busy, err, act } = useAct(async () => { setMode('none'); await onDone(); });
   const examples = examplesOf(g, items);
   const samples = examples.length ? [] : samplesOf(g, items);
-  const byMerge = namedByMerge(g, items);
+  const byMerge = namedByMerge(g, items) && !titleFromRecord(g);
   const pending = g.status === 'pending';
   const combines = Array.isArray(c.combines) ? c.combines : [];
   const name = currentText(g, 'name'), type = currentText(g, 'type'), statement = currentText(g, 'statement'), example = currentText(g, 'example');
@@ -416,7 +417,7 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone,
       </div>
       <RecordSource g={g} />
       <p className="micro-statement">{statement}</p>
-      {example && <p className="small disc-example-line"><strong>Example:</strong> {example}</p>}
+      {example && <ExampleLines text={example} />}
       <RecordFlags g={g} />
       {q && <QuestionBox q={q} />}
       <dl className="kv small disc-kv">
@@ -436,6 +437,8 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone,
       </dl>
       <button className="link small disc-orig-toggle" aria-expanded={orig} onClick={() => setOrig(!orig)}>{orig ? '▾' : '▸'} Original texts</button>
       {orig && <div className="disc-orig">
+        {titleFromRecord(g) && String(c.name ?? '').trim() && String(c.name).trim() !== name.trim()
+          && <div className="small"><span className="muted">Merge name (before the record's title):</span> {String(c.name)}</div>}
         <div className="small"><span className="muted">Merge text (kept item):</span> {String(c.statement ?? '')}</div>
         {c.failure && <div className="small"><span className="muted">Failure:</span> {String(c.failure)}</div>}
         {'needs_picture' in g.chosen && <div className="small"><span className="muted">Needs picture (item):</span> {g.chosen.needs_picture === true ? 'Yes' : 'No'}</div>}
@@ -458,6 +461,13 @@ const itemStatement = (items: DiscItem[], x: ExampleRow) => {
   const it = items.find((i) => i.model === x.model && i.idx === x.idx && i.kind === 'micro_concept');
   return it ? String(it.payload.statement ?? '') : '';
 };
+
+/** The example as four lines (record v2 shape), else one paragraph as before. */
+function ExampleLines({ text }: { text: string }) {
+  const parts = exampleParts(text);
+  if (!parts) return <p className="small disc-example-line"><strong>Example:</strong> {text}</p>;
+  return <dl className="small disc-example-parts">{parts.map((p) => <Fragment key={p.label}><dt>{p.label}</dt><dd>{p.text}</dd></Fragment>)}</dl>;
+}
 
 function ExampleBox({ x, statement }: { x: ExampleRow; statement?: string }) {
   return (

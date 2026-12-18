@@ -331,3 +331,26 @@ describe('step 8: the records file checks (no database)', () => {
     expect(r.warnings[0]).toContain('status partial');
   });
 });
+
+import { exampleParts, titleFromRecord } from '../web/src/discoveryLogic.ts';
+describe('step 10 UI: the example in four lines and the title from the record', () => {
+  it('splits a record v2 example into Question, Answer, Right way, Common wrong way', () => {
+    const p = exampleParts('Question: A hall has 640 seats and 85% are filled. How many? Answer: 85 × 640 ÷ 100 = 544 seats. Right way: Find 85% of the total. Common wrong way: subtracts 85 from 640, which gives 555, because "per cent" sounds like "take away".');
+    expect(p!.map((x) => x.label)).toEqual(['Question', 'Answer', 'Right way', 'Common wrong way']);
+    expect(p![1]!.text).toBe('85 × 640 ÷ 100 = 544 seats.');
+    expect(p![3]!.text).toMatch(/^subtracts 85 from 640/);
+  });
+  it('takes the base-skill shape (Watch for) as the fourth line', () => {
+    expect(exampleParts('Question: q. Answer: a. Right way: r. Watch for: w.')!.map((x) => x.label)).toEqual(['Question', 'Answer', 'Right way', 'Watch for']);
+  });
+  it('falls back to one paragraph for any other shape', () => {
+    for (const t of ['3/4 + 1/4 = 1, not 4/8.', 'Question: q. Answer: a.', 'Answer: a. Question: q. Right way: r. Common wrong way: w.', 'Question: q. Answer: a. Right way: r. Common wrong way: ', ''])
+      expect(exampleParts(t)).toBeNull();
+  });
+  it('the title comes from the record unless Sambit edited it', () => {
+    expect(titleFromRecord({ final: { name: 'When you find a per cent increase, divide by the old price.' } as never, review_edits: null })).toBe(true);
+    expect(titleFromRecord({ final: { name: 'T' } as never, review_edits: { name: 'Mine' } })).toBe(false);
+    expect(titleFromRecord({ final: { statement: 's' } as never, review_edits: null })).toBe(false);
+    expect(titleFromRecord({ final: null, review_edits: null })).toBe(false);
+  });
+});

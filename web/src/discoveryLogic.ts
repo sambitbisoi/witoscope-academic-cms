@@ -120,6 +120,17 @@ export function examplesOf(g: DiscGroup, items: DiscItem[]): ExampleRow[] {
 export const questionOptions = (q: GroupQuestion | null | undefined): SampleOption[] =>
   q ? sampleOptions({ options: q.options, correct: q.correct, wrong_tags: q.wrong_tags }) : [];
 /** v1.5: the discovery models wrote no name and no type, so the group's name and type come from the merge. */
+/** Step 10 (record prompt v2, Sambit 18 Dec 2026): the micro-concept example is written as "Question: … Answer: … Right way: …
+ *  Common wrong way: …" ("Watch for: …" for a base skill). Returns the four parts in that order, or null for any other shape
+ *  (older records, edited text): the card then shows the example as one paragraph, as before. */
+export function exampleParts(text: string): { label: string; text: string }[] | null {
+  const m = /^\s*Question:\s*([\s\S]+?)\s*Answer:\s*([\s\S]+?)\s*Right way:\s*([\s\S]+?)\s*(Common wrong way|Watch for):\s*([\s\S]+?)\s*$/.exec(text ?? '');
+  if (!m || [m[1], m[2], m[3], m[5]].some((x) => !x!.trim())) return null;
+  return [{ label: 'Question', text: m[1]! }, { label: 'Answer', text: m[2]! }, { label: 'Right way', text: m[3]! }, { label: m[4]!, text: m[5]! }];
+}
+/** The title comes from the merged record (record v2) unless Sambit edited it: then "name and type by the merge" is not shown. */
+export const titleFromRecord = (g: Pick<DiscGroup, 'final' | 'review_edits'>): boolean =>
+  !('name' in (g.review_edits ?? {})) && nonEmpty((g.final as Record<string, unknown> | null)?.name);
 export function namedByMerge(g: DiscGroup, items: DiscItem[]): boolean {
   const own = items.filter((i) => g.item_ids.includes(i.item_id));
   return own.length > 0 && own.every((i) => !('name' in i.payload) && !('type' in i.payload));

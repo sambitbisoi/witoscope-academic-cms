@@ -1345,6 +1345,9 @@ table.disc-runs tr.clickable:hover { background: var(--hover); }
 .disc-group.st-accepted, .disc-group.st-accepted_existing { border-left: 3px solid var(--ok); }
 .disc-group.st-rejected { border-left: 3px solid var(--line); opacity: 0.72; }
 .disc-example-line { margin: 2px 0 6px; }
+.disc-example-parts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 2px 0 6px; }
+.disc-example-parts dt { color: var(--muted); font-weight: 600; }
+.disc-example-parts dd { margin: 0; }
 .disc-orig-toggle { margin: 4px 0; }
 .disc-orig { border-top: 1px dashed var(--row-line); padding-top: 6px; margin-bottom: 6px; }
 .disc-orig .disc-samples { margin-top: 6px; }
