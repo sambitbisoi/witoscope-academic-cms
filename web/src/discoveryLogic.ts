@@ -262,3 +262,12 @@ export function bulkPlan(picked: DiscGroup[], concept: DiscGroup[]): BulkPlan {
   }
   return plan;
 }
+
+/** How a group picture was drawn (0080, Sambit 18 Dec 2026): by code from a spec, or by Gemini (with the classifier's verdict
+ *  and why a geometric one fell back). Pictures from before 0080 have no method: Gemini. */
+export function drawnBy(im: { method?: 'code' | 'gemini' | null; classification?: 'geometric' | 'representative' | null;
+  spec?: Record<string, unknown> | null; route_note?: string | null }): string {
+  if (im.method === 'code') return `Drawn by code (${String(im.spec?.template ?? 'spec')})`;
+  const why = im.route_note ? ` — ${im.route_note}` : im.classification === 'representative' ? ' — classified representative' : '';
+  return `Drawn by Gemini${why}`;
+}

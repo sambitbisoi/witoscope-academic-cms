@@ -3,8 +3,9 @@
 // (editable, explicit Save), Approve / Reject per picture (audited) and Regenerate (a job for the Mac worker, images:worker).
 import { Fragment, useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { signedUrl } from './imageApi';
-import { approveImage, cancelJob, imagePanel, queueJob, rejectImage, restoreImage, saveMedia, type ImagePanel, type MediaEdit, type PanelCheck, type PanelImage, type PanelJob } from './discoveryImagesApi';
+import { approveImage, cancelJob, imagePanel, queueJob, rejectImage, restoreImage, saveMedia, type ImageMethod, type ImagePanel, type MediaEdit, type PanelCheck, type PanelImage, type PanelJob } from './discoveryImagesApi';
 import { estimateImages, IMAGE_MODELS, usd } from '../../shared/image-cost.ts';
+import { drawnBy } from './discoveryLogic';
 
 type Q = { stem: string; options?: Record<string, string>; needs_picture?: boolean; picture_description?: string | null };
 const STATUS_LABEL: Record<string, string> = {
@@ -12,6 +13,7 @@ const STATUS_LABEL: Record<string, string> = {
   has_image: 'Pictures approved',
 };
 const CHECK_LABEL: Record<string, string> = { generated: 'not checked', auto_checked: 'auto-checked', failed: 'check failed', approved: 'approved', rejected: 'rejected' };
+const METHOD_LABEL: Record<ImageMethod, string> = { auto: 'Auto', code: 'Code', gemini: 'Gemini' };
 const slotName = (slot: string, key: string | null) => (slot === 'question' ? 'Question picture' : `Option ${key}`);
 const ago = (t: string) => { const s = Math.round((Date.now() - new Date(t).getTime()) / 1000); return s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString(); };
 
@@ -124,7 +126,8 @@ function JobLine({ job, worker, busy, onCancel }: { job: PanelJob | null; worker
       {' '}<button className="link small" disabled={busy} onClick={() => onCancel(job)}>Cancel</button></p>);
   if (job.status === 'running') return <p className="small disc-job running">Drawing {scope} on the Mac ({job.lease_by ?? 'worker'}), started {job.started_at ? ago(job.started_at) : '—'}…</p>;
   const cost = job.cost_usd != null ? ` · ${usd(Number(job.cost_usd))}` : '';
-  if (job.status === 'done') return <p className="small muted disc-job">Last job: {scope} ({who}), {job.attempts === 2 ? 'redrawn once, ' : ''}passed the check{cost} · {job.finished_at ? ago(job.finished_at) : ''}</p>;
+  const how = job.method ? `, ${METHOD_LABEL[job.method]}` : '';
+  if (job.status === 'done') return <p className="small muted disc-job">Last job: {scope} ({who}{how}), {job.attempts === 2 ? 'redrawn once, ' : ''}{job.kept ? 'same spec, picture kept, ' : ''}passed the check{cost} · {job.finished_at ? ago(job.finished_at) : ''}</p>;
   if (job.status === 'failed') return <p className="small disc-job failed">Last job: {scope} ({who}) <strong>{job.result === 'failed' ? 'failed the check twice' : 'failed'}</strong>: {job.reason}{cost}</p>;
   return <p className="small muted disc-job">Last job: {scope} cancelled{job.reason ? ` (${job.reason})` : ''}</p>;
 }
@@ -153,7 +156,9 @@ function PictureTile({ im, desc, busy, readonly, onApprove, onReject, onRestore 
         {im.attempt_no === 2 && <span className="tag">redrawn</span>}</figcaption>
       {src ? <img src={src} alt={desc ?? slotName(im.slot, im.option_key)} width={im.width ?? undefined} height={im.height ?? undefined} />
         : <div className="disc-pic-missing small muted">picture not reachable</div>}
+      <div className="small"><span className={`tag method-${im.method ?? 'gemini'}`} title={im.classification_reason ?? undefined}>{drawnBy(im)}</span></div>
       <div className="small muted">{im.model} · {im.width}×{im.height}{im.cost_usd != null ? ` · ${usd(Number(im.cost_usd))}` : ''}</div>
+      {im.method === 'code' && im.spec && <details className="small"><summary>Spec</summary><pre className="mono small">{JSON.stringify(im.spec, null, 1)}</pre></details>}
       {im.note && <div className="small">Note: {im.note}</div>}
       {onRestore && <div className="row-actions"><button className="small" disabled={busy} title="Make this the current picture of its slot; the current one moves to the history (logged)." onClick={onRestore}>Restore</button></div>}
       {!readonly && !rej && <div className="row-actions">
@@ -195,6 +200,7 @@ function RegenDialog({ q, p, start, hasCurrent, onClose, onQueue }: { q: Q; p: I
   const [keys, setKeys] = useState<string[]>([]);
   const [d, setD] = useState<Draft>(start);
   const [pro, setPro] = useState(false);
+  const [method, setMethod] = useState<ImageMethod>('auto');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const optKeys = Object.keys(d.opts);
@@ -203,7 +209,7 @@ function RegenDialog({ q, p, start, hasCurrent, onClose, onQueue }: { q: Q; p: I
     if (scope === 'options') return keys.filter((k) => d.opts[k]?.d.trim()).length;
     return (d.q.trim() ? 1 : 0) + optKeys.filter((k) => d.opts[k]!.d.trim()).length;
   }, [scope, keys, d, optKeys]);
-  const est = estimateImages(n, pro ? IMAGE_MODELS.pro : IMAGE_MODELS.cheap);
+  const est = estimateImages(n, pro ? IMAGE_MODELS.pro : IMAGE_MODELS.cheap, method);
   const ok = n > 0 && (scope !== 'options' || keys.length > 0) && (scope !== 'question' || !!d.q.trim());
   return (
     <div className="modal-back" onClick={onClose}>
@@ -218,7 +224,12 @@ function RegenDialog({ q, p, start, hasCurrent, onClose, onQueue }: { q: Q; p: I
             onChange={(e) => setKeys(e.target.checked ? [...keys, k].sort() : keys.filter((x) => x !== k))} /> {k}</label>)}
         </fieldset>
         <DescEditor q={q} d={d} onChange={setD} only={scope === 'all' ? undefined : { question: scope === 'question', options: scope === 'options' ? keys : [] }} />
-        <label className="small disc-inline"><input type="checkbox" checked={pro} onChange={(e) => setPro(e.target.checked)} /> Use the Pro image model ({IMAGE_MODELS.pro})</label>
+        <fieldset className="small disc-scope" aria-label="Drawing method">
+          <span>Method:</span>
+          {(['auto', 'code', 'gemini'] as ImageMethod[]).map((m) => <label key={m}><input type="radio" name="img-method" checked={method === m} onChange={() => setMethod(m)} /> {METHOD_LABEL[m]}</label>)}
+          <span className="muted">{method === 'auto' ? 'geometric pictures by code, objects and scenes by Gemini' : method === 'code' ? 'drawn by code from a spec; Gemini only if no template fits' : 'the Gemini image model draws'}</span>
+        </fieldset>
+        {method !== 'code' && <label className="small disc-inline"><input type="checkbox" checked={pro} onChange={(e) => setPro(e.target.checked)} /> Use the Pro image model ({IMAGE_MODELS.pro})</label>}
         <p className="small"><strong>{n} picture{n === 1 ? '' : 's'}</strong> · estimated {usd(est.usd)} (at most {usd(est.worst_usd)} with the one redraw)
           <span className="muted"> · listed Vertex prices of 18 Dec 2026</span></p>
         {p.worker?.alive ? <p className="small muted">The Mac worker is running.</p> : <p className="small warn">The Mac worker is not running: the job waits until <code>npm run images:worker</code> starts.</p>}
@@ -226,7 +237,7 @@ function RegenDialog({ q, p, start, hasCurrent, onClose, onQueue }: { q: Q; p: I
         <div className="row-actions">
           <button className="primary" disabled={busy || !ok} onClick={async () => {
             setBusy(true); setErr(null);
-            try { await onQueue({ scope, option_keys: scope === 'options' ? keys : undefined, image_model: pro ? IMAGE_MODELS.pro : null, estimate_usd: est.usd, ...editOf(d, p) }); }
+            try { await onQueue({ scope, option_keys: scope === 'options' ? keys : undefined, image_model: pro && method !== 'code' ? IMAGE_MODELS.pro : null, method, estimate_usd: est.usd, ...editOf(d, p) }); }
             catch (e) { setErr((e as Error).message); setBusy(false); }
           }}>Queue</button>
           <button disabled={busy} onClick={onClose}>Cancel</button>
