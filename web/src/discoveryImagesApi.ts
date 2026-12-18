@@ -32,3 +32,5 @@ export const queueJob = (group: number, o: { scope: 'all' | 'question' | 'option
 export const cancelJob = (job: number, note?: string) => rpc<unknown>('cms_image_cancel', { p_job: job, p_note: note?.trim() || null });
 export const approveImage = (image: number, note?: string) => rpc<unknown>('cms_image_approve', { p_image: image, p_note: note?.trim() || null });
 export const rejectImage = (image: number, note: string) => rpc<unknown>('cms_image_reject', { p_image: image, p_note: note.trim() });
+/** 0079 (Sambit 18 Dec 2026): an earlier picture becomes the current one of its slot (audited). */
+export const restoreImage = (image: number, note?: string) => rpc<{ changed: boolean; image_status: string | null }>('cms_image_restore', { p_image: image, p_note: note?.trim() || null });

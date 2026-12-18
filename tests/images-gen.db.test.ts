@@ -3,7 +3,7 @@
 // The transaction runs on the cms_owner login (session_user cms_owner, as the Mac scripts); the admin side is the same
 // functions with the admin's JWT claims set (they check cms_is_admin(cms_current_uid())). Refusals by role are tested on
 // their own sessions: `authenticated` (through the superuser login) and cms_reader.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
@@ -220,6 +220,38 @@ describe('images 0078: Regenerate button → Mac worker → review', () => {
       await expect(reader.unsafe(q), q).rejects.toThrow(/permission denied/);
   });
 
+  it('0079 restore: an earlier picture becomes current per slot (audited, status recomputed); refused for current, rejected, non-admin, open job', async () => {
+    if (!hasImages) return;
+    const has = (await su`select to_regprocedure('cms.cms_image_restore(bigint,text)') is not null as ok`)[0]!.ok;
+    if (!has) return;
+    await rolledBack(async (tx, h) => {
+      const gpk = await aGroup(tx);
+      await h.owner();
+      await call(tx, 'select cms.cms_image_record($1::jsonb) as r', rec(result(gpk), 'batch'));                       // e.g. Pro, recorded first
+      await call(tx, 'select cms.cms_image_record($1::jsonb) as r', rec(result(gpk, { result: 'failed' }), 'batch'));  // e.g. flash, now current
+      const [prev] = await tx`select image_id, check_state from cms.cms_version_images where group_pk = ${gpk} and state = 'previous'`;
+      const [cur] = await tx`select image_id from cms.cms_version_images where group_pk = ${gpk} and state = 'current'`;
+      expect(prev).toMatchObject({ check_state: 'auto_checked' });
+      await h.as(randomUUID());
+      await fails(tx, (sp) => sp`select cms.cms_image_restore(${prev!.image_id}, null)`, /Only the CMS admin/);
+      await h.as();
+      expect(await call(tx, 'select cms.cms_image_restore($1, $2) as r', cur!.image_id, null)).toMatchObject({ changed: false });
+      const r = await call(tx, 'select cms.cms_image_restore($1, $2) as r', prev!.image_id, 'Pro is clearer');
+      expect(r).toMatchObject({ changed: true, replaced: Number(cur!.image_id), check_state: 'auto_checked', image_status: 'auto_checked' });
+      const states = await tx`select image_id, state from cms.cms_version_images where group_pk = ${gpk} order by image_id`;
+      expect(states.map((x) => x.state)).toEqual(['current', 'previous']);   // the older picture is current again
+      await h.su();
+      const [a] = await tx`select reason, field_diff from cms.cms_reviews where action = 'image_restore' and field_diff ->> 'group_pk' = ${String(gpk)}`;
+      expect(a).toMatchObject({ reason: 'Pro is clearer' });
+      expect(a!.field_diff.current.before.image_id).toBe(Number(cur!.image_id));
+      // a rejected picture cannot come back; nor while a job is open
+      await h.as();
+      await call(tx, 'select cms.cms_image_reject($1, $2) as r', prev!.image_id, 'wrong count');
+      await fails(tx, (sp) => sp`select cms.cms_image_restore(${prev!.image_id}, null)`, /rejected; it cannot be restored/);
+      await call(tx, 'select cms.cms_image_queue($1::jsonb) as r', { group_pk: gpk, scope: 'question', estimate_usd: 0.08, question: { description: QUESTION.picture_description } });
+      await fails(tx, (sp) => sp`select cms.cms_image_restore(${cur!.image_id}, null)`, /queued or running/);
+    });
+  });
   it('Accept of a group whose question needs a picture waits for approved pictures (step 2); Reject and already-accepted groups are unaffected', async () => {
     if (!hasImages) return;
     await rolledBack(async (tx) => {

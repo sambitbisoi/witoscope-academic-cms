@@ -3,7 +3,7 @@
 // (editable, explicit Save), Approve / Reject per picture (audited) and Regenerate (a job for the Mac worker, images:worker).
 import { Fragment, useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { signedUrl } from './imageApi';
-import { approveImage, cancelJob, imagePanel, queueJob, rejectImage, saveMedia, type ImagePanel, type MediaEdit, type PanelCheck, type PanelImage, type PanelJob } from './discoveryImagesApi';
+import { approveImage, cancelJob, imagePanel, queueJob, rejectImage, restoreImage, saveMedia, type ImagePanel, type MediaEdit, type PanelCheck, type PanelImage, type PanelJob } from './discoveryImagesApi';
 import { estimateImages, IMAGE_MODELS, usd } from '../../shared/image-cost.ts';
 
 type Q = { stem: string; options?: Record<string, string>; needs_picture?: boolean; picture_description?: string | null };
@@ -103,7 +103,8 @@ export function DiscoveryImages({ groupPk, q, rejected, status, onStatusChange }
       </div>
       {previous.length > 0 && <>
         <button className="link small" aria-expanded={history} onClick={() => setHistory(!history)}>{history ? '▾' : '▸'} Earlier pictures ({previous.length})</button>
-        {history && <div className="disc-pics small-pics">{previous.map((im) => <PictureTile key={im.image_id} im={im} desc={im.description} busy readonly />)}</div>}
+        {history && <div className="disc-pics small-pics">{previous.map((im) => <PictureTile key={im.image_id} im={im} desc={im.description} busy={busy || !!open} readonly
+          onRestore={rejected || im.check_state === 'rejected' ? undefined : () => act(() => restoreImage(im.image_id))} />)}</div>}
       </>}
       {err && <p className="error small">{err}</p>}
       {regen && p && <RegenDialog q={q} p={p} start={draft} hasCurrent={current.length > 0} onClose={() => setRegen(false)}
@@ -139,8 +140,8 @@ function CheckLine({ c }: { c: PanelCheck }) {
   );
 }
 
-function PictureTile({ im, desc, busy, readonly, onApprove, onReject }: { im: PanelImage; desc: string | null; busy: boolean; readonly?: boolean;
-  onApprove?: () => void; onReject?: (note: string) => void }) {
+function PictureTile({ im, desc, busy, readonly, onApprove, onReject, onRestore }: { im: PanelImage; desc: string | null; busy: boolean; readonly?: boolean;
+  onApprove?: () => void; onReject?: (note: string) => void; onRestore?: () => void }) {
   const [src, setSrc] = useState<string | null>(null);
   const [rej, setRej] = useState(false);
   const [note, setNote] = useState('');
@@ -154,6 +155,7 @@ function PictureTile({ im, desc, busy, readonly, onApprove, onReject }: { im: Pa
         : <div className="disc-pic-missing small muted">picture not reachable</div>}
       <div className="small muted">{im.model} · {im.width}×{im.height}{im.cost_usd != null ? ` · ${usd(Number(im.cost_usd))}` : ''}</div>
       {im.note && <div className="small">Note: {im.note}</div>}
+      {onRestore && <div className="row-actions"><button className="small" disabled={busy} title="Make this the current picture of its slot; the current one moves to the history (logged)." onClick={onRestore}>Restore</button></div>}
       {!readonly && !rej && <div className="row-actions">
         <button className="small primary" disabled={busy || im.check_state === 'approved'} onClick={onApprove}>{im.check_state === 'approved' ? 'Approved' : 'Approve'}</button>
         <button className="small" disabled={busy} onClick={() => setRej(true)}>Reject…</button>

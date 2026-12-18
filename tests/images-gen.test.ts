@@ -1,6 +1,6 @@
 // Images phase 1 (Sambit 18 Dec 2026): the CMS side of the shared image module, without a database.
 import { describe, expect, it } from 'vitest';
-import { groupJob, loadStyle, resultProblems, unitChanges, type ModuleResult } from '../scripts/lib/images.ts';
+import { groupJob, loadStyle, onePerPicture, recordInput, resultProblems, unitChanges, type ModuleResult } from '../scripts/lib/images.ts';
 import { pictureBlock } from '../web/src/discoveryLogic.ts';
 import { estimateImages, IMAGE_MODELS } from '../shared/image-cost.ts';
 
@@ -52,5 +52,14 @@ describe('images phase 1 (no database)', () => {
     expect(pictureBlock({ question: { ...q, needs_picture: false }, review_edits: null, image_status: null })).toBeNull();
     expect(pictureBlock({ question: q, review_edits: { question: { ...q, needs_picture: false } }, image_status: null })).toBeNull();
     expect(pictureBlock({ question: null, review_edits: null, image_status: null })).toBeNull();
+  });
+  it('a byte-identical redraw is recorded once (the earlier row takes the final check state)', () => {
+    const r = res({ final: false, check_state: 'failed' });
+    r.images.push({ ...r.images[0]!, attempt_no: 2, final: true, check_state: 'failed' });
+    r.images.push({ ...r.images[0]!, attempt_no: 2, slot: 'option', option_key: 'A', image_path: `figures/gen/g7/${'b'.repeat(16)}-opt-A.png`, final: true, check_state: 'failed' });
+    const one = onePerPicture(r.images);
+    expect(one.map((i) => [i.attempt_no, i.slot, i.final, i.check_state])).toEqual([[1, 'question', true, 'failed'], [2, 'option', true, 'failed']]);
+    expect(recordInput(r, { by_label: 't', origin: 'batch' }).images).toHaveLength(2);
+    expect(onePerPicture(res().images)).toHaveLength(1);
   });
 });
