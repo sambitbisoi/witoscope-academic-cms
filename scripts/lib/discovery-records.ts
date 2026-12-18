@@ -60,7 +60,9 @@ export async function exportOpenGroups(tx: Tx, runId: string) {
 export interface RecordRow { group_pk: number; group_id: string; concept_id: string; kind: 'micro_concept' | 'speed_trap';
   final: Record<string, unknown>; question: Record<string, unknown>; problem?: string; flags?: string[]; call?: string }
 export interface RecordsFile { run_id: string; status: string; prompts: Record<'record' | 'trap', { version: string; sha256: string } | undefined>;
-  model: string; effort?: string; at?: string; records: RecordRow[] }
+  model: string; effort?: string; at?: string; records: RecordRow[];
+  /** STEP 11 (Sambit 18 Dec 2026): which model wrote the records (claude | gemini-flash | gemini-pro); older files have none (Claude) */
+  record_model?: string }
 export interface RecordsInput { file: string; data: RecordsFile; hash: string; stops: string[]; warnings: string[] }
 
 /** The shape of one record (the script checks of the prompt files that must hold for a load). */
@@ -165,7 +167,7 @@ export async function writeRecords(tx: Tx, inp: RecordsInput, o: { gitCommit: st
     return { group_pk: r.group_pk, id: `${runId} · ${r.concept_id} · ${r.group_id}`, f: f ? s.final : null, q: q ? s.question : null };
   });
   const [imp] = await tx`insert into cms.cms_imports (kind, file_path, git_commit, file_hash, options, finished_at, result, counts)
-    values ('discovery', ${inp.file}, ${o.gitCommit}, ${inp.hash}, ${tx.json({ run_id: runId, what: o.reason, step: 'records' } as never)}, now(), 'ok',
+    values ('discovery', ${inp.file}, ${o.gitCommit}, ${inp.hash}, ${tx.json({ run_id: runId, what: o.reason, step: 'records', model: inp.data.model, record_model: inp.data.record_model ?? 'claude' } as never)}, now(), 'ok',
             ${tx.json({ groups: todo.length + repl.length, replace: !!o.replace, replaced: repl.length, skipped_rejected: res.skipped_rejected,
               skipped_has_both: res.skipped_has_both, skipped_edited: res.skipped_edited, skipped_not_older: res.skipped_not_older,
               flagged: [...todo, ...repl].filter((t) => t.r.flags?.length).length } as never)})
