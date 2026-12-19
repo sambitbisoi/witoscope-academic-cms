@@ -228,7 +228,7 @@ describe('step 6 v1.6 / merge v4: examples, "use", the written question', () => 
 
 // ---------------------------------------------------------------- step 8 (0075): merged record, question, edits, filters, bulk
 import { bulkPlan, currentQuestion, currentText, editsFrom, highExisting, problemOf, questionProblems } from '../web/src/discoveryLogic.ts';
-import { readRecords, recordShape, type RecordRow } from '../scripts/lib/discovery-records.ts';
+import { EXAMPLE_HARD_MAX, flagsOf, readRecords, recordFlags, recordShape, storedObjects, type RecordRow, type RecordsFile } from '../scripts/lib/discovery-records.ts';
 describe('step 8: the merged record and question on the card', () => {
   const Q = { stem: 'Which is equal to 2/5?', options: { A: '4/10', B: '4/7', C: '3/6', D: '2/10' }, correct: 'A', wrong_tags: { B: 'adds 2', C: 'adds 1', D: 'top only' } };
   it('0077: the record v2 title (final.name) is the name; the type never comes from the record', () => {
@@ -309,18 +309,55 @@ describe('step 8: the records file checks (no database)', () => {
     expect(recordShape(row({ kind: 'speed_trap', final: { scenario: 's', quick_way: 'q' } }))).toEqual(['no rule', 'question has no quick_check']);
     expect(recordShape(row({ question: { ...Q, correct: 'E' } }))).toEqual(['question: correct must be a letter A to D (got "E")']);
   });
-  it('step 10: v2 limits (title 24, statement 60, example 100; trap scenario 35, rule 40, example 110); v1 limits unchanged', () => {
+  it('step 10: v2 limits (title 24, statement 60; trap scenario 35, rule 40; examples: see 19 Dec); v1 limits unchanged', () => {
     const w = (n: number) => Array(n).fill('w').join(' ');
     expect(recordShape(row({ final: { statement: w(31), example: 'e' } }), 'v2')).toEqual(['no name (title)']);
     expect(recordShape(row({ final: { name: w(24), statement: w(60), example: w(100) } }), 'v2')).toEqual([]);
-    expect(recordShape(row({ final: { name: w(25), statement: w(61), example: w(101) } }), 'v2'))
-      .toEqual(['name has 25 words (max 24)', 'statement has 61 words (max 60)', 'example has 101 words (max 100)']);
+    expect(recordShape(row({ final: { name: w(25), statement: w(61), example: w(201) } }), 'v2'))
+      .toEqual(['name has 25 words (max 24)', 'statement has 61 words (max 60)', 'example has 201 words (max 200)']);
     expect(recordShape(row({ final: { name: w(25), statement: w(31), example: 'e' } }), 'v1')).toEqual(['statement has 31 words (max 30)']);
     const T = { ...Q, quick_check: 'k' };
-    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(35), quick_way: 'q', rule: w(40), example: w(110) }, question: T }), 'v2')).toEqual([]);
-    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(36), quick_way: 'q', rule: w(41), example: w(111) }, question: T }), 'v2'))
-      .toEqual(['scenario has 36 words (max 35)', 'rule has 41 words (max 40)', 'example has 111 words (max 110)']);
+    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(35), quick_way: 'q', rule: w(40), example: w(100) }, question: T }), 'v2')).toEqual([]);
+    expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(36), quick_way: 'q', rule: w(41), example: w(201) }, question: T }), 'v2'))
+      .toEqual(['scenario has 36 words (max 35)', 'rule has 41 words (max 40)', 'example has 201 words (max 200)']);
     expect(recordShape(row({ kind: 'speed_trap', final: { scenario: w(36), quick_way: 'q', rule: w(41), example: w(111) }, question: T }), 'v1')).toEqual([]);
+  });
+  it('19 Dec: examples of both kinds, 100 normal, 101 and 200 load with the flag "long example (N words)", 201 stops; v1 unchanged', () => {
+    const w = (n: number) => Array(n).fill('w').join(' ');
+    const T = { ...Q, quick_check: 'k' };
+    const mk = (kind: RecordRow['kind'], n: number, flags?: string[]) => (kind === 'micro_concept'
+      ? row({ final: { name: 'Title', statement: 'Know how.', example: w(n) }, flags })
+      : row({ kind, final: { scenario: 's', quick_way: 'q', rule: 'r', example: w(n) }, question: T, flags }));
+    const d = { prompts: { record: { version: 'v2.1', sha256: 'x' }, trap: { version: 'v2', sha256: 'y' } }, model: 'm', at: '2026-12-19T00:00:00Z' } as unknown as RecordsFile;
+    expect(EXAMPLE_HARD_MAX).toBe(200);
+    for (const kind of ['micro_concept', 'speed_trap'] as const) {
+      const v = kind === 'micro_concept' ? 'v2.1' : 'v2';
+      expect([100, 101, 200, 201].map((n) => recordShape(mk(kind, n), v))).toEqual([[], [], [], ['example has 201 words (max 200)']]);
+      expect([100, 101, 200, 201].map((n) => recordFlags(mk(kind, n), v))).toEqual([[], ['long example (101 words)'], ['long example (200 words)'], []]);
+      // stored with the record and the question, like the other script flags; a flag the file already has is kept once
+      const s = storedObjects(mk(kind, 157, ['long example (157 words)', 'tag on option(s) B is longer than 8 words']), d);
+      expect(s.final.flags).toEqual(['long example (157 words)', 'tag on option(s) B is longer than 8 words']);
+      expect(s.question.flags).toEqual(s.final.flags);
+      expect(flagsOf(mk(kind, 120), d)).toEqual(['long example (120 words)']);
+      expect(storedObjects(mk(kind, 100, ['x']), d).final.flags).toEqual(['x']);
+    }
+    // v1 records: limits and flags as before
+    expect(recordShape(mk('micro_concept', 81), 'v1')).toEqual(['example has 81 words (max 80)']);
+    expect(recordFlags(mk('micro_concept', 150), 'v1')).toEqual([]);
+    expect(recordShape(mk('speed_trap', 500), 'v1')).toEqual([]);
+    expect(recordFlags(mk('speed_trap', 150), 'v1')).toEqual([]);
+  });
+  it('19 Dec: the file parser loads a 101-200-word example with a warning, stops a 201-word one', () => {
+    const w = (n: number) => Array(n).fill('w').join(' ');
+    const dir = mkdtempSync(join(tmpdir(), 'rec-'));
+    const f = join(dir, 'records.json');
+    writeFileSync(f, JSON.stringify({ run_id: 'R1', status: 'ok', prompts: { record: { version: 'v2.1', sha256: 'x' }, trap: { version: 'v2', sha256: 'y' } }, model: 'm', records: [
+      row({ group_pk: 1, final: { name: 'T', statement: 'S.', example: w(113) } }),
+      row({ group_pk: 2, kind: 'speed_trap', final: { scenario: 's', quick_way: 'q', rule: 'r', example: w(105) }, question: { ...Q, quick_check: 'k' } }),
+      row({ group_pk: 3, group_id: 'G3', final: { name: 'T', statement: 'S.', example: w(201) } })] }));
+    const r = readRecords(f, 'R1');
+    expect(r.stops).toEqual(['C1/G3 (group 3): example has 201 words (max 200)']);
+    expect(r.warnings).toEqual(['C1/G1 (group 1): long example (113 words) (loads with this flag)', 'C1/G1 (group 2): long example (105 words) (loads with this flag)']);
   });
   it('the file: run id, prompts, duplicates', () => {
     const d = mkdtempSync(join(tmpdir(), 'rec-'));
