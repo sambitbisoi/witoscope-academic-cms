@@ -25,7 +25,11 @@ export const STATEMENT_MAX_WORDS = 30, EXAMPLE_MAX_WORDS = 80;
 /** Hard limits (words) per prompt version: the "Script checks" of record-prompt.md / trap-record-prompt.md. */
 export const LIMITS: Record<string, { name?: number; statement?: number; example: number; scenario?: number; rule?: number }> = {
   'micro_concept v1': { statement: 30, example: 80 }, 'micro_concept v2': { name: 24, statement: 60, example: 100 },
-  'speed_trap v1': { example: Infinity }, 'speed_trap v2': { scenario: 35, rule: 40, example: 110 } };
+  'speed_trap v1': { example: Infinity }, 'speed_trap v2': { scenario: 35, rule: 40, example: 100 } };
+/** Long examples (Sambit, 19 Dec 2026), v2 records of both kinds: up to LIMITS' example (100 words) is normal; 101 to
+ *  EXAMPLE_HARD_MAX words loads with the soft flag "long example (N words)" (in final.flags and question.flags, shown on the
+ *  Discovery screen like the other script flags); over EXAMPLE_HARD_MAX words stops the load. v1 records keep their limits. */
+export const EXAMPLE_HARD_MAX = 200;
 /** "v2" → 2 (unknown → 0). */
 export const vnum = (v: unknown) => { const m = /^v(\d+)/.exec(String(v ?? '')); return m ? Number(m[1]) : 0; };
 export const microKeys = (version: string) => (vnum(version) >= 2 ? MICRO_FINAL_V2 : MICRO_FINAL);
@@ -71,7 +75,11 @@ export function recordShape(r: RecordRow, version = 'v1'): string[] {
   const out: string[] = [];
   const f = r.final ?? {};
   const lim = LIMITS[`${r.kind} v${Math.max(1, Math.min(2, vnum(version)))}`] ?? { example: Infinity };
-  const over = (k: string, max: number | undefined) => { if (max !== undefined && words(f[k]) > max) out.push(`${k} has ${words(f[k])} words (max ${max})`); };
+  const softEx = vnum(version) >= 2 && (r.kind === 'micro_concept' || r.kind === 'speed_trap');
+  const over = (k: string, max: number | undefined) => {
+    if (k === 'example' && softEx) max = EXAMPLE_HARD_MAX;    // 101-200: a soft flag (recordFlags), not a stop
+    if (max !== undefined && words(f[k]) > max) out.push(`${k} has ${words(f[k])} words (max ${max})`);
+  };
   if (r.kind === 'micro_concept') {
     if (vnum(version) >= 2 && !String(f.name ?? '').trim()) out.push('no name (title)');
     if (!String(f.statement ?? '').trim()) out.push('no statement');
@@ -83,6 +91,18 @@ export function recordShape(r: RecordRow, version = 'v1'): string[] {
   } else out.push(`unknown kind ${JSON.stringify(r.kind)}`);
   for (const p of questionShape(r.question)) out.push(`question: ${p}`);
   return out;
+}
+
+/** The soft flags the loader adds to a record (none for v1): "long example (N words)" for a v2 example of 101 to 200 words. */
+export function recordFlags(r: RecordRow, version = 'v1'): string[] {
+  if (vnum(version) < 2 || (r.kind !== 'micro_concept' && r.kind !== 'speed_trap')) return [];
+  const n = words(r.final?.example), lim = LIMITS[`${r.kind} v2`]!.example;
+  return n > lim && n <= EXAMPLE_HARD_MAX ? [`long example (${n} words)`] : [];
+}
+const versionOf = (r: RecordRow, d: Pick<RecordsFile, 'prompts'>) => (r.kind === 'micro_concept' ? d.prompts?.record : d.prompts?.trap)?.version ?? 'v1';
+/** The record's own flags plus the loader's soft flags, each once (a flag the file already has is not added again). */
+export function flagsOf(r: RecordRow, d: Pick<RecordsFile, 'prompts'>): string[] {
+  return [...new Set([...(r.flags ?? []), ...recordFlags(r, versionOf(r, d))])];
 }
 
 export function readRecords(file: string, runId: string): RecordsInput {
@@ -101,7 +121,8 @@ export function readRecords(file: string, runId: string): RecordsInput {
     if (!Number.isInteger(r.group_pk)) stops.push(`${k}: no group_pk`);
     if (seen.has(r.group_pk)) stops.push(`${k}: appears twice`);
     seen.add(r.group_pk);
-    for (const p of recordShape(r, (r.kind === 'micro_concept' ? data.prompts?.record : data.prompts?.trap)?.version ?? 'v1')) stops.push(`${k}: ${p}`);
+    for (const p of recordShape(r, versionOf(r, data))) stops.push(`${k}: ${p}`);
+    for (const p of recordFlags(r, versionOf(r, data))) warnings.push(`${k}: ${p} (loads with this flag)`);
   }
   return { file, data, hash: createHash('sha256').update(text).digest('hex'), stops, warnings };
 }
@@ -111,14 +132,15 @@ export function storedObjects(r: RecordRow, d: RecordsFile) {
   const p = r.kind === 'micro_concept' ? d.prompts.record! : d.prompts.trap!;
   const meta = { model: d.model, prompt_version: p.version, prompt_sha256: p.sha256, written_at: d.at ?? new Date().toISOString() };
   const problem = String(r.problem ?? '').trim();
+  const flags = flagsOf(r, d);
   const keys = r.kind === 'micro_concept' ? microKeys(p.version) : TRAP_FINAL;
   const final: Record<string, unknown> = Object.fromEntries(keys.map((k) => [k, String(r.final[k] ?? '').trim()]));
-  Object.assign(final, { note: String(r.final.note ?? '').trim(), problem, flags: r.flags ?? [], ...meta });
+  Object.assign(final, { note: String(r.final.note ?? '').trim(), problem, flags, ...meta });
   const q = r.question;
   const question: Record<string, unknown> = { stem: String(q.stem).trim(), options: Object.fromEntries(LETTERS.map((l) => [l, String((q.options as Record<string, string>)[l]).trim()])),
     correct: q.correct, wrong_tags: q.wrong_tags, needs_picture: !!q.needs_picture, picture_description: String(q.picture_description ?? '').trim(),
     ...withOptionPictures(q.option_pictures, q.options),
-    ...(r.kind === 'speed_trap' ? { quick_check: String(q.quick_check ?? '').trim() } : {}), problem, flags: r.flags ?? [], ...meta };
+    ...(r.kind === 'speed_trap' ? { quick_check: String(q.quick_check ?? '').trim() } : {}), problem, flags, ...meta };
   return { final, question };
 }
 
@@ -172,7 +194,7 @@ export async function writeRecords(tx: Tx, inp: RecordsInput, o: { gitCommit: st
     values ('discovery', ${inp.file}, ${o.gitCommit}, ${inp.hash}, ${tx.json({ run_id: runId, what: o.reason, step: 'records', model: inp.data.model, record_model: inp.data.record_model ?? 'claude' } as never)}, now(), 'ok',
             ${tx.json({ groups: todo.length + repl.length, replace: !!o.replace, replaced: repl.length, skipped_rejected: res.skipped_rejected,
               skipped_has_both: res.skipped_has_both, skipped_edited: res.skipped_edited, skipped_not_older: res.skipped_not_older,
-              flagged: [...todo, ...repl].filter((t) => t.r.flags?.length).length } as never)})
+              flagged: [...todo, ...repl].filter((t) => flagsOf(t.r, inp.data).length).length } as never)})
     returning import_id`;
   res.importId = Number(imp!.import_id);
   // each column only where it is still NULL, never on a rejected group (status read again under the row lock)
