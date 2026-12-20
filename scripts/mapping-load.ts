@@ -36,7 +36,7 @@ const inp = readInput(dir, model);
 const report: Record<string, unknown> = { target: local ? 'local' : 'REAL', mode: write ? 'write' : 'dry_run', run: inp.runLabel, group: group ? `G${group}` : 'all', dir, at: new Date().toISOString() };
 const saveReport = () => { const p = opt('--report'); if (p) writeFileSync(p, JSON.stringify(report, null, 1)); };
 const problems = fileProblems(inp);
-console.log(`mapping load → ${local ? 'local' : 'REAL'} (${write ? 'WRITE' : 'DRY RUN, reads only'}) run ${inp.runLabel} (${active ? 'active' : 'inactive'}), ${group ? `group G${group}` : 'all groups'}`);
+console.log(`mapping load → ${local ? 'local' : 'REAL'} (${write ? 'WRITE' : 'DRY RUN, reads only'}) run ${inp.runLabel} (${active ? 'active' : 'inactive'}), ${group ? `group G${group}` : 'all groups'}; model id: ${inp.modelName ?? '(not in runs/*/meta.json or the driver file: left empty)'}`);
 if (problems.length) { console.log(`STOP: the files fail ${problems.length} check(s):`); for (const p of problems.slice(0, 30)) console.log(`  ✗ ${p}`); report.stops = problems; saveReport(); process.exit(2); }
 const plan = buildPlan(inp, { group });
 
@@ -44,7 +44,7 @@ type Sql = ReturnType<typeof connect>;
 const world = (sql: Sql, qids: string[]) => loadWorld(sql, inp, qids, active);
 const say = (r: DryReport, verb: string) => {
   console.log(`${verb}: ${r.mappings_new} question mapping(s) (${r.low_confidence} low confidence, no links), ${r.links_new} link(s): `
-    + `${r.staged} staged, ${r.resolved} resolved, ${r.review} to review; ${r.proposals_new} proposal(s)${r.discovery_groups_new ? ` (${r.discovery_groups_new} into Discovery)` : ''}; `
+    + `${r.staged} staged, ${r.resolved} resolved${r.resolved_existing ? ` (${r.resolved_existing} via existing)` : ''}, ${r.review} to review; ${r.proposals_new} proposal(s)${r.discovery_groups_new ? ` (${r.discovery_groups_new} into Discovery)` : ''}; `
     + `${r.activated} active, ${r.left_inactive} inactive`);
   console.log(`  already loaded: ${r.mappings_existing} mapping(s), ${r.proposals_existing} proposal(s); flagged: ${r.flag_version} stale version, ${r.flag_text} text changed, `
     + `${r.flag_over_secondary} over the secondary setting, ${r.duplicate_dropped} with a duplicate link dropped`);
@@ -61,6 +61,7 @@ const sum = (a: DryReport, b: DryReport): DryReport => {
   return out as unknown as DryReport;
 };
 
+class NothingNew extends Error {}
 let code = 0;
 const qids = plan.questions.map((q) => q.question_id);
 try {
@@ -80,6 +81,13 @@ try {
     try {
       await assertRole(sql, ['cms_owner']);
       lease = await takeLease({ kind: 'script', holder: `mapping:load (pid ${process.pid})`, note: `mapping ${inp.runLabel}${group ? ` G${group}` : ''}` });
+      // nothing new (a re-run): write nothing, not even the cms_imports row (Sambit 20 Dec 2026)
+      const pre = await sql.begin('read only', async (tx) => { const { w, maxSecondary } = await world(tx as unknown as Sql, qids); return dryRun(plan, w, maxSecondary); });
+      if (pre.mappings_new === 0 && pre.proposals_new === 0) {
+        console.log(`nothing new: ${pre.mappings_existing} question mapping(s) and ${pre.proposals_existing} proposal(s) already loaded; nothing written (no cms_imports row)`);
+        report.result = pre;
+        throw new NothingNew();
+      }
       const gitCommit = (() => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return null; } })();
       const [imp] = await sql`insert into cms.cms_imports (kind, file_path, git_commit, file_hash, options)
         values ('mapping', ${join(dir, `loader/links-${model}.json`)}, ${gitCommit}, ${inp.questionSnapshot.sha256},
@@ -116,6 +124,8 @@ try {
       report.result = total; report.db = db; report.import_id = importId;
     } finally { await lease?.release().catch(() => {}); await sql.end(); }
   }
-} catch (e) { console.error(`mapping load failed: ${(e as Error).message}`); code = code || 1; report.error = (e as Error).message; }
+} catch (e) {
+  if (!(e instanceof NothingNew)) { console.error(`mapping load failed: ${(e as Error).message}`); code = code || 1; report.error = (e as Error).message; }
+}
 saveReport();
 process.exit(code);

@@ -30,17 +30,19 @@ import { anyDiscFilter, bulkPlan, currentQuestion, pictureBlock, currentText, di
   trapItemsOf, visibleRuns, wordCount, type BulkResult, type DiscConcept, type DiscFilters, type DiscGroup, type DiscItem, type DiscRoute, type DiscRun, type DupFlag, type ExampleRow,
   type GroupQuestion, type Sample } from './discoveryLogic';
 import { TYPE_LABEL } from './microLogic';
+import { mapHash } from './mappingLogic';
 
 const go = (r: Partial<DiscRoute>) => { location.hash = discHash(r); };
 const CEILINGS = ['Simple', 'Medium', 'Complex', 'Achiever'];
 const TRAP_FIELDS: [string, string][] = [['scenario', 'Scenario'], ['clue', 'Clue in the question'], ['lengthy_way', 'Lengthy way'], ['quick_way', 'Quick way'],
   ['holds_when', 'When it holds'], ['example', 'Example'], ['rule', 'Rule to teach']];
 
-export function MicroTabs({ on }: { on: 'tree' | 'discovery' }) {
+export function MicroTabs({ on }: { on: 'tree' | 'discovery' | 'mapping' }) {
   return (
     <div role="tablist" className="tabs">
       <button role="tab" aria-selected={on === 'tree'} className={on === 'tree' ? 'on' : ''} onClick={() => { location.hash = '#/micro-concepts'; }}>Tree</button>
       <button role="tab" aria-selected={on === 'discovery'} className={on === 'discovery' ? 'on' : ''} onClick={() => { location.hash = '#/micro-concepts/discovery'; }}>Discovery</button>
+      <button role="tab" aria-selected={on === 'mapping'} className={on === 'mapping' ? 'on' : ''} onClick={() => { location.hash = '#/micro-concepts/mapping'; }}>Mapping</button>
     </div>
   );
 }
@@ -72,9 +74,9 @@ export function DiscoveryScreen({ route }: { route: DiscRoute }) {
       <div className="filters small">
         <label>Run <select aria-label="Run" value={route.run ?? ''} onChange={(e) => go({ run: e.target.value || null, tab: route.tab })}>
           <option value="">Choose a run…</option>
-          {listed.map((r) => <option key={r.run_id} value={r.run_id}>{r.run_id} · {r.scope.concepts.length} concepts · {new Date(r.created_at).toLocaleDateString()}{r.status === 'superseded' ? ' · superseded' : ''}</option>)}</select></label>
+          {listed.map((r) => <option key={r.run_id} value={r.run_id}>{r.run_id} · {r.scope.concepts?.length ?? 0} concepts · {new Date(r.created_at).toLocaleDateString()}{r.origin === 'mapping' ? ' · created during mapping' : ''}{r.status === 'superseded' ? ' · superseded' : ''}</option>)}</select></label>
         {nSuperseded > 0 && <label className="check"><input type="checkbox" checked={showSuperseded} onChange={(e) => setShowSuperseded(e.target.checked)} /> Show superseded runs ({nSuperseded})</label>}
-        {run && <span className="muted">{run.scope.chapters.join(', ')} · Claude {run.models.claude ?? '—'} · Gemini {run.models.gemini ?? '—'} · prompt {run.prompt_versions.discovery?.version}
+        {run && <span className="muted">{run.origin === 'mapping' && <span className="tag via">Created during mapping to school questions</span>} {(run.scope.chapters ?? []).join(', ')} · Claude {run.models.claude ?? '—'} · Gemini {run.models.gemini ?? '—'} · prompt {run.prompt_versions.discovery?.version}
           {run.spend_usd != null && <> · spend ${Number(run.spend_usd).toFixed(2)}</>}</span>}
       </div>
       {run?.status === 'superseded' && <p className="small disc-superseded">This run is superseded by <a href={discHash({ run: run.superseded_by })}>{run.superseded_by}</a>
@@ -117,7 +119,8 @@ function RunList({ runs, hidden }: { runs: DiscRun[]; hidden: number }) {
       <thead><tr><th>Run</th><th>Chapters</th><th>Concepts</th><th>Models</th><th>Prompts</th><th>Spend</th><th>Loaded</th><th>Status</th></tr></thead>
       <tbody>{runs.map((r) => (
         <tr key={r.run_id} className="clickable" onClick={() => go({ run: r.run_id })}>
-          <td><a href={discHash({ run: r.run_id })}>{r.run_id}</a></td><td>{r.scope.chapters.join(', ')}</td><td>{r.scope.concepts.length}</td>
+          <td><a href={discHash({ run: r.run_id })}>{r.run_id}</a>{r.origin === 'mapping' && <div><span className="tag via">Created during mapping to school questions</span></div>}</td>
+          <td>{(r.scope.chapters ?? []).join(', ')}</td><td>{r.scope.concepts?.length ?? 0}</td>
           <td>Claude {r.models.claude ?? '—'}<br />Gemini {r.models.gemini ?? '—'}</td>
           <td>discovery {r.prompt_versions.discovery?.version} · merge {r.prompt_versions.merge?.version}</td>
           <td>{r.spend_usd != null ? `$${Number(r.spend_usd).toFixed(2)}` : '—'}</td><td>{new Date(r.created_at).toLocaleString()}</td>
@@ -393,6 +396,16 @@ function RecordEditor({ g, fields, locked, mode, busy, onSave, onCancel }: { g: 
 }
 
 // ---------------------------------------------------------------- a micro-concept group
+/** 0081: a new skill proposed while mapping school questions: the flag and the questions behind it (links to the Mapping tab). */
+function MappingOrigin({ c }: { c: Record<string, string | string[] | undefined> }) {
+  const qs = Array.isArray(c.questions) ? c.questions : [];
+  return (
+    <div className="small disc-maporigin"><span className="tag via">Created during mapping to school questions</span>
+      {typeof c.mapping_run === 'string' && <span className="muted"> · {c.mapping_run}</span>}
+      {qs.length > 0 && <> · questions behind it ({qs.length}): {qs.map((q, i) => <span key={q}>{i > 0 && ', '}<a className="mono" href={mapHash({ sel: q })}>{q}</a></span>)}</>}
+    </div>
+  );
+}
 const MICRO_FIELDS: [string, string][] = [['name', 'Title'], ['type', 'Type'], ['statement', 'Statement'], ['example', 'Example']];
 function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone, onExisting }: { g: DiscGroup; items: DiscItem[]; all: DiscGroup[];
   microName: (id: string | null) => string | undefined; dup: DupCtx; picked: boolean; onPick: (v: boolean) => void; onDone: () => Promise<void>; onExisting: () => void }) {
@@ -422,6 +435,7 @@ function MicroGroupCard({ g, items, all, microName, dup, picked, onPick, onDone,
         <Id>{g.group_id}</Id>
       </div>
       <RecordSource g={g} />
+      {typeof c.origin === 'string' && c.origin.startsWith('created during mapping') && <MappingOrigin c={c} />}
       <p className="micro-statement">{statement}</p>
       {example && <ExampleLines text={example} />}
       <RecordFlags g={g} />

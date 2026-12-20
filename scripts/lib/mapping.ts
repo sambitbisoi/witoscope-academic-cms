@@ -6,11 +6,29 @@
 // Pure functions here (unit tested); the database side is cms.cms_mapping_load_batch (0081). linkState mirrors
 // cms.cms_mapping_link_state so a read-only dry run (cms_reader) reports what the load would write.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type postgres from 'postgres';
 
-export const MODEL_NAMES: Record<string, string> = { claude: 'claude-sonnet-5-5', gemini: 'gemini-3.8-flash' };   // from report.md (inferred)
+// The model id of a run, read from the meta.json of each runs/<model>-G<n> folder and from runs/driver-<model>.json (keys
+// model_name, model_id, or a "model" that is more than the family name). null when the files do not say (Sambit 20 Dec 2026:
+// never from report.md).
+export function readModelName(dir: string, model: string): string | null {
+  const runs = join(dir, 'runs');
+  if (!existsSync(runs)) return null;
+  const files = readdirSync(runs).filter((f) => f.startsWith(`${model}-G`)).map((f) => join(runs, f, 'meta.json')).concat(join(runs, `driver-${model}.json`));
+  const found = new Set<string>();
+  for (const f of files) {
+    if (!existsSync(f)) continue;
+    let j: Record<string, unknown>;
+    try { j = JSON.parse(readFileSync(f, 'utf8')); } catch { continue; }
+    for (const k of ['model_name', 'model_id', 'model']) {
+      const v = j[k];
+      if (typeof v === 'string' && v.trim() && v.trim().toLowerCase() !== model.toLowerCase()) found.add(v.trim());
+    }
+  }
+  return found.size === 1 ? [...found][0]! : null;
+}
 export const textHash = (name: string | null | undefined, statement: string | null | undefined) =>
   createHash('sha256').update(`${name ?? ''}\n${statement ?? ''}`, 'utf8').digest('hex').slice(0, 16);
 export const fileSha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -37,7 +55,7 @@ export interface PlanQuestion { question_id: string; question_version: number; b
   decision: Decision; move_kind: MoveKind | null; via_dedupe: boolean; new_concept_id: string | null; confidence: Assoc; reason: string | null;
   tentative: { primary: string | null; secondary: { key: string; association: string }[] } | null; flags: string[]; links: PlanLink[] }
 
-export interface MappingInput { dir: string; model: string; runLabel: string; prompt: string; links: LinksFile; low: LowConf[];
+export interface MappingInput { dir: string; model: string; modelName: string | null; runLabel: string; prompt: string; links: LinksFile; low: LowConf[];
   conceptGroup: Record<string, number>; libGroup: Record<string, number | null>; snapshotVersion: Record<string, number>;
   librarySnapshot: { file: string; sha256: string; taken?: string }; questionSnapshot: { file: string; sha256: string; taken?: string } }
 
@@ -68,7 +86,7 @@ export function readInput(dir: string, model: string): MappingInput {
   const conceptGroup = J('data/concept_group.json') as Record<string, number>;
   const lib = J(links.library_snapshot) as { taken?: string; items: { key: string; group: number | null }[] };
   const qs = J(links.question_snapshot) as { taken?: string; questions: { question_id: string; current_version: number }[] };
-  return { dir, model, runLabel: links.run_id, prompt: links.prompt, links, low, conceptGroup,
+  return { dir, model, modelName: readModelName(dir, model), runLabel: links.run_id, prompt: links.prompt, links, low, conceptGroup,
     libGroup: Object.fromEntries(lib.items.map((i) => [i.key, i.group ?? null])),
     snapshotVersion: Object.fromEntries(qs.questions.map((q) => [q.question_id, q.current_version])),
     librarySnapshot: { file: links.library_snapshot, sha256: fileSha(join(dir, links.library_snapshot)), taken: lib.taken },
@@ -152,7 +170,7 @@ export interface TargetRow { target_kind: 'micro' | 'discovery_group'; key: stri
 export interface QuestionRow { question_id: string; current_version: number | null; retired: boolean }
 export interface World { question(id: string): QuestionRow | undefined; micro(id: string): TargetRow | undefined; group(pk: number): TargetRow | undefined;
   /** an existing proposal's discovery group (undefined: not stored yet) */ proposalGroup(proposalId: string): number | null | undefined; runActive: boolean }
-export interface LinkState { state: State; reason: string | null; resolved_micro_id: string | null }
+export interface LinkState { state: State; reason: string | null; resolved_micro_id: string | null; via?: 'direct' | 'existing' }
 
 export function linkState(l: PlanLink, q: { question_id: string; question_version: number }, w: World): LinkState {
   const R = (reason: string): LinkState => ({ state: 'review', reason, resolved_micro_id: null });
@@ -164,7 +182,7 @@ export function linkState(l: PlanLink, q: { question_id: string; question_versio
     if (!m) return R('micro-concept not found');
     if (m.status === 'retired') return R(`${l.micro_id} is retired`);
     if (m.text_hash !== l.key_hash) return R(`${l.micro_id} text changed since mapping`);
-    return { state: 'resolved', reason: null, resolved_micro_id: l.micro_id };
+    return { state: 'resolved', reason: null, resolved_micro_id: l.micro_id, via: 'direct' };
   }
   let gpk = l.group_pk;
   if (l.target_kind === 'proposal') {
@@ -184,23 +202,22 @@ export function linkState(l: PlanLink, q: { question_id: string; question_versio
   }
   const m = g.micro_id ? w.micro(g.micro_id) : undefined;
   if (!m || m.status === 'retired') return R(`group accepted, but ${g.micro_id ?? '?'} is missing or retired`);
-  if (!l.key_hash || m.text_hash !== l.key_hash) {
-    return R(g.status === 'accepted_existing' ? `group accepted as existing ${g.micro_id} (text differs from what was mapped)` : `group accepted as ${g.micro_id} with a changed text`);
-  }
-  return { state: 'resolved', reason: null, resolved_micro_id: g.micro_id };
+  if (g.status === 'accepted_existing') return { state: 'resolved', reason: null, resolved_micro_id: g.micro_id, via: 'existing' };   // Sambit chose the MCR
+  if (!l.key_hash || m.text_hash !== l.key_hash) return R(`group accepted as ${g.micro_id} with a changed text`);
+  return { state: 'resolved', reason: null, resolved_micro_id: g.micro_id, via: 'direct' };
 }
 /** Review reasons grouped as the database groups them (numbers and ids → #). */
 export const reasonKey = (r: string) => r.replace(/(MCR-[0-9]+|v[0-9]+|[0-9]+)/g, '#');
 
 export interface DryReport { questions: number; mappings_existing: number; mappings_new: number; low_confidence: number; links_new: number;
-  staged: number; resolved: number; review: number; review_reasons: Record<string, number>; activated: number; left_inactive: number;
+  staged: number; resolved: number; resolved_existing: number; review: number; review_reasons: Record<string, number>; activated: number; left_inactive: number;
   flag_version: number; flag_text: number; flag_over_secondary: number; duplicate_dropped: number; proposals_new: number; proposals_existing: number;
   discovery_groups_new: number; missing_questions: string[]; snapshot_version_differs: number; by_target: Record<string, number>; by_association: Record<string, number> }
 
 /** What cms_mapping_load_batch would write for these questions, from the database as it is (reads only). */
 export function dryRun(plan: { questions: PlanQuestion[]; proposals: FileProposal[] }, w: World & {
   mapped(qid: string): boolean; activeElsewhere(qid: string): boolean; proposalExists(pid: string): boolean; snapshotVersion(qid: string): number | undefined }, maxSecondary: number): DryReport {
-  const r: DryReport = { questions: plan.questions.length, mappings_existing: 0, mappings_new: 0, low_confidence: 0, links_new: 0, staged: 0, resolved: 0, review: 0,
+  const r: DryReport = { questions: plan.questions.length, mappings_existing: 0, mappings_new: 0, low_confidence: 0, links_new: 0, staged: 0, resolved: 0, resolved_existing: 0, review: 0,
     review_reasons: {}, activated: 0, left_inactive: 0, flag_version: 0, flag_text: 0, flag_over_secondary: 0, duplicate_dropped: 0,
     proposals_new: 0, proposals_existing: 0, discovery_groups_new: 0, missing_questions: [], snapshot_version_differs: 0, by_target: {}, by_association: {} };
   for (const p of plan.proposals) { if (w.proposalExists(p.proposal_id)) r.proposals_existing++; else { r.proposals_new++; if (w.runActive) r.discovery_groups_new++; } }
@@ -217,6 +234,7 @@ export function dryRun(plan: { questions: PlanQuestion[]; proposals: FileProposa
     for (const l of q.links) {
       const s = linkState(l, q, w);
       r.links_new++; r[s.state]++;
+      if (s.via === 'existing') r.resolved_existing++;
       r.by_target[l.target_kind] = (r.by_target[l.target_kind] ?? 0) + 1;
       r.by_association[`${l.role} ${l.association}`] = (r.by_association[`${l.role} ${l.association}`] ?? 0) + 1;
       if (s.state === 'review') {
@@ -233,7 +251,7 @@ export function dryRun(plan: { questions: PlanQuestion[]; proposals: FileProposa
 
 /** The payload of one cms_mapping_load_batch call. */
 export function payload(inp: MappingInput, plan: { questions: PlanQuestion[]; proposals: FileProposal[] }, o: { active: boolean; importId: number | null; by: string; maxSecondary: number; note?: string }) {
-  return { run: { label: inp.runLabel, model: inp.model, model_name: MODEL_NAMES[inp.model] ?? null, prompt_version: inp.prompt,
+  return { run: { label: inp.runLabel, model: inp.model, model_name: inp.modelName, prompt_version: inp.prompt,
       library_snapshot: inp.librarySnapshot, question_snapshot: inp.questionSnapshot, active: o.active, note: o.note ?? null },
     import_id: o.importId, by: o.by, max_secondary: o.maxSecondary,
     proposals: plan.proposals.map((p) => ({ proposal_id: p.proposal_id, title: p.title, statement: p.statement, type: p.type, home_concept_id: p.home_concept_id,

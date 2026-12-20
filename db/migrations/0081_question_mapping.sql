@@ -1,4 +1,4 @@
--- School question → micro-concept mapping (Sambit, 20 Dec 2026; Part A). Schema cms only; adds only. No existing row,
+-- School question → micro-concept mapping (Sambit, 20 Dec 2026; Part A + Part B: the Mapping tab). Schema cms only; adds only. No existing row,
 -- function or view changes; two columns are added to existing tables and three CHECKs are only made wider.
 --
 -- Each Math school question (DAV / NCERT) gets ONE primary micro-concept and a few secondary ones per mapping run. Every
@@ -38,8 +38,10 @@
 --  Resolution (triggers, never silent):
 --           a discovery group moves to accepted / accepted_existing → each live link to it is checked: the question is
 --           not retired and still at the mapped version, the MCR is live and its text hash equals the link's key hash →
---           resolved (resolved_micro_id = the MCR); otherwise state 'review' with the reason. A group that is rejected
---           sends its links to review. A retired MCR sends the links resolved to it to review. One audit row per event.
+--           resolved (resolved_micro_id = the MCR, resolved_via 'direct'); otherwise state 'review' with the reason. A group
+--           ACCEPTED AS EXISTING resolves its links to the MCR chosen with resolved_via 'existing' (Sambit 20 Dec: a lighter
+--           review list on the Mapping tab). A group accepted with an edited statement or rejected sends its links to review.
+--           A retired MCR sends the links resolved to it to review (no auto-relink). One audit row per event.
 --           An accepted proposal group's MCR gets origin "created during mapping to school questions (<model>)".
 --  Functions
 --           cms_mapping_load_batch(p)         loader (cms_owner only; npm run mapping:load). Add-only and idempotent: a
@@ -47,9 +49,24 @@
 --           cms_mapping_set_active(run, questions, note)  screen action (authenticated, admin only, audited): make a
 --                                             run's mappings the active ones for the given questions (null = all of the
 --                                             run, and the run becomes the active run). Switching back is the undo.
+--           cms_mapping_decide(items, note)   Part B screen action (authenticated, admin only, one audit row per question):
+--                                             accept a run's mapping (it becomes active, status accepted) or mark it needs
+--                                             another look; one or many questions (the bulk bar).
+--           cms_mapping_edit(question, run, links, note)  Part B screen action (authenticated, admin only, audited links
+--                                             before → after): change the primary, add / remove secondaries, set each
+--                                             rating. Removed links are marked removed, never deleted. Status changed.
 --           internal: cms_mapping_link_state, cms_mapping_group_decided, cms_mapping_micro_retired,
 --                     cms_mapping_primary_check (not executable by any login role).
---  Grants   every new function: no PUBLIC, anon, cms_reader; authenticated only for cms_mapping_set_active.
+--  Views (Part B, security_invoker, read by the Mapping tab and the Tree):
+--           cms_question_micro_links          the question links: the Fractions hand links (source 'hand') + the ACTIVE
+--                                             run's resolved links (source 'mapping', with the run label).
+--           cms_micro_concept_link_counts     per MCR: questions linked as primary / secondary, all and by source.
+--           cms_mapping_link_rows             live links with their target's name, type, concept and an identity (an MCR,
+--                                             or the MCR a group was accepted as / recorded equal to, else the group).
+--           cms_mapping_overview              one row per mapped question: Claude vs Gemini, the primary match, the
+--                                             secondaries in common, the active mapping and the review lists.
+--  Grants   every new function: no PUBLIC, anon, cms_reader; authenticated only for the three screen actions
+--           (cms_mapping_set_active, cms_mapping_decide, cms_mapping_edit).
 --  Nothing here changes a question, its text or a version, and nothing creates or approves a bank question.
 
 -- ---------------------------------------------------------------- columns on existing tables (additive)
@@ -134,6 +151,7 @@ create table cms.cms_question_mapping_links (
   proposal_pk        bigint references cms.cms_mapping_proposals (proposal_pk),
   target_batch_group smallint check (target_batch_group between 1 and 99),
   resolved_micro_id  text references cms.cms_micro_concepts (micro_id),
+  resolved_via       text check (resolved_via in ('direct', 'existing')),
   state              text not null check (state in ('staged', 'resolved', 'review')),
   state_reason       text,
   state_at           timestamptz not null default now(),
@@ -143,6 +161,7 @@ create table cms.cms_question_mapping_links (
   created_at         timestamptz not null default now(),
   check ((role = 'primary') = (position = 0)),
   check ((state = 'resolved') = (resolved_micro_id is not null)),
+  check ((state = 'resolved') = (resolved_via is not null)),
   check ((state = 'review') = (state_reason is not null)),
   check (target_kind <> 'micro' or (micro_id is not null and group_pk is null and proposal_pk is null and key_hash is not null)),
   check (target_kind <> 'discovery_group' or (group_pk is not null and discovery_key is not null and key_hash is not null and micro_id is null and proposal_pk is null)),
@@ -244,12 +263,14 @@ create view cms.cms_mapping_targets with (security_invoker = true) as
 select 'micro'::text as target_kind, m.micro_id as key, null::bigint as group_pk, null::text as discovery_run_id, m.concept_id,
        m.status, m.micro_id as micro_id, m.name,
        left(encode(sha256(convert_to(m.name || E'\n' || coalesce(nullif(m.statement, ''), nullif(m.failure_description, ''), ''), 'UTF8')), 'hex'), 16) as text_hash,
-       false as run_superseded
+       false as run_superseded, m.type, m.micro_id as equiv_micro_id
   from cms.cms_micro_concepts m
 union all
 select 'discovery_group', g.concept_id || '/' || g.group_id, g.group_pk, g.run_id, g.concept_id, g.status, g.result_micro_id, t.name,
        left(encode(sha256(convert_to(coalesce(t.name, '') || E'\n' || coalesce(t.statement, ''), 'UTF8')), 'hex'), 16),
-       r.status = 'superseded'
+       r.status = 'superseded',
+       case when coalesce(g.review_edits, '{}') ? 'type' then g.review_edits ->> 'type' else g.chosen ->> 'type' end,
+       coalesce(g.result_micro_id, g.existing_match_micro_id)
   from cms.cms_discovery_groups g
   join cms.cms_discovery_runs r on r.run_id = g.run_id
   cross join lateral (select
@@ -263,11 +284,13 @@ select 'discovery_group', g.concept_id || '/' || g.group_id, g.group_pk, g.run_i
 grant select on cms.cms_mapping_targets to authenticated;
 
 -- ---------------------------------------------------------------- internal: the state of one link
--- (state, reason, resolved micro) from the question (retired? still at the mapped version?) and the target's status and
--- current text hash. The loader's dry run (scripts/lib/mapping.ts linkState) applies the same rules.
+-- (state, reason, resolved micro, via) from the question (retired? still at the mapped version?) and the target's status and
+-- current text hash. via: 'direct' (the MCR's text is what was mapped) or 'existing' (the group was accepted as an existing
+-- MCR: resolved to it and flagged for a lighter review; Sambit 20 Dec 2026). The loader's dry run (scripts/lib/mapping.ts
+-- linkState) applies the same rules.
 create function cms.cms_mapping_link_state(p_target_kind text, p_micro_id text, p_group_pk bigint, p_key text, p_key_hash text,
                                            p_proposal_pk bigint, p_question_id text, p_question_version int)
-  returns table (state text, reason text, resolved_micro_id text)
+  returns table (state text, reason text, resolved_micro_id text, via text)
   language plpgsql
   stable
   set search_path = ''
@@ -279,47 +302,48 @@ declare
   v_group bigint := p_group_pk;
 begin
   select qq.current_version, qq.retired_at into q from cms.cms_questions qq where qq.question_id = p_question_id;
-  if q.retired_at is not null then return query select 'review'::text, 'question retired'::text, null::text; return; end if;
+  if q.retired_at is not null then return query select 'review'::text, 'question retired'::text, null::text, null::text; return; end if;
   if q.current_version is distinct from p_question_version then
-    return query select 'review'::text, format('question version changed (mapped v%s, now v%s)', p_question_version, q.current_version), null::text; return;
+    return query select 'review'::text, format('question version changed (mapped v%s, now v%s)', p_question_version, q.current_version), null::text, null::text; return;
   end if;
   if p_target_kind = 'micro' then
     select * into m from cms.cms_mapping_targets t where t.target_kind = 'micro' and t.key = p_micro_id;
-    if not found then return query select 'review'::text, 'micro-concept not found'::text, null::text; return; end if;
-    if m.status = 'retired' then return query select 'review'::text, format('%s is retired', p_micro_id), null::text; return; end if;
-    if m.text_hash <> p_key_hash then return query select 'review'::text, format('%s text changed since mapping', p_micro_id), null::text; return; end if;
-    return query select 'resolved'::text, null::text, p_micro_id; return;
+    if not found then return query select 'review'::text, 'micro-concept not found'::text, null::text, null::text; return; end if;
+    if m.status = 'retired' then return query select 'review'::text, format('%s is retired', p_micro_id), null::text, null::text; return; end if;
+    if m.text_hash <> p_key_hash then return query select 'review'::text, format('%s text changed since mapping', p_micro_id), null::text, null::text; return; end if;
+    return query select 'resolved'::text, null::text, p_micro_id, 'direct'::text; return;
   end if;
   if p_target_kind = 'proposal' then
     if v_group is null then
       select pr.group_pk into v_group from cms.cms_mapping_proposals pr where pr.proposal_pk = p_proposal_pk;
-      if v_group is null then return query select 'staged'::text, null::text, null::text; return; end if;   -- not in Discovery (inactive run)
+      if v_group is null then return query select 'staged'::text, null::text, null::text, null::text; return; end if;   -- not in Discovery (inactive run)
     end if;
   end if;
   select * into g from cms.cms_mapping_targets t where t.target_kind = 'discovery_group' and t.group_pk = v_group;
-  if not found then return query select 'review'::text, format('discovery group %s not found', v_group), null::text; return; end if;
+  if not found then return query select 'review'::text, format('discovery group %s not found', v_group), null::text, null::text; return; end if;
   if p_target_kind = 'discovery_group' and g.key <> p_key then
-    return query select 'review'::text, format('key %s does not match group %s (%s)', p_key, v_group, g.key), null::text; return;
+    return query select 'review'::text, format('key %s does not match group %s (%s)', p_key, v_group, g.key), null::text, null::text; return;
   end if;
-  if g.status = 'rejected' then return query select 'review'::text, 'discovery group rejected'::text, null::text; return; end if;
+  if g.status = 'rejected' then return query select 'review'::text, 'discovery group rejected'::text, null::text, null::text; return; end if;
   if g.status = 'pending' then
-    if g.run_superseded then return query select 'review'::text, 'discovery run superseded'::text, null::text; return; end if;
+    if g.run_superseded then return query select 'review'::text, 'discovery run superseded'::text, null::text, null::text; return; end if;
     if p_key_hash is not null and g.text_hash <> p_key_hash then
-      return query select 'review'::text, 'discovery group text changed since mapping'::text, null::text; return;
+      return query select 'review'::text, 'discovery group text changed since mapping'::text, null::text, null::text; return;
     end if;
-    return query select 'staged'::text, null::text, null::text; return;
+    return query select 'staged'::text, null::text, null::text, null::text; return;
   end if;
-  -- accepted or accepted as existing: re-check against the micro-concept's text
+  -- accepted or accepted as existing
   select * into m from cms.cms_mapping_targets t where t.target_kind = 'micro' and t.key = g.micro_id;
   if not found or m.status = 'retired' then
-    return query select 'review'::text, format('group accepted, but %s is missing or retired', coalesce(g.micro_id, '?')), null::text; return;
+    return query select 'review'::text, format('group accepted, but %s is missing or retired', coalesce(g.micro_id, '?')), null::text, null::text; return;
+  end if;
+  if g.status = 'accepted_existing' then
+    return query select 'resolved'::text, null::text, g.micro_id, 'existing'::text; return;   -- Sambit chose the MCR: resolve, flag "via existing"
   end if;
   if p_key_hash is null or m.text_hash <> p_key_hash then
-    return query select 'review'::text,
-      case when g.status = 'accepted_existing' then format('group accepted as existing %s (text differs from what was mapped)', g.micro_id)
-           else format('group accepted as %s with a changed text', g.micro_id) end, null::text; return;
+    return query select 'review'::text, format('group accepted as %s with a changed text', g.micro_id), null::text, null::text; return;
   end if;
-  return query select 'resolved'::text, null::text, g.micro_id;
+  return query select 'resolved'::text, null::text, g.micro_id, 'direct'::text;
 end;
 $$;
 revoke execute on function cms.cms_mapping_link_state(text, text, bigint, text, text, bigint, text, int) from public, anon, authenticated, cms_reader;
@@ -377,9 +401,9 @@ begin
     select * into s from cms.cms_mapping_link_state(l.target_kind, l.micro_id, coalesce(l.group_pk, new.group_pk), l.discovery_key, l.key_hash,
                                                      l.proposal_pk, l.question_id, l.question_version);
     if s.state is distinct from l.state or s.resolved_micro_id is distinct from l.resolved_micro_id then
-      update cms.cms_question_mapping_links set state = s.state, state_reason = s.reason, resolved_micro_id = s.resolved_micro_id, state_at = now()
+      update cms.cms_question_mapping_links set state = s.state, state_reason = s.reason, resolved_micro_id = s.resolved_micro_id, resolved_via = s.via, state_at = now()
        where link_id = l.link_id;
-      if s.state = 'resolved' then resolved := resolved || to_jsonb(l.link_id);
+      if s.state = 'resolved' then resolved := resolved || jsonb_build_object('link_id', l.link_id, 'question_id', l.question_id, 'via', s.via);
       else review := review || jsonb_build_object('link_id', l.link_id, 'question_id', l.question_id, 'state', s.state, 'reason', s.reason); end if;
     end if;
   end loop;
@@ -424,7 +448,7 @@ declare
   ids jsonb;
 begin
   with u as (
-    update cms.cms_question_mapping_links set state = 'review', state_reason = new.micro_id || ' was retired', resolved_micro_id = null, state_at = now()
+    update cms.cms_question_mapping_links set state = 'review', state_reason = new.micro_id || ' was retired', resolved_micro_id = null, resolved_via = null, state_at = now()
      where resolved_micro_id = new.micro_id and removed_at is null
     returning link_id)
   select coalesce(jsonb_agg(link_id), '[]') into ids from u;
@@ -505,10 +529,13 @@ begin
       v_drun := run.run_label || '-proposals';
       if not exists (select 1 from cms.cms_discovery_runs where run_id = v_drun) then
         insert into cms.cms_discovery_runs (run_id, subject, scope, models, prompt_versions, status, import_id, created_by, origin)
-          values (v_drun, 'math', jsonb_build_object('origin', 'mapping', 'mapping_run', run.run_label, 'note', 'created during mapping to school questions'),
+          values (v_drun, 'math', jsonb_build_object('chapters', '[]'::jsonb, 'concepts', '[]'::jsonb, 'origin', 'mapping', 'mapping_run', run.run_label,
+                                                     'note', 'created during mapping to school questions'),
                   jsonb_build_object(run.model, coalesce(run.model_name, run.model)), jsonb_build_object('mapping', jsonb_build_object('version', run.prompt_version)),
                   'loaded', v_import, v_by, 'mapping');
       end if;
+      update cms.cms_discovery_runs set scope = jsonb_set(scope, '{concepts}', coalesce(scope -> 'concepts', '[]') || to_jsonb(pj ->> 'home_concept_id'))
+       where run_id = v_drun and not coalesce(scope -> 'concepts', '[]') ? (pj ->> 'home_concept_id');
       insert into cms.cms_discovery_groups (run_id, concept_id, kind, group_id, source, chosen, items, item_ids)
         values (v_drun, pj ->> 'home_concept_id', 'micro_concept', pj ->> 'proposal_id', case run.model when 'claude' then 'claude_only' else 'gemini_only' end,
                 jsonb_build_object('name', pj ->> 'title', 'statement', pj ->> 'statement', 'type', pj ->> 'type',
@@ -551,10 +578,10 @@ begin
       select * into s from cms.cms_mapping_link_state(lj ->> 'target_kind', lj ->> 'micro_id', (lj ->> 'group_pk')::bigint, lj ->> 'key', lj ->> 'key_hash',
                                                        v_ppk, qj ->> 'question_id', (qj ->> 'question_version')::int);
       insert into cms.cms_question_mapping_links (mapping_id, role, association, position, target_kind, micro_id, discovery_key, key_hash, group_pk,
-                                                  proposal_pk, target_batch_group, resolved_micro_id, state, state_reason)
+                                                  proposal_pk, target_batch_group, resolved_micro_id, resolved_via, state, state_reason)
         values (v_mapping, lj ->> 'role', lj ->> 'association', (lj ->> 'position')::smallint, lj ->> 'target_kind', lj ->> 'micro_id',
                 case when lj ->> 'target_kind' = 'discovery_group' then lj ->> 'key' end, lj ->> 'key_hash', (lj ->> 'group_pk')::bigint,
-                v_ppk, (lj ->> 'target_batch_group')::smallint, s.resolved_micro_id, s.state, s.reason);
+                v_ppk, (lj ->> 'target_batch_group')::smallint, s.resolved_micro_id, s.via, s.state, s.reason);
       inc := inc || array['links_new', s.state];
       if s.state = 'review' then
         out := jsonb_set(out, array['review_reasons', regexp_replace(s.reason, '(MCR-[0-9]+|v[0-9]+|[0-9]+)', '#', 'g')],
@@ -637,3 +664,323 @@ end;
 $$;
 revoke execute on function cms.cms_mapping_set_active(text, text[], text) from public, anon, cms_reader;
 grant execute on function cms.cms_mapping_set_active(text, text[], text) to authenticated;
+
+-- ================================================================ Part B (Sambit, 20 Dec 2026): the Mapping tab
+-- ---------------------------------------------------------------- the question links: Fractions hand links + the ACTIVE run's resolved links
+create view cms.cms_question_micro_links with (security_invoker = true) as
+select h.question_id, h.micro_id, h.role, h.confidence as association, 'hand'::text as source, null::text as run_label, null::bigint as link_id, null::text as resolved_via
+  from cms.cms_question_micro_concepts h
+union all
+select m.question_id, l.resolved_micro_id, l.role, l.association, 'mapping', r.run_label, l.link_id, l.resolved_via
+  from cms.cms_question_mapping_links l
+  join cms.cms_question_mappings m on m.mapping_id = l.mapping_id and m.is_active
+  join cms.cms_mapping_runs r on r.run_id = m.run_id
+ where l.removed_at is null and l.state = 'resolved';
+grant select on cms.cms_question_micro_links to authenticated;
+
+-- per micro-concept: questions linked (primary / secondary), all and by source (Tree counts)
+create view cms.cms_micro_concept_link_counts with (security_invoker = true) as
+select micro_id,
+       count(distinct question_id) filter (where role = 'primary')::int as n_primary,
+       count(distinct question_id) filter (where role = 'secondary')::int as n_secondary,
+       count(distinct question_id) filter (where role = 'primary' and source = 'hand')::int as n_primary_hand,
+       count(distinct question_id) filter (where role = 'secondary' and source = 'hand')::int as n_secondary_hand,
+       count(distinct question_id) filter (where role = 'primary' and source = 'mapping')::int as n_primary_mapping,
+       count(distinct question_id) filter (where role = 'secondary' and source = 'mapping')::int as n_secondary_mapping
+  from cms.cms_question_micro_links
+ group by micro_id;
+grant select on cms.cms_micro_concept_link_counts to authenticated;
+
+-- ---------------------------------------------------------------- live links with their target's name, type, concept and an identity for comparing runs
+-- ident: the MCR (resolved, named, or the one a group was accepted as / recorded equal to), else the group, else the proposal.
+create view cms.cms_mapping_link_rows with (security_invoker = true) as
+select l.link_id, l.mapping_id, m.question_id, m.run_id, r.run_label, r.model, m.is_active, l.role, l.association, l.position, l.target_kind,
+       l.micro_id, l.discovery_key, l.group_pk, l.proposal_pk, p.proposal_id, coalesce(l.group_pk, p.group_pk) as discovery_group_pk, g.run_id as discovery_run_id,
+       l.target_batch_group, l.resolved_micro_id, l.resolved_via, l.state, l.state_reason, l.source,
+       coalesce(l.resolved_micro_id, l.micro_id, g.result_micro_id, g.existing_match_micro_id,
+                case when l.group_pk is not null then 'g' || l.group_pk end, 'p' || l.proposal_pk) as ident,
+       coalesce(rm.name, tm.name,
+                case when coalesce(g.review_edits, '{}') ? 'name' then g.review_edits ->> 'name'
+                     when nullif(btrim(g.final ->> 'name'), '') is not null then g.final ->> 'name' else g.chosen ->> 'name' end, p.title) as target_name,
+       coalesce(rm.type, tm.type, case when coalesce(g.review_edits, '{}') ? 'type' then g.review_edits ->> 'type' else g.chosen ->> 'type' end, p.type) as target_type,
+       coalesce(rm.concept_id, tm.concept_id, g.concept_id, p.home_concept_id) as target_concept_id,
+       tc.name as target_concept_name,
+       coalesce(rm.status, tm.status, g.status, 'proposal') as target_status
+  from cms.cms_question_mapping_links l
+  join cms.cms_question_mappings m on m.mapping_id = l.mapping_id
+  join cms.cms_mapping_runs r on r.run_id = m.run_id
+  left join cms.cms_mapping_proposals p on p.proposal_pk = l.proposal_pk
+  left join cms.cms_discovery_groups g on g.group_pk = coalesce(l.group_pk, p.group_pk)
+  left join cms.cms_micro_concepts tm on tm.micro_id = l.micro_id
+  left join cms.cms_micro_concepts rm on rm.micro_id = l.resolved_micro_id
+  left join cms.cms_concepts tc on tc.concept_id = coalesce(rm.concept_id, tm.concept_id, g.concept_id, p.home_concept_id)
+ where l.removed_at is null;
+grant select on cms.cms_mapping_link_rows to authenticated;
+
+-- ---------------------------------------------------------------- one row per mapped question: Claude vs Gemini, the active mapping, review lists
+create view cms.cms_mapping_overview with (security_invoker = true) as
+with agg as (
+  select lr.mapping_id,
+         max(lr.ident) filter (where lr.role = 'primary') as p_ident,
+         max(lr.target_name) filter (where lr.role = 'primary') as p_name,
+         max(lr.target_type) filter (where lr.role = 'primary') as p_type,
+         max(lr.target_concept_id) filter (where lr.role = 'primary') as p_concept,
+         max(lr.association) filter (where lr.role = 'primary') as p_assoc,
+         max(lr.target_kind) filter (where lr.role = 'primary') as p_kind,
+         coalesce(array_agg(distinct lr.ident) filter (where lr.role = 'secondary'), '{}') as sec,
+         count(*) filter (where lr.role = 'secondary')::int as n_sec,
+         count(*) filter (where lr.association = 'high')::int as n_high,
+         count(*) filter (where lr.state = 'review')::int as n_review,
+         count(*) filter (where lr.state = 'staged')::int as n_staged,
+         count(*) filter (where lr.state = 'resolved')::int as n_resolved,
+         coalesce(bool_or(lr.resolved_via = 'existing'), false) as via_existing,
+         coalesce(array_agg(distinct lr.target_batch_group) filter (where lr.target_batch_group is not null), '{}') as groups
+    from cms.cms_mapping_link_rows lr group by lr.mapping_id),
+mm as (
+  select distinct on (m.question_id, r.model) m.mapping_id, m.question_id, m.batch_group, m.original_concept_id, m.decision, m.move_kind, m.via_dedupe,
+         m.new_concept_id, m.confidence, m.reason, m.is_active, m.review_status, m.flags, m.reviewed_at, r.model, r.run_label,
+         a.p_ident, a.p_name, a.p_type, a.p_concept, a.p_assoc, a.p_kind, coalesce(a.sec, '{}') as sec, coalesce(a.n_sec, 0) as n_sec, coalesce(a.n_high, 0) as n_high,
+         coalesce(a.n_review, 0) as n_review, coalesce(a.n_staged, 0) as n_staged, coalesce(a.n_resolved, 0) as n_resolved, coalesce(a.via_existing, false) as via_existing,
+         coalesce(a.groups, '{}') as groups
+    from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id left join agg a on a.mapping_id = m.mapping_id
+   order by m.question_id, r.model, r.run_id desc),
+qq as (select distinct question_id from cms.cms_question_mappings)
+select q.question_id, q.class, cv.image_status, cv.image_status is not null as has_picture, left(cv.text, 240) as stem, bk.book,
+       coalesce(c.batch_group, g.batch_group) as batch_group, coalesce(c.original_concept_id, g.original_concept_id) as concept_id, oc.name as concept_name,
+       c.mapping_id as c_mapping_id, c.run_label as c_run, c.decision as c_decision, c.move_kind as c_move_kind, c.confidence as c_confidence, c.reason as c_reason,
+       c.p_ident as c_primary, c.p_name as c_primary_name, c.p_type as c_primary_type, c.p_concept as c_primary_concept, c.p_assoc as c_primary_assoc, c.n_sec as c_n_secondary,
+       g.mapping_id as g_mapping_id, g.run_label as g_run, g.decision as g_decision, g.move_kind as g_move_kind, g.confidence as g_confidence, g.reason as g_reason,
+       g.p_ident as g_primary, g.p_name as g_primary_name, g.p_type as g_primary_type, g.p_concept as g_primary_concept, g.p_assoc as g_primary_assoc, g.n_sec as g_n_secondary,
+       case when c.p_ident is null or g.p_ident is null then 'none' when c.p_ident = g.p_ident then 'same_micro'
+            when c.p_concept = g.p_concept then 'same_concept' else 'different_concept' end as match_primary,
+       (select count(*) from unnest(coalesce(c.sec, '{}')) x where x = any (coalesce(g.sec, '{}')))::int as sec_common,
+       (select count(distinct x) from unnest(coalesce(c.sec, '{}') || coalesce(g.sec, '{}')) x)::int as sec_total,
+       exists (select 1 from unnest(coalesce(c.groups, '{}') || coalesce(g.groups, '{}')) x where x is distinct from coalesce(c.batch_group, g.batch_group)) as other_group,
+       a.model as active_model, a.run_label as active_run, a.mapping_id as active_mapping_id, a.decision, a.move_kind, a.confidence,
+       coalesce(a.review_status, 'to_review') as review_status, a.reviewed_at, coalesce(a.flags, '[]') as flags,
+       a.p_type as active_primary_type, coalesce(a.n_sec, 0) as n_secondary, coalesce(a.n_high, 0) >= 2 as multi_skill,
+       coalesce(a.n_review, 0) as n_review_links, coalesce(a.n_staged, 0) as n_staged_links, coalesce(a.n_resolved, 0) as n_resolved_links,
+       coalesce(a.via_existing, false) as via_existing
+  from qq
+  join cms.cms_questions q on q.question_id = qq.question_id
+  left join cms.cms_question_versions cv on cv.question_id = q.question_id and cv.version_no = q.current_version
+  left join mm c on c.question_id = q.question_id and c.model = 'claude'
+  left join mm g on g.question_id = q.question_id and g.model = 'gemini'
+  left join mm a on a.question_id = q.question_id and a.is_active
+  left join cms.cms_concepts oc on oc.concept_id = coalesce(c.original_concept_id, g.original_concept_id)
+  left join lateral (select string_agg(distinct s.publisher, ' + ' order by s.publisher) as book
+                       from cms.cms_version_source_refs sr join cms.cms_source_items i on i.ref_id = sr.ref_id join cms.cms_sources s on s.source_id = i.source_id
+                      where sr.version_id = cv.version_id) bk on true;
+grant select on cms.cms_mapping_overview to authenticated;
+
+-- ---------------------------------------------------------------- screen action: accept a run's mapping / needs another look (one or many questions)
+-- p_items = [{question_id, action: 'accept' | 'look', run: <run label> (accept: required; look: default the active mapping)}]
+-- Accept: that run's mapping becomes the question's active one and is marked accepted. Never touches the question.
+create function cms.cms_mapping_decide(p_items jsonb, p_note text)
+  returns jsonb
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  uid uuid := cms.cms_current_uid();
+  it jsonb;
+  mp record;
+  prev text;
+  v_note text := nullif(btrim(p_note), '');
+  n_acc int := 0;
+  n_look int := 0;
+  n_same int := 0;
+begin
+  if not cms.cms_is_admin(uid) then
+    raise exception 'Only the CMS admin can review mappings.' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then raise exception 'Say which questions to decide.'; end if;
+  for it in select * from jsonb_array_elements(p_items) loop
+    if it ->> 'action' not in ('accept', 'look') then raise exception 'Unknown mapping decision "%".', it ->> 'action'; end if;
+    if it ->> 'action' = 'accept' or nullif(it ->> 'run', '') is not null then
+      select m.*, r.run_label into mp from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id
+       where m.question_id = it ->> 'question_id' and r.run_label = it ->> 'run' for update of m;
+      if not found then raise exception '% is not mapped in run %.', it ->> 'question_id', coalesce(it ->> 'run', '?'); end if;
+    else
+      select m.*, r.run_label into mp from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id
+       where m.question_id = it ->> 'question_id' and m.is_active for update of m;
+      if not found then raise exception '% has no active mapping.', it ->> 'question_id'; end if;
+    end if;
+    select r.run_label into prev from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id
+     where m.question_id = mp.question_id and m.is_active;
+    if it ->> 'action' = 'accept' then
+      if not exists (select 1 from cms.cms_question_mapping_links l where l.mapping_id = mp.mapping_id and l.removed_at is null and l.role = 'primary') then
+        raise exception '% has no primary micro-concept in run % (low confidence): edit it to choose one.', mp.question_id, mp.run_label;
+      end if;
+      if mp.is_active and mp.review_status = 'accepted' then n_same := n_same + 1; continue; end if;
+      update cms.cms_question_mappings set is_active = false where question_id = mp.question_id and is_active and mapping_id <> mp.mapping_id;
+      update cms.cms_question_mappings set is_active = true, review_status = 'accepted', reviewed_by = uid, reviewed_at = now(), review_note = coalesce(v_note, review_note)
+       where mapping_id = mp.mapping_id;
+      n_acc := n_acc + 1;
+    else
+      if mp.review_status = 'needs_another_look' and v_note is null then n_same := n_same + 1; continue; end if;
+      update cms.cms_question_mappings set review_status = 'needs_another_look', reviewed_by = uid, reviewed_at = now(), review_note = coalesce(v_note, review_note)
+       where mapping_id = mp.mapping_id;
+      n_look := n_look + 1;
+    end if;
+    insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_user, by_label)
+      values ('mapping', 'cms_question_mappings', mp.run_label || ' · ' || mp.question_id, 'mapping_review',
+              coalesce(v_note, case when it ->> 'action' = 'accept' then 'accepted ' || mp.run_label else 'needs another look' end),
+              jsonb_build_object('mapping_id', mp.mapping_id, 'decision', it ->> 'action',
+                                 'review_status', jsonb_build_object('before', mp.review_status, 'after', case when it ->> 'action' = 'accept' then 'accepted' else 'needs_another_look' end),
+                                 'active', jsonb_build_object('before', prev, 'after', case when it ->> 'action' = 'accept' then mp.run_label else prev end)),
+              uid, 'Sambit');
+  end loop;
+  return jsonb_build_object('accepted', n_acc, 'needs_another_look', n_look, 'unchanged', n_same);
+end;
+$$;
+revoke execute on function cms.cms_mapping_decide(jsonb, text) from public, anon, cms_reader;
+grant execute on function cms.cms_mapping_decide(jsonb, text) to authenticated;
+
+-- ---------------------------------------------------------------- screen action: edit a mapping's links (primary, secondaries, ratings)
+-- p_links = [{role: 'primary'|'secondary', association, target: {kind: 'micro', micro_id} | {kind: 'discovery_group', group_pk} | {kind: 'proposal', proposal_pk}}]
+-- in order (secondaries keep the given order). Exactly one primary. The mapping (p_run_label, default the active one) becomes the
+-- question's active mapping, review status "changed". Links no longer wanted are marked removed (never deleted); a link kept
+-- with another rating is updated; new links are "reviewer" links, staged / resolved / review by the same rule as the loader.
+-- If the question has a newer version, the mapping moves to it (the reviewer saw the current question) and every link is re-checked.
+-- Never touches the question. One audit row with the links before → after.
+create function cms.cms_mapping_edit(p_question_id text, p_run_label text, p_links jsonb, p_note text)
+  returns jsonb
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  uid uuid := cms.cms_current_uid();
+  mp record;
+  cur int;
+  bumped boolean := false;
+  before jsonb;
+  after jsonb;
+  d jsonb;
+  i int := 0;
+  n_sec int := 0;
+  v_kind text;
+  v_micro text;
+  v_group bigint;
+  v_prop bigint;
+  v_key text;
+  v_hash text;
+  v_bg smallint;
+  ex record;
+  s record;
+  l record;
+  t cms.cms_mapping_targets;
+  pr cms.cms_mapping_proposals;
+begin
+  if not cms.cms_is_admin(uid) then
+    raise exception 'Only the CMS admin can edit mappings.' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_links) <> 'array' then raise exception 'The links must be a list.'; end if;
+  if (select count(*) from jsonb_array_elements(p_links) x where x ->> 'role' = 'primary') <> 1 then
+    raise exception 'A mapping needs exactly one primary micro-concept.';
+  end if;
+  if (select count(distinct (x -> 'target' ->> 'kind') || ':' || coalesce(x -> 'target' ->> 'micro_id', x -> 'target' ->> 'group_pk', x -> 'target' ->> 'proposal_pk'))
+        from jsonb_array_elements(p_links) x) <> jsonb_array_length(p_links) then
+    raise exception 'A micro-concept can be listed only once in a mapping.';
+  end if;
+  if nullif(btrim(p_run_label), '') is not null then
+    select m.*, r.run_label into mp from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id
+     where m.question_id = p_question_id and r.run_label = p_run_label for update of m;
+  else
+    select m.*, r.run_label into mp from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id
+     where m.question_id = p_question_id and m.is_active for update of m;
+  end if;
+  if not found then raise exception '% has no mapping to edit%.', p_question_id, coalesce(' in run ' || p_run_label, ''); end if;
+  select current_version into cur from cms.cms_questions where question_id = p_question_id;
+  if cur is distinct from mp.question_version then
+    update cms.cms_question_mappings set question_version = cur where mapping_id = mp.mapping_id;
+    bumped := true;
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('role', role, 'association', association, 'target', coalesce(micro_id, discovery_key, 'proposal ' || proposal_pk)) order by position), '[]')
+    into before from cms.cms_question_mapping_links where mapping_id = mp.mapping_id and removed_at is null;
+  -- the old primary goes first when the primary changes (one live primary, always at position 0)
+  update cms.cms_question_mapping_links k set removed_at = now(), removed_by = uid
+   from (select x -> 'target' as tg from jsonb_array_elements(p_links) x where x ->> 'role' = 'primary') np
+   where k.mapping_id = mp.mapping_id and k.removed_at is null and k.role = 'primary'
+     and not (k.target_kind = np.tg ->> 'kind'
+              and k.micro_id is not distinct from np.tg ->> 'micro_id'
+              and k.group_pk is not distinct from (np.tg ->> 'group_pk')::bigint
+              and k.proposal_pk is not distinct from (np.tg ->> 'proposal_pk')::bigint);
+  -- secondaries out of the way of the position index while reordering
+  update cms.cms_question_mapping_links set position = position + 1000 where mapping_id = mp.mapping_id and removed_at is null and role = 'secondary';
+  for d in select x from jsonb_array_elements(p_links) with ordinality e(x, ord) order by (x ->> 'role') <> 'primary', ord loop
+    v_kind := d -> 'target' ->> 'kind'; v_micro := null; v_group := null; v_prop := null; v_key := null; v_hash := null;
+    if d ->> 'association' not in ('high', 'medium', 'low') or d ->> 'association' is null then raise exception 'Each link needs a rating: high, medium or low.'; end if;
+    if d ->> 'role' not in ('primary', 'secondary') then raise exception 'Unknown role "%".', d ->> 'role'; end if;
+    if v_kind = 'micro' then
+      v_micro := d -> 'target' ->> 'micro_id';
+      select * into t from cms.cms_mapping_targets x where x.target_kind = 'micro' and x.key = v_micro;
+      if not found then raise exception 'Micro-concept % does not exist.', v_micro; end if;
+      if t.status = 'retired' then raise exception '% is retired.', v_micro; end if;
+      v_hash := t.text_hash;
+    elsif v_kind = 'discovery_group' then
+      v_group := (d -> 'target' ->> 'group_pk')::bigint;
+      select * into t from cms.cms_mapping_targets x where x.target_kind = 'discovery_group' and x.group_pk = v_group;
+      if not found then raise exception 'Discovery group % does not exist.', v_group; end if;
+      if t.status = 'rejected' then raise exception 'Discovery group % is rejected.', t.key; end if;
+      v_key := t.key; v_hash := t.text_hash;
+    elsif v_kind = 'proposal' then
+      v_prop := (d -> 'target' ->> 'proposal_pk')::bigint;
+      select * into pr from cms.cms_mapping_proposals x where x.proposal_pk = v_prop;
+      if not found then raise exception 'Proposal % does not exist.', v_prop; end if;
+      v_hash := left(encode(sha256(convert_to(pr.title || E'\n' || pr.statement, 'UTF8')), 'hex'), 16);
+    else
+      raise exception 'Unknown target kind "%".', v_kind;
+    end if;
+    i := case when d ->> 'role' = 'primary' then 0 else n_sec + 1 end;
+    if d ->> 'role' = 'secondary' then n_sec := n_sec + 1; end if;
+    select * into ex from cms.cms_question_mapping_links k
+     where k.mapping_id = mp.mapping_id and k.removed_at is null and k.role = d ->> 'role' and k.target_kind = v_kind
+       and k.micro_id is not distinct from v_micro and k.group_pk is not distinct from v_group and k.proposal_pk is not distinct from v_prop
+       and (k.position >= 1000 or k.role = 'primary');
+    if found then
+      update cms.cms_question_mapping_links set association = d ->> 'association', position = i where link_id = ex.link_id;
+    else
+      -- the same target in another role (or listed twice): the old one goes first
+      update cms.cms_question_mapping_links k set removed_at = now(), removed_by = uid
+       where k.mapping_id = mp.mapping_id and k.removed_at is null and k.target_kind = v_kind
+         and k.micro_id is not distinct from v_micro and k.group_pk is not distinct from v_group and k.proposal_pk is not distinct from v_prop;
+      select k.target_batch_group into v_bg from cms.cms_question_mapping_links k
+       where k.target_batch_group is not null and (k.micro_id = v_micro or k.group_pk = v_group) limit 1;
+      select * into s from cms.cms_mapping_link_state(v_kind, v_micro, v_group, v_key, v_hash, v_prop, p_question_id, cur);
+      insert into cms.cms_question_mapping_links (mapping_id, role, association, position, target_kind, micro_id, discovery_key, key_hash, group_pk, proposal_pk,
+                                                  target_batch_group, resolved_micro_id, resolved_via, state, state_reason, source)
+        values (mp.mapping_id, d ->> 'role', d ->> 'association', i, v_kind, v_micro, v_key, v_hash, v_group, v_prop, v_bg,
+                s.resolved_micro_id, s.via, s.state, s.reason, 'reviewer');
+    end if;
+  end loop;
+  -- links not in the list: removed
+  update cms.cms_question_mapping_links set removed_at = now(), removed_by = uid where mapping_id = mp.mapping_id and removed_at is null and position >= 1000;
+  -- a newer question version: every kept link is checked again
+  if bumped then
+    for l in select * from cms.cms_question_mapping_links where mapping_id = mp.mapping_id and removed_at is null loop
+      select * into s from cms.cms_mapping_link_state(l.target_kind, l.micro_id, l.group_pk, l.discovery_key, l.key_hash, l.proposal_pk, p_question_id, cur);
+      update cms.cms_question_mapping_links set state = s.state, state_reason = s.reason, resolved_micro_id = s.resolved_micro_id, resolved_via = s.via, state_at = now()
+       where link_id = l.link_id and (state, resolved_micro_id) is distinct from (s.state, s.resolved_micro_id);
+    end loop;
+  end if;
+  update cms.cms_question_mappings set is_active = false where question_id = p_question_id and is_active and mapping_id <> mp.mapping_id;
+  update cms.cms_question_mappings set is_active = true, review_status = 'changed', reviewed_by = uid, reviewed_at = now(),
+         review_note = coalesce(nullif(btrim(p_note), ''), review_note)
+   where mapping_id = mp.mapping_id;
+  select coalesce(jsonb_agg(jsonb_build_object('role', role, 'association', association, 'target', coalesce(micro_id, discovery_key, 'proposal ' || proposal_pk), 'state', state)
+                            order by position), '[]')
+    into after from cms.cms_question_mapping_links where mapping_id = mp.mapping_id and removed_at is null;
+  insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_user, by_label)
+    values ('mapping', 'cms_question_mappings', mp.run_label || ' · ' || p_question_id, 'mapping_edit', coalesce(nullif(btrim(p_note), ''), 'links edited'),
+            jsonb_build_object('mapping_id', mp.mapping_id, 'links', jsonb_build_object('before', before, 'after', after),
+                               'review_status', jsonb_build_object('before', mp.review_status, 'after', 'changed'),
+                               'question_version', case when bumped then jsonb_build_object('before', mp.question_version, 'after', cur) end),
+            uid, 'Sambit');
+  return jsonb_build_object('mapping_id', mp.mapping_id, 'run', mp.run_label, 'links', after, 'version_moved', bumped);
+end;
+$$;
+revoke execute on function cms.cms_mapping_edit(text, text, jsonb, text) from public, anon, cms_reader;
+grant execute on function cms.cms_mapping_edit(text, text, jsonb, text) to authenticated;

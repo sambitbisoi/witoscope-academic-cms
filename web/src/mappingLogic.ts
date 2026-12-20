@@ -1,0 +1,178 @@
+// Mapping tab (0081 Part B, Sambit 20 Dec 2026): pure logic for the question → micro-concept mapping review.
+// One row per mapped question from cms_mapping_overview: Claude's and Gemini's mapping side by side, and the active one.
+
+export interface MapRow {
+  question_id: string; class: number; image_status: string | null; has_picture: boolean; stem: string | null; book: string | null;
+  batch_group: number | null; concept_id: string | null; concept_name: string | null;
+  c_mapping_id: number | null; c_run: string | null; c_decision: string | null; c_move_kind: string | null; c_confidence: string | null; c_reason: string | null;
+  c_primary: string | null; c_primary_name: string | null; c_primary_type: string | null; c_primary_concept: string | null; c_primary_assoc: string | null; c_n_secondary: number | null;
+  g_mapping_id: number | null; g_run: string | null; g_decision: string | null; g_move_kind: string | null; g_confidence: string | null; g_reason: string | null;
+  g_primary: string | null; g_primary_name: string | null; g_primary_type: string | null; g_primary_concept: string | null; g_primary_assoc: string | null; g_n_secondary: number | null;
+  match_primary: 'none' | 'same_micro' | 'same_concept' | 'different_concept';
+  sec_common: number; sec_total: number; other_group: boolean;
+  active_model: 'claude' | 'gemini' | null; active_run: string | null; active_mapping_id: number | null;
+  decision: string | null; move_kind: string | null; confidence: string | null; review_status: string; reviewed_at: string | null; flags: string[];
+  active_primary_type: string | null; n_secondary: number; multi_skill: boolean; n_review_links: number; n_staged_links: number; n_resolved_links: number; via_existing: boolean;
+}
+
+export interface LinkRow {
+  link_id: number; mapping_id: number; question_id: string; run_id: number; run_label: string; model: 'claude' | 'gemini'; is_active: boolean;
+  role: 'primary' | 'secondary'; association: 'high' | 'medium' | 'low'; position: number; target_kind: 'micro' | 'discovery_group' | 'proposal';
+  micro_id: string | null; discovery_key: string | null; group_pk: number | null; proposal_pk: number | null; proposal_id: string | null;
+  discovery_group_pk: number | null; discovery_run_id: string | null; target_batch_group: number | null; resolved_micro_id: string | null;
+  resolved_via: 'direct' | 'existing' | null; state: 'staged' | 'resolved' | 'review'; state_reason: string | null; source: 'model' | 'reviewer';
+  ident: string; target_name: string | null; target_type: string | null; target_concept_id: string | null; target_concept_name: string | null; target_status: string | null;
+}
+
+export const DECISION_LABEL: Record<string, string> = { own_concept: 'Own concept', moved: 'Moved to another concept', new_skill: 'New skill proposed', low_confidence: 'Low confidence' };
+export const MOVE_LABEL: Record<string, string> = { existing_secondary_concept: 'to an existing secondary concept', within_group: 'within the batch group', another_group: 'to another batch group' };
+export const REVIEW_LABEL: Record<string, string> = { to_review: 'To review', accepted: 'Accepted', changed: 'Changed', needs_another_look: 'Needs another look' };
+export const STATE_LABEL: Record<string, string> = { staged: 'Waiting for Discovery', resolved: 'Linked', review: 'To review' };
+export const MATCH_LABEL: Record<MapRow['match_primary'], string> = {
+  same_micro: 'Same micro-concept', same_concept: 'Same concept', different_concept: 'Different concept', none: 'No primary',
+};
+
+/** Ready-made lists (shown with counts). All but "models differ" and "other group" read the active mapping. */
+export const LISTS = [
+  ['moved', 'Moved to another concept'],
+  ['new_skill', 'New skill proposed'],
+  ['low', 'Low confidence'],
+  ['differ', 'Models differ'],
+  ['other_group', 'Concept from another batch group'],
+  ['base', 'Base skill as primary'],
+  ['via_existing', 'Via existing (light check)'],
+  ['links_review', 'Links to review'],
+  ['look', 'Needs another look'],
+] as const;
+export type ListKey = (typeof LISTS)[number][0];
+
+export function inList(r: MapRow, l: ListKey): boolean {
+  switch (l) {
+    case 'moved': return r.decision === 'moved';
+    case 'new_skill': return r.decision === 'new_skill';
+    case 'low': return r.decision === 'low_confidence' || r.confidence === 'low';
+    case 'differ': return !!r.c_mapping_id && !!r.g_mapping_id && r.match_primary !== 'same_micro';
+    case 'other_group': return r.other_group;
+    case 'base': return r.active_primary_type === 'base_skill';
+    case 'via_existing': return r.via_existing;
+    case 'links_review': return r.n_review_links > 0;
+    case 'look': return r.review_status === 'needs_another_look';
+  }
+}
+
+export interface MapFilters {
+  list: ListKey | null; group: string; concept: string; cls: string; book: string; pic: '' | 'yes' | 'no'; status: string; q: string;
+}
+export const NO_FILTERS: MapFilters = { list: null, group: '', concept: '', cls: '', book: '', pic: '', status: '', q: '' };
+
+export interface MapRoute extends MapFilters { sel: string | null }
+
+const LIST_KEYS = LISTS.map((x) => x[0]) as string[];
+export function parseMapRoute(qs: URLSearchParams): MapRoute {
+  const ok = (x: string | null, re: RegExp) => (x && re.test(x) ? x : '');
+  const list = qs.get('list');
+  const pic = qs.get('pic');
+  return {
+    list: list && LIST_KEYS.includes(list) ? (list as ListKey) : null,
+    group: ok(qs.get('group'), /^[0-9]{1,3}$/), concept: ok(qs.get('concept'), /^[A-Za-z0-9-]{2,40}$/), cls: ok(qs.get('cls'), /^[1-6]$/),
+    book: ok(qs.get('book'), /^[A-Za-z0-9 +&.-]{1,40}$/), pic: pic === 'yes' || pic === 'no' ? pic : '',
+    status: ok(qs.get('status'), /^(to_review|accepted|changed|needs_another_look)$/), q: (qs.get('q') ?? '').slice(0, 80),
+    sel: ok(qs.get('sel'), /^[A-Za-z0-9-]{2,40}$/) || null,
+  };
+}
+export function mapHash(r: Partial<MapRoute>): string {
+  const p = new URLSearchParams();
+  if (r.list) p.set('list', r.list);
+  for (const k of ['group', 'concept', 'cls', 'book', 'pic', 'status', 'q'] as const) if (r[k]) p.set(k, String(r[k]));
+  if (r.sel) p.set('sel', r.sel);
+  const s = p.toString();
+  return `#/micro-concepts/mapping${s ? `?${s}` : ''}`;
+}
+
+/** Filters except the ready-made list (so list counts show what each list holds under the other filters). */
+export function matchesFilters(r: MapRow, f: MapFilters): boolean {
+  if (f.group && String(r.batch_group ?? '') !== f.group) return false;
+  if (f.concept && r.concept_id !== f.concept && r.c_primary_concept !== f.concept && r.g_primary_concept !== f.concept) return false;
+  if (f.cls && String(r.class) !== f.cls) return false;
+  if (f.book && !(r.book ?? '').split(' + ').includes(f.book)) return false;
+  if (f.pic === 'yes' && !r.has_picture) return false;
+  if (f.pic === 'no' && r.has_picture) return false;
+  if (f.status && r.review_status !== f.status) return false;
+  const t = f.q.trim().toLowerCase();
+  if (t && !r.question_id.toLowerCase().includes(t) && !(r.stem ?? '').toLowerCase().includes(t)
+    && !(r.c_primary_name ?? '').toLowerCase().includes(t) && !(r.g_primary_name ?? '').toLowerCase().includes(t)
+    && !(r.c_primary ?? '').toLowerCase().includes(t) && !(r.g_primary ?? '').toLowerCase().includes(t)) return false;
+  return true;
+}
+
+export function filterRows(rows: MapRow[], f: MapFilters): MapRow[] {
+  return rows.filter((r) => matchesFilters(r, f) && (!f.list || inList(r, f.list)));
+}
+
+export function listCounts(rows: MapRow[], f: MapFilters): Record<ListKey, number> {
+  const out = Object.fromEntries(LISTS.map(([k]) => [k, 0])) as Record<ListKey, number>;
+  for (const r of rows) if (matchesFilters(r, f)) for (const [k] of LISTS) if (inList(r, k)) out[k]++;
+  return out;
+}
+
+/** "2 of 3 (67%)": distinct secondary micro-skills both models chose, of all distinct ones either chose. */
+export function secondaryLabel(common: number, total: number): string {
+  if (!total) return 'none';
+  return `${common} of ${total} (${Math.round((100 * common) / total)}%)`;
+}
+
+export const matchClass = (m: MapRow['match_primary']) =>
+  m === 'same_micro' ? 'mm-green' : m === 'same_concept' ? 'mm-yellow' : m === 'different_concept' ? 'mm-orange' : 'mm-grey';
+
+/** The values a filter select offers, from the loaded rows. */
+export function filterOptions(rows: MapRow[]) {
+  const groups = [...new Set(rows.map((r) => r.batch_group).filter((x): x is number => x != null))].sort((a, b) => a - b);
+  const books = [...new Set(rows.flatMap((r) => (r.book ?? '').split(' + ').filter(Boolean)))].sort();
+  const classes = [...new Set(rows.map((r) => r.class))].sort((a, b) => a - b);
+  const concepts = new Map<string, string>();
+  for (const r of rows) if (r.concept_id) concepts.set(r.concept_id, r.concept_name ?? r.concept_id);
+  return { groups, books, classes, concepts: [...concepts].sort((a, b) => a[1].localeCompare(b[1])) };
+}
+
+// ---------------------------------------------------------------- editing a mapping
+export type TargetRef = { kind: 'micro'; micro_id: string } | { kind: 'discovery_group'; group_pk: number } | { kind: 'proposal'; proposal_pk: number };
+export interface EditLink { role: 'primary' | 'secondary'; association: 'high' | 'medium' | 'low'; target: TargetRef; label: string; concept: string | null }
+
+export const targetOf = (l: LinkRow): TargetRef =>
+  l.target_kind === 'micro' ? { kind: 'micro', micro_id: l.micro_id! }
+    : l.target_kind === 'discovery_group' ? { kind: 'discovery_group', group_pk: l.group_pk! } : { kind: 'proposal', proposal_pk: l.proposal_pk! };
+export const targetKey = (t: TargetRef) => (t.kind === 'micro' ? `m:${t.micro_id}` : t.kind === 'discovery_group' ? `g:${t.group_pk}` : `p:${t.proposal_pk}`);
+
+export function editFrom(links: LinkRow[]): EditLink[] {
+  return [...links].sort((a, b) => a.position - b.position)
+    .map((l) => ({ role: l.role, association: l.association, target: targetOf(l), label: l.target_name ?? l.ident, concept: l.target_concept_id }));
+}
+
+/** What is wrong with an edit before it is saved (the database checks the same). */
+export function editProblems(links: EditLink[], maxSecondary: number): string[] {
+  const out: string[] = [];
+  const nPrim = links.filter((l) => l.role === 'primary').length;
+  if (nPrim !== 1) out.push('Choose exactly one primary micro-concept.');
+  const keys = links.map((l) => targetKey(l.target));
+  if (new Set(keys).size !== keys.length) out.push('A micro-concept can be listed only once.');
+  const nSec = links.length - nPrim;
+  if (nSec > maxSecondary) out.push(`More than ${maxSecondary} secondaries (the setting); it saves, with a flag.`);
+  return out;
+}
+
+export function editPayload(links: EditLink[]) {
+  return [...links].sort((a, b) => (a.role === 'primary' ? 0 : 1) - (b.role === 'primary' ? 0 : 1))
+    .map((l) => ({ role: l.role, association: l.association, target: l.target }));
+}
+
+/** True when the edit differs from the current links (role, rating, target or order of secondaries). */
+export function editChanged(before: EditLink[], after: EditLink[]): boolean {
+  const sig = (xs: EditLink[]) => JSON.stringify(editPayload(xs));
+  return sig(before) !== sig(after);
+}
+
+export function nextInList(rows: MapRow[], sel: string | null): string | null {
+  if (!rows.length) return null;
+  const i = rows.findIndex((r) => r.question_id === sel);
+  return i < 0 ? rows[0]?.question_id ?? null : rows[i + 1]?.question_id ?? null;
+}

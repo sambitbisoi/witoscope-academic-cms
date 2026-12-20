@@ -3,7 +3,7 @@
 import { supabase } from './supabase';
 import { all } from './api';
 import { safeSearch } from './logic';
-import { SHORTFALL_OR, type CascadeResult, type MicroFilters, type MicroStats } from './microLogic';
+import { SHORTFALL_OR, type CascadeResult, type LinkCounts, type MicroFilters, type MicroStats } from './microLogic';
 
 const must = <T>(r: { data: T | null; error: { message: string } | null }): T => {
   if (r.error) throw new Error(r.error.message);
@@ -14,12 +14,24 @@ export interface MicroConceptRow { concept_id: string; name: string; class: numb
 export const microConcepts = async () =>
   all<MicroConceptRow>((a, b) => supabase.from('cms_micro_concept_concepts').select('*').order('class').order('concept_id').range(a, b));
 
+/** 0081: the combined link counts (hand + the active mapping run) of some micro-concepts. Best effort: none if the view is missing. */
+async function withLinks(ms: MicroStats[]): Promise<MicroStats[]> {
+  if (!ms.length) return ms;
+  const r = await supabase.from('cms_micro_concept_link_counts').select('*').in('micro_id', ms.map((m) => m.micro_id));
+  if (r.error) return ms;
+  const by = new Map((r.data as (LinkCounts & { micro_id: string })[]).map((x) => [x.micro_id, x]));
+  const zero: LinkCounts = { n_primary: 0, n_secondary: 0, n_primary_hand: 0, n_secondary_hand: 0, n_primary_mapping: 0, n_secondary_mapping: 0 };
+  return ms.map((m) => ({ ...m, links: by.get(m.micro_id) ?? zero }));
+}
+
 /** The micro-concepts of one concept (on expand). */
 export const microsOf = async (conceptId: string) =>
-  must<MicroStats[]>(await supabase.from('cms_micro_concept_stats').select('*').eq('concept_id', conceptId));
+  withLinks(must<MicroStats[]>(await supabase.from('cms_micro_concept_stats').select('*').eq('concept_id', conceptId)));
 
-export const microOne = async (microId: string) =>
-  must<MicroStats | null>(await supabase.from('cms_micro_concept_stats').select('*').eq('micro_id', microId).maybeSingle());
+export const microOne = async (microId: string) => {
+  const m = must<MicroStats | null>(await supabase.from('cms_micro_concept_stats').select('*').eq('micro_id', microId).maybeSingle());
+  return m ? (await withLinks([m]))[0] : null;
+};
 
 /** IDs (concept, micro-concept) that match the filters, applied in the database: only two short columns come back. */
 export async function matchingMicros(f: MicroFilters): Promise<{ concept_id: string; micro_id: string }[]> {

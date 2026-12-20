@@ -31,7 +31,9 @@ export const MAX_MICRO = 12;
 
 export interface DiscRun { run_id: string; subject: string; scope: { chapters: string[]; concepts: string[] }; models: Record<string, string | null>;
   prompt_versions: Record<string, { version: string; sha256: string }>; status: string; spend_usd: number | null; created_at: string; created_by: string;
-  superseded_by?: string | null; superseded_at?: string | null }
+  superseded_by?: string | null; superseded_at?: string | null;
+  /** 0081: 'mapping' = the proposals a mapping run made while mapping school questions to micro-concepts */
+  origin?: 'discovery' | 'mapping' }
 export interface DiscConcept { run_id: string; concept_id: string; concept_name: string; concept_class: number; n_groups: number; n_both: number; n_claude_only: number;
   n_gemini_only: number; n_pending: number; n_existing_match: number; n_possible_match: number; n_traps: number; n_traps_pending: number; n_micro_in_cms: number; review_notes: string[];
   n_dup?: number; n_traps_dup?: number;

@@ -11,7 +11,7 @@ import { STATUS_LABEL } from './logic';
 import { flagQuestion, linksOfQuestion, matchingMicros, microConcepts, microMisconceptions, microOne, microQuestions, microsOf, setMicroStatus,
   type LinkedMisconception, type MicroConceptRow, type MicroQuestion } from './microApi';
 import { anyMicroFilter, BAND_MIN, BANDS, cascadeSummary, gaps, MICRO_STATUS_LABEL, microHash, microMatches, NO_MICRO_FILTERS, shortSkipReason, sortMicros,
-  TOTAL_MAX, TOTAL_MIN, TYPE_LABEL, type CascadeResult, type MicroFilters, type MicroSel, type MicroStats } from './microLogic';
+  TOTAL_MAX, TOTAL_MIN, TYPE_LABEL, linkCountText, type CascadeResult, type MicroFilters, type MicroSel, type MicroStats } from './microLogic';
 
 const go = (s: MicroSel) => { location.hash = microHash(s); };
 
@@ -176,7 +176,7 @@ function MicroRow({ m, isOpen, selected, onToggle, onSelect, questions, selQ, on
             {m.n_flagged > 0 && <span className="tag flag-tag" title="Flagged questions are skipped when the micro-concept is approved">⚑ {m.n_flagged} flagged</span>}
             <Id>{m.micro_id}</Id></div>
           <div className="micro-statement">{m.statement ?? <span className="muted">No statement</span>}</div>
-          <div className="micro-meta small"><span>{m.n_primary} primary · {m.n_secondary} secondary{m.status === 'active' || m.n_primary_approved ? ` · ${m.n_primary_approved} approved` : ''}</span> <GapStrip m={m} /></div>
+          <div className="micro-meta small"><span>{linkCountText(m).main}{m.status === 'active' || m.n_primary_approved ? ` · ${m.n_primary_approved} approved` : ''}</span>{linkCountText(m).split && <span className="muted"> ({linkCountText(m).split})</span>} <GapStrip m={m} /></div>
         </div>
       </div>
       {isOpen && (
@@ -245,7 +245,7 @@ function MicroPane({ id, onDone }: { id: string; onDone: (r: CascadeResult) => v
         <dt>Failure</dt><dd>{m.failure_description ?? <span className="muted">—</span>}</dd>
         <dt>Origin</dt><dd>{m.origin ?? <span className="muted">—</span>}</dd>
         <dt>Notes</dt><dd>{m.notes ?? <span className="muted">—</span>}</dd>
-        <dt>Questions</dt><dd>{m.n_primary} primary · {m.n_secondary} secondary · {m.n_primary_approved} approved</dd>
+        <dt>Questions</dt><dd>{linkCountText(m).main} · {m.n_primary_approved} approved{linkCountText(m).split && <span className="muted"> ({linkCountText(m).split})</span>}</dd>
         <dt>Gap strip</dt><dd><GapStrip m={m} /></dd>
         {m.local_ref && <><dt>Workbook ref</dt><dd className="mono">{m.local_ref}</dd></>}
       </dl>

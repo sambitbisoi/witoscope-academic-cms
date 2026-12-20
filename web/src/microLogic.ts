@@ -12,6 +12,18 @@ export interface MicroStats {
   approved_at: string | null; concept_name: string; concept_class: number; subject: string;
   n_primary: number; n_secondary: number; n_simple: number; n_medium: number; n_complex: number; n_achiever: number; n_band_total: number;
   n_flagged: number; n_cross: number; n_primary_approved: number; n_misconceptions: number;
+  /** 0081: questions linked, Fractions hand links + the active mapping run's resolved links (cms_micro_concept_link_counts) */
+  links?: LinkCounts;
+}
+export interface LinkCounts { n_primary: number; n_secondary: number; n_primary_hand: number; n_secondary_hand: number; n_primary_mapping: number; n_secondary_mapping: number }
+
+/** "12 primary · 30 secondary", with the source split when the mapping adds any. */
+export function linkCountText(m: Pick<MicroStats, 'n_primary' | 'n_secondary' | 'links'>): { main: string; split: string | null } {
+  const l = m.links;
+  if (!l) return { main: `${m.n_primary} primary · ${m.n_secondary} secondary`, split: null };
+  const split = l.n_primary_mapping || l.n_secondary_mapping
+    ? `hand ${l.n_primary_hand} + ${l.n_secondary_hand} · mapping ${l.n_primary_mapping} + ${l.n_secondary_mapping}` : null;
+  return { main: `${l.n_primary} primary · ${l.n_secondary} secondary`, split };
 }
 
 export const TYPE_LABEL: Record<string, string> = {

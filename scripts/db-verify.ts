@@ -92,7 +92,7 @@ try {
     'cms_image_save_media', 'cms_image_queue', 'cms_image_cancel', 'cms_image_decide', 'cms_image_approve', 'cms_image_reject', 'cms_image_panel', 'cms_image_restore',
     'cms_image_worker_beat', 'cms_image_claim', 'cms_image_record', 'cms_image_job_fail',  // 0078 (images phase 1)
     'cms_image_seed',  // 0080 (geometric pictures by script)
-    'cms_mapping_set_active'];  // 0081 (question → micro-concept mapping)
+    'cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit'];  // 0081 (question → micro-concept mapping; decide/edit: the Mapping tab)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -431,8 +431,8 @@ try {
                                   has_function_privilege('cms_gen_writer', p.oid, 'execute') as genw,
                                   exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as public_exec
                              from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'cms' and p.proname like 'cms\\_mapping\\_%'`;
-    const badM = mfns.filter((f) => f.public_exec || f.reader || f.genw || f.auth !== (f.proname === 'cms_mapping_set_active'));
-    check('mapping functions (0081): none for PUBLIC, cms_reader or cms_gen_writer; only cms_mapping_set_active for authenticated (loader and internals: cms_owner)',
+    const badM = mfns.filter((f) => f.public_exec || f.reader || f.genw || f.auth !== ['cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit'].includes(f.proname));
+    check('mapping functions (0081): none for PUBLIC, cms_reader or cms_gen_writer; only the screen actions (set_active, decide, edit) for authenticated (loader and internals: cms_owner)',
       mfns.length >= 6 && badM.length === 0, badM.map((f) => f.proname).join(', ') || `${mfns.length} functions`);
     const [mx] = await sql`select
         (select count(*)::int from cms.cms_question_mappings m where not (
@@ -452,10 +452,13 @@ try {
         (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and state = 'staged') as staged,
         (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and state = 'resolved') as resolved,
         (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and state = 'review') as review,
-        (select count(*)::int from cms.cms_question_mappings where flags <> '[]') as flagged`;
-    check('question mappings (0081): exactly one live primary (a low-confidence mapping may have no links); resolved links point to a live MCR; staged links only to pending groups; keys match their group; proposals sit in a mapping discovery run under their home concept',
-      mx!.bad_primary + mx!.resolved_dead + mx!.staged_decided + mx!.key_mismatch + mx!.proposal_bad_group === 0,
-      `${mx!.mappings} mappings, ${mx!.links} links (${mx!.staged} staged, ${mx!.resolved} resolved, ${mx!.review} review), ${mx!.flagged} flagged; bad: ${mx!.bad_primary} primary, `
+        (select count(*)::int from cms.cms_question_mappings where flags <> '[]') as flagged,
+        (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and resolved_via = 'existing') as via_existing,
+        (select count(*)::int from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id where m.review_status <> 'to_review'
+           and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action in ('mapping_review', 'mapping_edit') and v.target_id = r.run_label || ' · ' || m.question_id)) as unaudited`;
+    check('question mappings (0081): every review decision audited; exactly one live primary (a low-confidence mapping may have no links); resolved links point to a live MCR; staged links only to pending groups; keys match their group; proposals sit in a mapping discovery run under their home concept',
+      mx!.bad_primary + mx!.resolved_dead + mx!.staged_decided + mx!.key_mismatch + mx!.proposal_bad_group + mx!.unaudited === 0,
+      `${mx!.mappings} mappings, ${mx!.links} links (${mx!.staged} staged, ${mx!.resolved} resolved [${mx!.via_existing} via existing], ${mx!.review} review), ${mx!.flagged} flagged; bad: ${mx!.bad_primary} primary, ${mx!.unaudited} reviewed without an audit row, `
       + `${mx!.resolved_dead} resolved to a retired MCR, ${mx!.staged_decided} staged on a decided group, ${mx!.key_mismatch} key mismatches, ${mx!.proposal_bad_group} proposal groups`);
   }
 

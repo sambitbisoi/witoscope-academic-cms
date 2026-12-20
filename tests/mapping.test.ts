@@ -1,7 +1,9 @@
 // Question → micro-concept mapping (0081): the loader's plan, with the made-up fixture tests/fixtures/mapping-run.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildPlan, dryRun, type DryWorld, fileProblems, groupOf, linkState, normDecision, normMove, type PlanLink, readInput, reasonKey,
+import { buildPlan, dryRun, readModelName, type DryWorld, fileProblems, groupOf, linkState, normDecision, normMove, type PlanLink, readInput, reasonKey,
   type TargetRow, textHash } from '../scripts/lib/mapping.ts';
 
 const FIX = join(import.meta.dirname, 'fixtures/mapping-run');
@@ -30,6 +32,19 @@ describe('values from the files', () => {
 
 describe('file checks', () => {
   it('the fixture passes', () => { expect(fileProblems(inp())).toEqual([]); });
+  it('the model id comes from the run files only; the fixture has none, so it is empty', () => { expect(inp().modelName).toBeNull(); });
+  it('reads a model id from runs/<model>-G<n>/meta.json; the bare family name or two different ids give none', () => {
+    const d = mkdtempSync(join(tmpdir(), 'map-model-'));
+    try {
+      mkdirSync(join(d, 'runs/claude-G1'), { recursive: true }); mkdirSync(join(d, 'runs/claude-G2'), { recursive: true });
+      writeFileSync(join(d, 'runs/claude-G1/meta.json'), JSON.stringify({ model: 'claude' }));
+      expect(readModelName(d, 'claude')).toBeNull();
+      writeFileSync(join(d, 'runs/claude-G2/meta.json'), JSON.stringify({ model: 'claude', model_id: 'claude-sonnet-5-5' }));
+      expect(readModelName(d, 'claude')).toBe('claude-sonnet-5-5');
+      writeFileSync(join(d, 'runs/driver-claude.json'), JSON.stringify({ model_name: 'claude-opus-5-5' }));
+      expect(readModelName(d, 'claude')).toBeNull();
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
   it('stops on two primaries, a missing proposal, disagreeing records and a foreign run id', () => {
     const i = inp();
     i.links.links.push({ ...i.links.links[0]!, role: 'primary' });
@@ -101,18 +116,19 @@ describe('link state', () => {
     expect(linkState(L(), q, world({ groups: [T({ status: 'rejected' })] })).reason).toBe('discovery group rejected');
     expect(linkState(L(), q, world({ groups: [T({ run_superseded: true })] })).reason).toBe('discovery run superseded');
   });
-  it('accepted group: resolved when the MCR text is what was mapped; otherwise review (accepted as existing always differs)', () => {
+  it('accepted group: resolved when the MCR text is what was mapped, else review; accepted as existing: resolved, flagged via existing', () => {
     const m = T({ target_kind: 'micro', key: 'MCR-0500', group_pk: null, status: 'proposed', micro_id: 'MCR-0500', text_hash: 'h1' });
-    expect(linkState(L(), q, world({ groups: [T({ status: 'accepted', micro_id: 'MCR-0500' })], micros: [m] }))).toEqual({ state: 'resolved', reason: null, resolved_micro_id: 'MCR-0500' });
+    expect(linkState(L(), q, world({ groups: [T({ status: 'accepted', micro_id: 'MCR-0500' })], micros: [m] }))).toEqual({ state: 'resolved', reason: null, resolved_micro_id: 'MCR-0500', via: 'direct' });
     expect(linkState(L(), q, world({ groups: [T({ status: 'accepted', micro_id: 'MCR-0500' })], micros: [{ ...m, text_hash: 'h2' }] })).reason).toBe('group accepted as MCR-0500 with a changed text');
-    expect(linkState(L(), q, world({ groups: [T({ status: 'accepted_existing', micro_id: 'MCR-0500' })], micros: [{ ...m, text_hash: 'h2' }] })).reason)
-      .toBe('group accepted as existing MCR-0500 (text differs from what was mapped)');
+    expect(linkState(L(), q, world({ groups: [T({ status: 'accepted_existing', micro_id: 'MCR-0500' })], micros: [{ ...m, text_hash: 'h2' }] })))
+      .toEqual({ state: 'resolved', reason: null, resolved_micro_id: 'MCR-0500', via: 'existing' });
+    expect(linkState(L(), q, world({ groups: [T({ status: 'accepted_existing', micro_id: 'MCR-0500' })], micros: [{ ...m, status: 'retired' }] })).state).toBe('review');
     expect(linkState(L(), q, world({ groups: [T({ status: 'accepted', micro_id: 'MCR-0500' })], micros: [{ ...m, status: 'retired' }] })).reason).toMatch(/missing or retired/);
   });
   it('MCR target: resolved at once; retired or changed text → review', () => {
     const m = T({ target_kind: 'micro', key: 'MCR-9901', group_pk: null, status: 'proposed', micro_id: 'MCR-9901', text_hash: 'h1' });
     const l = L({ target_kind: 'micro', micro_id: 'MCR-9901', key: 'MCR-9901', group_pk: null });
-    expect(linkState(l, q, world({ micros: [m] }))).toEqual({ state: 'resolved', reason: null, resolved_micro_id: 'MCR-9901' });
+    expect(linkState(l, q, world({ micros: [m] }))).toEqual({ state: 'resolved', reason: null, resolved_micro_id: 'MCR-9901', via: 'direct' });
     expect(linkState(l, q, world({ micros: [{ ...m, status: 'retired' }] })).reason).toBe('MCR-9901 is retired');
     expect(linkState(l, q, world({ micros: [{ ...m, text_hash: 'x' }] })).reason).toBe('MCR-9901 text changed since mapping');
   });

@@ -525,7 +525,7 @@ function Reason({ label, value, set, busy, go, cancel, optional }: { label: stri
 }
 
 /** U1: our own figure image, through /api/files (a 5-minute signed link). Best effort. */
-function FigureImage({ path, alt }: { path: string; alt: string }) {
+export function FigureImage({ path, alt }: { path: string; alt: string }) {
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
