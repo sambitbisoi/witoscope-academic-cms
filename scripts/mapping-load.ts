@@ -1,6 +1,6 @@
 // npm run mapping:load — load a question → micro-concept mapping run (migration 0081; Sambit 20 Dec 2026, Part A).
 //   npm run mapping:load -- --run claude|gemini [--group G15] [--dir <folder>] [--dry-run (default) | --write [--confirm-real]]
-//                           [--active | --inactive] [--report <json>]
+//                           [--active | --inactive] [--model-name <id>] [--report <json>]
 //   --dry-run (default)  READS ONLY (works as cms_reader, in a READ ONLY transaction): checks the files, then the library keys,
 //                        their text hashes and the question versions against the database, and reports what the load would
 //                        write. Writes nothing.
@@ -9,6 +9,9 @@
 //                        --confirm-real. Add-only: a question already mapped in the run is left alone (a re-run writes nothing).
 //   --active/--inactive  default: claude active (the mapping in use), gemini inactive (a second opinion). A question that
 //                        already has an active mapping keeps it.
+//   --model-name <id>    the run's model id, set by hand (e.g. claude-sonnet-5-5); stored with model_name_source 'by_hand'.
+//                        Without it the id is read from runs/*/meta.json and the driver files ('run_files'), else left empty.
+//                        A run that exists with no id gets it (audited); a different id is refused.
 //   --group G15          only the questions whose own concept is in batch group 15 (data/concept_group.json, v4 groups).
 // Low-confidence questions are stored as "to review" with their tentative links and get no links. Each written unit's
 // counts are compared with the dry-run plan; a difference stops the run (exit 3).
@@ -17,7 +20,7 @@ import { writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { assertRole, connect, freshConnections, type Lease, takeLease, targetUrl, urlRole } from './lib/db.ts';
-import { buildPlan, type DryReport, dryRun, fileProblems, groupOf, loadWorld, type PlanQuestion, payload, readInput } from './lib/mapping.ts';
+import { buildPlan, type DryReport, dryRun, fileProblems, groupOf, loadWorld, modelIdAction, type PlanQuestion, payload, readInput } from './lib/mapping.ts';
 
 const args = process.argv.slice(2);
 const opt = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] ?? null : null);
@@ -32,11 +35,11 @@ if (args.includes('--dry-run') && write) { console.error('Give --dry-run or --wr
 if (write && !local && !confirmReal) { console.error(`Refusing to write to ${host} without --confirm-real.`); process.exit(1); }
 const active = args.includes('--active') ? true : args.includes('--inactive') ? false : model === 'claude';
 
-const inp = readInput(dir, model);
-const report: Record<string, unknown> = { target: local ? 'local' : 'REAL', mode: write ? 'write' : 'dry_run', run: inp.runLabel, group: group ? `G${group}` : 'all', dir, at: new Date().toISOString() };
+const inp = readInput(dir, model, { modelName: opt('--model-name') });
+const report: Record<string, unknown> = { target: local ? 'local' : 'REAL', mode: write ? 'write' : 'dry_run', run: inp.runLabel, model_name: inp.modelName, model_name_source: inp.modelNameSource, group: group ? `G${group}` : 'all', dir, at: new Date().toISOString() };
 const saveReport = () => { const p = opt('--report'); if (p) writeFileSync(p, JSON.stringify(report, null, 1)); };
 const problems = fileProblems(inp);
-console.log(`mapping load → ${local ? 'local' : 'REAL'} (${write ? 'WRITE' : 'DRY RUN, reads only'}) run ${inp.runLabel} (${active ? 'active' : 'inactive'}), ${group ? `group G${group}` : 'all groups'}; model id: ${inp.modelName ?? '(not in runs/*/meta.json or the driver file: left empty)'}`);
+console.log(`mapping load → ${local ? 'local' : 'REAL'} (${write ? 'WRITE' : 'DRY RUN, reads only'}) run ${inp.runLabel} (${active ? 'active' : 'inactive'}), ${group ? `group G${group}` : 'all groups'}; model id: ${inp.modelName ? `${inp.modelName} (${inp.modelNameSource === 'by_hand' ? 'set by hand with --model-name' : 'read from the run files'})` : '(not in runs/*/meta.json or the driver file, no --model-name: left empty)'}`);
 if (problems.length) { console.log(`STOP: the files fail ${problems.length} check(s):`); for (const p of problems.slice(0, 30)) console.log(`  ✗ ${p}`); report.stops = problems; saveReport(); process.exit(2); }
 const plan = buildPlan(inp, { group });
 
@@ -69,8 +72,11 @@ try {
     const sql = connect();
     try {
       await assertRole(sql, ['cms_owner', 'cms_reader']);
-      const r = await sql.begin('read only', async (tx) => { const { w, maxSecondary } = await world(tx as unknown as Sql, qids); return { r: dryRun(plan, w, maxSecondary), maxSecondary }; });
+      const r = await sql.begin('read only', async (tx) => { const { w, maxSecondary, runExists, runModelName } = await world(tx as unknown as Sql, qids);
+        return { r: dryRun(plan, w, maxSecondary), maxSecondary, mid: modelIdAction(runExists, runModelName, inp.modelName), runModelName }; });
       say(r.r, `would write (setting mapping_max_secondary = ${r.maxSecondary})`);
+      if (r.mid === 'set') console.log(`  would set the run's model id to ${inp.modelName} (${inp.modelNameSource?.replace('_', ' ')}); it has none`);
+      if (r.mid === 'conflict') { console.log(`  ✗ the run has model id ${r.runModelName}; --model-name gives ${inp.modelName}: the load would stop`); code = 2; }
       report.result = r.r;
       if (r.r.missing_questions.length) code = 2;
     } finally { await sql.end(); }
@@ -82,16 +88,23 @@ try {
       await assertRole(sql, ['cms_owner']);
       lease = await takeLease({ kind: 'script', holder: `mapping:load (pid ${process.pid})`, note: `mapping ${inp.runLabel}${group ? ` G${group}` : ''}` });
       // nothing new (a re-run): write nothing, not even the cms_imports row (Sambit 20 Dec 2026)
-      const pre = await sql.begin('read only', async (tx) => { const { w, maxSecondary } = await world(tx as unknown as Sql, qids); return dryRun(plan, w, maxSecondary); });
+      const { pre, mid } = await sql.begin('read only', async (tx) => { const { w, maxSecondary, runExists, runModelName } = await world(tx as unknown as Sql, qids);
+        return { pre: dryRun(plan, w, maxSecondary), mid: modelIdAction(runExists, runModelName, inp.modelName) }; });
+      if (mid === 'conflict') throw new Error(`run ${inp.runLabel} has another model id than --model-name ${inp.modelName}; nothing written`);
       if (pre.mappings_new === 0 && pre.proposals_new === 0) {
+        if (mid === 'set') {
+          // only the model id is new: set it (audited in cms_reviews), still no cms_imports row
+          await sql.begin(async (tx) => { await tx`select cms.cms_mapping_load_batch(${tx.json(payload(inp, { questions: [], proposals: [] }, { active, importId: null, by: 'mapping:load', maxSecondary: 4 }) as never)})`; });
+          console.log(`model id of ${inp.runLabel} set to ${inp.modelName} (${inp.modelNameSource?.replace('_', ' ')}); nothing else new`);
+        }
         console.log(`nothing new: ${pre.mappings_existing} question mapping(s) and ${pre.proposals_existing} proposal(s) already loaded; nothing written (no cms_imports row)`);
-        report.result = pre;
+        report.result = pre; report.model_id_set = mid === 'set';
         throw new NothingNew();
       }
       const gitCommit = (() => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return null; } })();
       const [imp] = await sql`insert into cms.cms_imports (kind, file_path, git_commit, file_hash, options)
         values ('mapping', ${join(dir, `loader/links-${model}.json`)}, ${gitCommit}, ${inp.questionSnapshot.sha256},
-                ${sql.json({ run: inp.runLabel, group: group ? `G${group}` : null, active, library_snapshot: inp.librarySnapshot, question_snapshot: inp.questionSnapshot } as never)})
+                ${sql.json({ run: inp.runLabel, group: group ? `G${group}` : null, active, model_name: inp.modelName, model_name_source: inp.modelNameSource, library_snapshot: inp.librarySnapshot, question_snapshot: inp.questionSnapshot } as never)})
         returning import_id`;
       const importId = Number(imp!.import_id);
       // units: one per batch group (questions without a group last)
@@ -117,7 +130,7 @@ try {
         }) as never) as { expect: DryReport; got: Record<string, number> };
         total = total ? sum(total, res.expect) : res.expect;
         for (const [k, v] of Object.entries(res.got)) if (typeof v === 'number') db[k] = (db[k] ?? 0) + v;
-        console.log(`  ${label}: ${res.got.mappings_new} new, ${res.got.mappings_existing} already loaded, ${res.got.links_new} links (${res.got.staged} staged, ${res.got.resolved} resolved, ${res.got.review} review)`);
+        console.log(`  ${label}: ${res.got.mappings_new} new, ${res.got.mappings_existing} already loaded, ${res.got.links_new} links (${res.got.staged} staged, ${res.got.resolved} resolved, ${res.got.review} review${res.got.merged ? `, ${res.got.merged} duplicate MCR link(s) merged` : ''})`);
       }
       if (total) say(total, 'wrote');
       await sql`update cms.cms_imports set finished_at = now(), result = 'ok', counts = ${sql.json(db as never)} where import_id = ${importId}`;

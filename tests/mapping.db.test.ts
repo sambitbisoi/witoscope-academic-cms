@@ -3,7 +3,10 @@
 // transaction. Made-up discovery groups (our own text) on an existing Math concept; existing Math questions are only referenced.
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { dryRun, loadWorld, type PlanQuestion, textHash } from '../scripts/lib/mapping.ts';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { buildPlan, dryRun, loadWorld, payload, type PlanLink, type PlanQuestion, readInput, textHash } from '../scripts/lib/mapping.ts';
 import { assertLocal, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
 
 assertLocal(LOCAL_SUPERUSER_URL);
@@ -234,7 +237,7 @@ describe('grants (0081)', () => {
     expect(rows.map((r) => `${r.proname} ${r.anon ? 'anon' : '-'} ${r.auth ? 'auth' : '-'} ${r.reader ? 'reader' : '-'} ${r.owner ? 'owner' : '-'}`)).toEqual([
       'cms_mapping_decide - auth - owner', 'cms_mapping_edit - auth - owner',
       'cms_mapping_group_decided - - - owner', 'cms_mapping_link_state - - - owner', 'cms_mapping_load_batch - - - owner',
-      'cms_mapping_micro_retired - - - owner', 'cms_mapping_primary_check - - - owner', 'cms_mapping_set_active - auth - owner']);
+      'cms_mapping_merge_duplicates - - - owner', 'cms_mapping_micro_retired - - - owner', 'cms_mapping_primary_check - - - owner', 'cms_mapping_set_active - auth - owner']);
     const t = await su`select c.relname, c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'cms' and c.relkind = 'r' and (c.relname like 'cms\\_%mapping%' or c.relname = 'cms_misconception_micro_matches') order by 1`;
     expect(t.map((x) => `${x.relname} ${x.relrowsecurity}`)).toEqual(['cms_mapping_proposals true', 'cms_mapping_runs true', 'cms_misconception_micro_matches true',
@@ -345,6 +348,216 @@ describe('Mapping tab actions (cms_mapping_decide, cms_mapping_edit)', () => {
       expect(await tx`select md5(row(v.*)::text) h from cms.cms_question_versions v where question_id = ${q0} order by version_no`).toEqual(qBefore);
       // the deferred one-primary check holds at commit time
       await tx.unsafe('set constraints all immediate');
+    });
+  });
+});
+
+// ---------------------------------------------------------------- checkpoint 3 (Sambit 20 Dec 2026)
+/** an existing live MCR and its current text hash (a micro target) */
+async function anMcr(tx: Tx, not: string[] = []) {
+  const [m] = await tx`select key as micro_id, text_hash from cms.cms_mapping_targets where target_kind = 'micro' and status <> 'retired' and not (key = any (${not})) order by key limit 1`;
+  return m as { micro_id: string; text_hash: string };
+}
+/** an MCR in the fixture concept (accept-as-existing needs the same concept): G3 accepted, before any mapping links to G3 */
+async function conceptMcr(tx: Tx, h: H, pk: Record<string, number>) {
+  await h.as();
+  const a = (await tx`select cms.cms_accept_discovery_group(${pk.G3!}, null) as r`)[0]!.r;
+  await h.owner();
+  const [m] = await tx`select key as micro_id, text_hash from cms.cms_mapping_targets where target_kind = 'micro' and key = ${a.micro_id}`;
+  return m as { micro_id: string; text_hash: string };
+}
+const ml = (m: { micro_id: string; text_hash: string }, role: 'primary' | 'secondary', association: 'high' | 'medium' | 'low', position: number): PlanLink =>
+  ({ role, association, position, target_kind: 'micro', micro_id: m.micro_id, key: m.micro_id, key_hash: m.text_hash, group_pk: null, proposal_id: null, target_batch_group: 1 });
+const gl = (pk: Record<string, number>, gid: keyof typeof TEXT, role: 'primary' | 'secondary', association: 'high' | 'medium' | 'low', position: number): PlanLink =>
+  ({ role, association, position, target_kind: 'discovery_group', micro_id: null, key: key(gid), key_hash: hashOf(gid), group_pk: pk[gid]!, proposal_id: null, target_batch_group: 1 });
+const live = async (tx: Tx, qid: string, label = RUN.label) => (await tx`select l.role, l.association, coalesce(l.micro_id, l.discovery_key) as target, l.resolved_micro_id
+  from cms.cms_question_mapping_links l join cms.cms_question_mappings m using (mapping_id) join cms.cms_mapping_runs r using (run_id)
+  where m.question_id = ${qid} and r.run_label = ${label} and l.removed_at is null order by l.position`).map((x) => `${x.role} ${x.association} ${x.target}`);
+
+describe('the same MCR twice in one mapping is merged (Sambit 20 Dec 2026)', () => {
+  it('a group accepted as an existing MCR the mapping already names: the primary is kept, of two secondaries the higher association (a tie: the earlier); the dropped link is removed, never deleted, one audit row each with its rating', async () => {
+    await rolledBack(async (tx, h) => {
+      const pk = await groups(tx);
+      const x = await conceptMcr(tx, h, pk);
+      const p = plan(pk);
+      await load(tx, pk, { questions: [
+        { ...p[0]!, links: [ml(x, 'primary', 'high', 0), gl(pk, 'G4', 'secondary', 'medium', 1)] },                                    // primary X + G4
+        { ...p[1]!, links: [gl(pk, 'G1', 'primary', 'high', 0), ml(x, 'secondary', 'low', 1), gl(pk, 'G4', 'secondary', 'high', 2)] },  // X low, G4 high
+        { ...p[2]!, decision: 'own_concept', links: [gl(pk, 'G2', 'primary', 'high', 0), ml(x, 'secondary', 'medium', 1), gl(pk, 'G4', 'secondary', 'medium', 2)] }] }); // a tie
+      const [q0, q1, q2] = qs.map((q) => q.question_id);
+      await h.as();
+      await tx`select cms.cms_accept_discovery_group_existing(${pk.G4!}, ${x.micro_id}, 'same skill')`;
+      await h.owner();
+      expect(await live(tx, q0!)).toEqual([`primary high ${x.micro_id}`]);
+      expect(await live(tx, q1!)).toEqual([`primary high ${key('G1')}`, `secondary high ${key('G4')}`]);
+      expect(await live(tx, q2!)).toEqual([`primary high ${key('G2')}`, `secondary medium ${x.micro_id}`]);
+      const removed = await tx`select count(*)::int n from cms.cms_question_mapping_links l join cms.cms_question_mappings m using (mapping_id) where m.question_id = any (${[q0!, q1!, q2!]}) and l.removed_at is not null and l.removed_by is not null`;
+      expect(removed[0]!.n).toBe(3);
+      const audit = await tx`select target_id, field_diff from cms.cms_reviews where action = 'mapping_merge' and target_id like 'MAP-2099%' order by review_id`;
+      expect(audit.map((a) => [a.target_id.split(' · ')[1], a.field_diff.micro_id, a.field_diff.dropped.role, a.field_diff.dropped.association, a.field_diff.dropped.target, a.field_diff.kept.role, a.field_diff.kept.association]))
+        .toEqual([[q0, x.micro_id, 'secondary', 'medium', key('G4'), 'primary', 'high'], [q1, x.micro_id, 'secondary', 'low', x.micro_id, 'secondary', 'high'],
+          [q2, x.micro_id, 'secondary', 'medium', key('G4'), 'secondary', 'medium']]);
+      const [res] = await tx`select field_diff from cms.cms_reviews where action = 'mapping_resolve' and target_id = ${'group ' + pk.G4} order by review_id desc limit 1`;
+      expect(res!.field_diff.merged).toBe(3);
+      await tx.unsafe('set constraints all immediate');
+    });
+  });
+
+  it('at load: a link to a group already accepted as an MCR the mapping also names is merged (counter, flag, audit row)', async () => {
+    await rolledBack(async (tx, h) => {
+      const pk = await groups(tx);
+      const x = await conceptMcr(tx, h, pk);
+      await h.as();
+      await tx`select cms.cms_accept_discovery_group_existing(${pk.G4!}, ${x.micro_id}, 'same skill')`;
+      await h.owner();
+      const p = plan(pk);
+      const r = await load(tx, pk, { questions: [{ ...p[0]!, links: [ml(x, 'primary', 'high', 0), gl(pk, 'G4', 'secondary', 'high', 1), gl(pk, 'G1', 'secondary', 'low', 2)] }] });
+      expect(r).toMatchObject({ mappings_new: 1, links_new: 3, resolved: 2, staged: 1, merged: 1 });
+      expect(await live(tx, qs[0]!.question_id)).toEqual([`primary high ${x.micro_id}`, `secondary low ${key('G1')}`]);
+      const [m] = await tx`select flags from cms.cms_question_mappings where question_id = ${qs[0]!.question_id}`;
+      expect(m!.flags).toContain('duplicate_mcr_merged');
+      const [a] = await tx`select by_label, field_diff from cms.cms_reviews where action = 'mapping_merge' and target_id = ${RUN.label + ' · ' + qs[0]!.question_id}`;
+      expect(a).toMatchObject({ by_label: 'test', field_diff: { dropped: { role: 'secondary', association: 'high', target: key('G4'), via: 'existing' } } });
+    });
+  });
+
+  it('MQ005781 / MCR-0312 (the scratch case): G5 accepted, then G3 accepted as existing that MCR → each run keeps its primary and drops the duplicate secondary', async () => {
+    const dir = join(homedir(), 'WitoScope/CMS-updates/2026-12-20-mapping-full');
+    const [mapped] = await su`select count(*)::int n from cms.cms_question_mappings where question_id = 'MQ005781'`;
+    const [grp] = await su`select count(*)::int n from cms.cms_discovery_groups where group_pk in (1340, 1342) and concept_id = 'G5-DEC-C10404'`;
+    if (mapped!.n > 0) {
+      // a copy that already holds the case (cms_mapping_scratch after rebuild-scratch.sh): the merge happened and is audited
+      const rows = await su`select r.model, l.role, l.group_pk::int as g from cms.cms_question_mapping_links l join cms.cms_question_mappings m using (mapping_id) join cms.cms_mapping_runs r using (run_id)
+        where m.question_id = 'MQ005781' and l.removed_at is null and l.resolved_micro_id is not null order by 1, l.position`;
+      expect(rows.map((x) => `${x.model} ${x.role} ${x.g}`)).toEqual(['claude primary 1342', 'gemini primary 1340']);
+      const a = await su`select field_diff -> 'dropped' ->> 'target' t from cms.cms_reviews where action = 'mapping_merge' and target_id like '% · MQ005781' order by review_id`;
+      expect(a.map((x) => x.t)).toEqual(['G5-DEC-C10404/G3', 'G5-DEC-C10404/G5']);
+      return;
+    }
+    if (!existsSync(join(dir, 'loader/links-claude.json')) || grp!.n !== 2) return;   // the mapping files (on the Mac) or the groups are not here
+    await rolledBack(async (tx, h) => {
+      for (const model of ['claude', 'gemini']) {
+        const inp = readInput(dir, model, { modelName: model === 'claude' ? 'claude-sonnet-5-5' : 'gemini-3.8-flash' });
+        const full = buildPlan(inp);
+        const one = { questions: full.questions.filter((q) => q.question_id === 'MQ005781'), proposals: [] };
+        await tx`select cms.cms_mapping_load_batch(${tx.json(payload(inp, one, { active: model === 'claude', importId: null, by: 'test', maxSecondary: 4 }) as never)})`;
+      }
+      await h.as();
+      const a = (await tx`select cms.cms_accept_discovery_group(1342, null) as r`)[0]!.r;
+      await tx`select cms.cms_accept_discovery_group_existing(1340, ${a.micro_id}, 'same skill as G5')`;
+      await h.owner();
+      const rows = await tx`select r.model, l.role, l.group_pk::int as g, l.resolved_micro_id, l.removed_at is not null as removed
+        from cms.cms_question_mapping_links l join cms.cms_question_mappings m using (mapping_id) join cms.cms_mapping_runs r using (run_id)
+        where m.question_id = 'MQ005781' and l.group_pk in (1340, 1342) order by 1, l.position`;
+      expect(rows.map((x) => `${x.model} ${x.role} ${x.g} ${x.resolved_micro_id === a.micro_id ? 'MCR' : x.resolved_micro_id} ${x.removed ? 'removed' : 'live'}`)).toEqual([
+        'claude primary 1342 MCR live', 'claude secondary 1340 MCR removed', 'gemini primary 1340 MCR live', 'gemini secondary 1342 MCR removed']);
+      expect(Number((await tx`select count(*) n from cms.cms_reviews where action = 'mapping_merge' and target_id like '% · MQ005781'`)[0]!.n)).toBe(2);
+      await tx.unsafe('set constraints all immediate');
+    });
+  });
+
+  it('Edit refuses a micro-concept already linked to the question (an MCR, or a group accepted as it), with a clear message', async () => {
+    await rolledBack(async (tx, h) => {
+      const pk = await groups(tx);
+      const x = await conceptMcr(tx, h, pk);
+      const p = plan(pk);
+      await load(tx, pk, { questions: [{ ...p[0]!, links: [gl(pk, 'G4', 'primary', 'high', 0), gl(pk, 'G1', 'secondary', 'medium', 1)] }] });
+      const q0 = qs[0]!.question_id;
+      await h.as();
+      await tx`select cms.cms_accept_discovery_group_existing(${pk.G4!}, ${x.micro_id}, 'same skill')`;
+      const a1 = (await tx`select cms.cms_accept_discovery_group(${pk.G1!}, null) as r`)[0]!.r;
+      const G = (g: number) => ({ kind: 'discovery_group', group_pk: g });
+      const M = (m: string) => ({ kind: 'micro', micro_id: m });
+      await fails(tx, (sp) => sp`select cms.cms_mapping_edit(${q0}, null, ${sp.json([{ role: 'primary', association: 'high', target: G(pk.G4!) },
+        { role: 'secondary', association: 'medium', target: G(pk.G1!) }, { role: 'secondary', association: 'low', target: M(x.micro_id) }] as never)}, null)`,
+        new RegExp(`${x.micro_id} is already linked to this question as the primary\\. A micro-concept can be linked only once`));
+      await fails(tx, (sp) => sp`select cms.cms_mapping_edit(${q0}, null, ${sp.json([{ role: 'primary', association: 'high', target: M(a1.micro_id) },
+        { role: 'secondary', association: 'medium', target: G(pk.G1!) }] as never)}, null)`, new RegExp(`${a1.micro_id} is already linked to this question as the primary`));
+      await fails(tx, (sp) => sp`select cms.cms_mapping_edit(${q0}, null, ${sp.json([{ role: 'primary', association: 'high', target: G(pk.G4!) },
+        { role: 'secondary', association: 'medium', target: G(pk.G1!) }, { role: 'secondary', association: 'low', target: M(a1.micro_id) }] as never)}, null)`,
+        new RegExp(`${a1.micro_id} is already linked to this question as the secondary`));
+      // nothing was written by the refused edits; a clean edit still saves
+      await tx`select cms.cms_mapping_edit(${q0}, null, ${tx.json([{ role: 'primary', association: 'high', target: G(pk.G4!) }, { role: 'secondary', association: 'high', target: G(pk.G1!) }] as never)}, 'ok')`;
+      await h.owner();
+      expect(await live(tx, q0)).toEqual([`primary high ${key('G4')}`, `secondary high ${key('G1')}`]);
+      expect(Number((await tx`select count(*) n from cms.cms_reviews where action = 'mapping_edit' and target_id = ${RUN.label + ' · ' + q0}`)[0]!.n)).toBe(1);
+    });
+  });
+});
+
+describe('Accept Gemini when Claude is low confidence (Sambit 20 Dec 2026)', () => {
+  it('Claude\'s mapping cannot be accepted as it is (no primary); Gemini\'s can, whenever it has a primary', async () => {
+    await rolledBack(async (tx, h) => {
+      const pk = await groups(tx);
+      await load(tx, pk);
+      const p = plan(pk);
+      await load(tx, pk, { run: { label: 'MAP-2099-01-01-gemini', model: 'gemini', active: false },
+        questions: [{ ...p[3]!, decision: 'own_concept', confidence: 'medium', tentative: null, links: [gl(pk, 'G1', 'primary', 'high', 0), gl(pk, 'G3', 'secondary', 'low', 1)] }] });
+      const q3 = qs[3]!.question_id;
+      await h.as();
+      await fails(tx, (sp) => sp`select cms.cms_mapping_decide(${sp.json([{ question_id: q3, action: 'accept', run: RUN.label }] as never)}, null)`, /no primary micro-concept .* edit it/);
+      const r = (await tx`select cms.cms_mapping_decide(${tx.json([{ question_id: q3, action: 'accept', run: 'MAP-2099-01-01-gemini' }] as never)}, 'Gemini has a primary') as r`)[0]!.r;
+      expect(r).toEqual({ accepted: 1, needs_another_look: 0, unchanged: 0 });
+      const [ov] = await tx`select active_model, review_status, c_decision, g_decision from cms.cms_mapping_overview where question_id = ${q3}`;
+      expect(ov).toMatchObject({ active_model: 'gemini', review_status: 'accepted', c_decision: 'low_confidence', g_decision: 'own_concept' });
+    });
+  });
+});
+
+describe('model id set by hand (--model-name, Sambit 20 Dec 2026)', () => {
+  it('stored with its source; a run without one gets it once (audited); a different one is refused', async () => {
+    await rolledBack(async (tx) => {
+      const pk = await groups(tx);
+      await load(tx, pk, { run: { model_name: 'claude-sonnet-5-5', model_name_source: 'by_hand' } as never });
+      await load(tx, pk, { run: { label: 'MAP-2099-01-01-gemini', model: 'gemini', active: false, model_name: null } as never });
+      const runs = async () => (await tx`select run_label, model_name, model_name_source from cms.cms_mapping_runs where run_label like 'MAP-2099%' order by 1`)
+        .map((x) => `${x.run_label} ${x.model_name} ${x.model_name_source}`);
+      expect(await runs()).toEqual([`${RUN.label} claude-sonnet-5-5 by_hand`, 'MAP-2099-01-01-gemini null null']);
+      const r = await load(tx, pk, { run: { label: 'MAP-2099-01-01-gemini', model: 'gemini', active: false, model_name: 'gemini-3.8-flash', model_name_source: 'by_hand' } as never });
+      expect(r).toMatchObject({ mappings_new: 0, mappings_existing: 4 });
+      expect(await runs()).toEqual([`${RUN.label} claude-sonnet-5-5 by_hand`, 'MAP-2099-01-01-gemini gemini-3.8-flash by_hand']);
+      const [a] = await tx`select reason, field_diff from cms.cms_reviews where action = 'mapping_load' and target_id = 'MAP-2099-01-01-gemini'`;
+      expect(a).toMatchObject({ reason: 'model id set (by hand)', field_diff: { model_name: { before: null, after: 'gemini-3.8-flash' }, model_name_source: 'by_hand' } });
+      await fails(tx, (sp) => load(sp, pk, { run: { label: 'MAP-2099-01-01-gemini', model: 'gemini', active: false, model_name: 'gemini-other', model_name_source: 'by_hand' } as never }),
+        /has model id gemini-3\.8-flash \(by_hand\); the load gives gemini-other/);
+      // the dry run's world reports the stored id
+      const w = await loadWorld(tx, { runLabel: 'MAP-2099-01-01-gemini', model: 'gemini', prompt: 'v2', librarySnapshot: { file: 'lib.json', sha256: 'a'.repeat(64) },
+        questionSnapshot: { file: 'q.json', sha256: 'b'.repeat(64) }, snapshotVersion: {} }, [], false);
+      expect(w).toMatchObject({ runExists: true, runModelName: 'gemini-3.8-flash' });
+    });
+  });
+});
+
+describe('Tree counts: hand + the active mapping run; staged links shown as waiting (Sambit 20 Dec 2026)', () => {
+  it('with no mapping the combined views equal the 0071 hand counts; resolved mapping links add to them; staged links on a pending group equal to an MCR (or of the concept) count as waiting', async () => {
+    await rolledBack(async (tx, h) => {
+      const [diff] = await tx`select count(*)::int n from cms.cms_micro_concept_tree_stats t join cms.cms_micro_concept_stats s using (micro_id)
+        where ((t.n_primary, t.n_secondary, t.n_simple, t.n_medium, t.n_complex, t.n_achiever, t.n_band_total) is distinct from (s.n_primary, s.n_secondary, s.n_simple, s.n_medium, s.n_complex, s.n_achiever, s.n_band_total)
+           or t.n_primary_hand <> s.n_primary or t.n_secondary_hand <> s.n_secondary)
+          and t.n_primary_mapping + t.n_secondary_mapping = 0`;   // every MCR without mapping links (all of them on a copy with no mapping)
+      expect(diff!.n).toBe(0);
+      const [cdiff] = await tx`select count(*)::int n from cms.cms_micro_concept_tree_concepts t join cms.cms_micro_concept_concepts c using (concept_id)
+        where (t.n_questions, t.n_primary_questions, t.n_questions_hand) is distinct from (c.n_questions, c.n_primary_questions, c.n_questions) and t.n_questions_mapping = 0`;
+      expect(cdiff!.n).toBe(0);
+      const pk = await groups(tx);
+      const x = await anMcr(tx);
+      const before = (await tx`select * from cms.cms_micro_concept_tree_stats where micro_id = ${x.micro_id}`)[0]!;
+      const cBefore = (await tx`select n_questions, n_questions_mapping, n_waiting, n_waiting_primary from cms.cms_micro_concept_tree_concepts where concept_id = ${concept}`)[0];
+      await load(tx, pk);                                                                                    // q0 G1 + G2 + G3, q1 G2, q2 proposal, q3 low
+      await load(tx, pk, { run: { label: 'MAP-2099-01-01-gemini', model: 'gemini', active: false } });     // inactive: never counted
+      await tx`update cms.cms_discovery_groups set existing_match_micro_id = ${x.micro_id} where group_pk = ${pk.G2!}`;   // G2 recorded as equal to X
+      await h.as();
+      const a1 = (await tx`select cms.cms_accept_discovery_group(${pk.G1!}, null) as r`)[0]!.r;
+      await h.owner();
+      const t = (await tx`select * from cms.cms_micro_concept_tree_stats where micro_id = ${a1.micro_id}`)[0]!;
+      const [band] = await tx`select case when v.tier in ('Achiever', 'Super Achiever') then 'Achiever' else v.math_difficulty end as b
+        from cms.cms_questions q join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version where q.question_id = ${qs[0]!.question_id}`;
+      expect(t).toMatchObject({ n_primary: 1, n_secondary: 0, n_primary_hand: 0, n_primary_mapping: 1, n_secondary_mapping: 0, n_band_total: band!.b ? 1 : 0 });
+      const w = (await tx`select * from cms.cms_micro_concept_tree_stats where micro_id = ${x.micro_id}`)[0]!;
+      expect([w.n_primary, w.n_secondary, w.n_primary_waiting, w.n_secondary_waiting]).toEqual([before.n_primary, before.n_secondary, 1, 1]);   // q1 primary G2, q0 secondary G2
+      const c = (await tx`select n_questions, n_questions_mapping, n_waiting, n_waiting_primary from cms.cms_micro_concept_tree_concepts where concept_id = ${concept}`)[0]!;
+      // concept: q0 now linked through a1; waiting: q0 (G2, G3), q1 (G2), q2 (its proposal's pending group) — 2 of them as primary (q1, q2)
+      expect(c).toMatchObject({ n_questions: (cBefore?.n_questions ?? 0) + 1, n_questions_mapping: 1, n_waiting: 3, n_waiting_primary: 2 });
     });
   });
 });

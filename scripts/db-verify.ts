@@ -455,11 +455,21 @@ try {
         (select count(*)::int from cms.cms_question_mappings where flags <> '[]') as flagged,
         (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and resolved_via = 'existing') as via_existing,
         (select count(*)::int from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id where m.review_status <> 'to_review'
-           and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action in ('mapping_review', 'mapping_edit') and v.target_id = r.run_label || ' · ' || m.question_id)) as unaudited`;
-    check('question mappings (0081): every review decision audited; exactly one live primary (a low-confidence mapping may have no links); resolved links point to a live MCR; staged links only to pending groups; keys match their group; proposals sit in a mapping discovery run under their home concept',
-      mx!.bad_primary + mx!.resolved_dead + mx!.staged_decided + mx!.key_mismatch + mx!.proposal_bad_group + mx!.unaudited === 0,
+           and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action in ('mapping_review', 'mapping_edit') and v.target_id = r.run_label || ' · ' || m.question_id)) as unaudited,
+        (select count(*)::int from (select mapping_id, resolved_micro_id from cms.cms_question_mapping_links where removed_at is null and state = 'resolved'
+           group by mapping_id, resolved_micro_id having count(*) > 1) d) as dup_mcr,
+        (select count(*)::int from cms.cms_question_mapping_links l join cms.cms_question_mappings m on m.mapping_id = l.mapping_id join cms.cms_mapping_runs r on r.run_id = m.run_id
+          where l.removed_at is not null
+            and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.target_id = r.run_label || ' · ' || m.question_id
+                              and (v.action = 'mapping_edit' or (v.action = 'mapping_merge' and v.field_diff -> 'dropped' ->> 'link_id' = l.link_id::text)))) as removed_unaudited,
+        (select count(*)::int from cms.cms_reviews where action = 'mapping_merge') as merged,
+        (select count(*)::int from cms.cms_mapping_runs where model_name is null) as runs_no_model,
+        (select string_agg(run_label || ' ' || coalesce(model_name, '—') || coalesce(' (' || model_name_source || ')', ''), ', ' order by run_id) from cms.cms_mapping_runs) as run_models`;
+    check('question mappings (0081): every review decision audited; exactly one live primary (a low-confidence mapping may have no links); resolved links point to a live MCR; staged links only to pending groups; keys match their group; proposals sit in a mapping discovery run under their home concept; no MCR twice in one mapping; every removed link audited (edit or merge)',
+      mx!.bad_primary + mx!.resolved_dead + mx!.staged_decided + mx!.key_mismatch + mx!.proposal_bad_group + mx!.unaudited + mx!.dup_mcr + mx!.removed_unaudited === 0,
       `${mx!.mappings} mappings, ${mx!.links} links (${mx!.staged} staged, ${mx!.resolved} resolved [${mx!.via_existing} via existing], ${mx!.review} review), ${mx!.flagged} flagged; bad: ${mx!.bad_primary} primary, ${mx!.unaudited} reviewed without an audit row, `
-      + `${mx!.resolved_dead} resolved to a retired MCR, ${mx!.staged_decided} staged on a decided group, ${mx!.key_mismatch} key mismatches, ${mx!.proposal_bad_group} proposal groups`);
+      + `${mx!.resolved_dead} resolved to a retired MCR, ${mx!.staged_decided} staged on a decided group, ${mx!.key_mismatch} key mismatches, ${mx!.proposal_bad_group} proposal groups, `
+      + `${mx!.dup_mcr} MCR twice, ${mx!.removed_unaudited} removed without an audit row; ${mx!.merged} merged so far; model ids: ${mx!.run_models ?? 'no runs'}`);
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

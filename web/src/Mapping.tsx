@@ -10,8 +10,8 @@ import { Id } from './Id';
 import { TYPE_LABEL } from './microLogic';
 import { decide, editMapping, mappingLinks, mappingRow, mappingRows, mathConcepts, maxSecondary, proposalsByPk, targetsOf,
   type ProposalRow, type TargetOption } from './mappingApi';
-import { DECISION_LABEL, LISTS, MATCH_LABEL, MOVE_LABEL, REVIEW_LABEL, STATE_LABEL, editChanged, editFrom, editPayload, editProblems, filterOptions, filterRows,
-  listCounts, mapHash, matchClass, nextInList, secondaryLabel, targetKey, type EditLink, type LinkRow, type MapRoute, type MapRow } from './mappingLogic';
+import { DECISION_LABEL, alreadyLinked, canAcceptRun, LISTS, MATCH_LABEL, MOVE_LABEL, REVIEW_LABEL, STATE_LABEL, editChanged, editFrom, editPayload, editProblems, filterOptions, filterRows,
+  listCounts, mapHash, matchClass, nextInList, secondaryLabel, targetKey, type EditLink, type LinkRow, type TargetRef, type MapRoute, type MapRow } from './mappingLogic';
 
 const PAGE = 200;
 const MATCH_SHORT: Record<MapRow['match_primary'], string> = { same_micro: 'same', same_concept: 'concept', different_concept: 'differs', none: 'no primary' };
@@ -261,7 +261,9 @@ function DecisionPanel({ row, claude, gemini, onSaved, onSkip }: { row: MapRow; 
   const problems = choice === 'edit' ? editProblems(edit, maxSec) : [];
   const blocking = problems.filter((p) => !p.includes('it saves'));
   const changed = choice === 'edit' && editChanged(editFrom(baseLinks), edit);
-  const canAccept = (m: 'claude' | 'gemini') => (m === 'claude' ? !!row.c_run && claude.some((l) => l.role === 'primary') : !!row.g_run && gemini.some((l) => l.role === 'primary'));
+  const canAccept = (m: 'claude' | 'gemini') => canAcceptRun(row, m, m === 'claude' ? claude : gemini);
+  const lowHint = row.c_run && !canAccept('claude')
+    ? (canAccept('gemini') ? 'Claude is low confidence (no primary): accept Gemini, or Edit.' : 'Claude is low confidence (no primary): Edit to choose one.') : null;
   const run = async (fn: () => Promise<unknown>, moveOn: boolean) => {
     setBusy(true); setErr(null);
     try { await fn(); setChoice(null); setNote(''); await onSaved(moveOn); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
@@ -281,6 +283,7 @@ function DecisionPanel({ row, claude, gemini, onSaved, onSkip }: { row: MapRow; 
         {choice === 'edit' && <span className="muted">starting from {(['claude', 'gemini'] as const).filter((m) => (m === 'claude' ? row.c_run : row.g_run)).map((m) => (
           <button key={m} className={`link ${base === m ? 'on' : ''}`} onClick={() => startEdit(m)}>{cap(m)}</button>))}</span>}
       </div>
+      {lowHint && <p className="muted small">{lowHint}</p>}
       {choice === 'edit' && <LinkEditor row={row} links={edit} onChange={setEdit} />}
       {problems.length > 0 && <ul className="small disc-warn">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
       <label className="small map-note">Note (optional) <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why, if it helps later" /></label>
@@ -304,12 +307,18 @@ function LinkEditor({ row, links, onChange }: { row: MapRow; links: EditLink[]; 
   useEffect(() => { mathConcepts().then(setConcepts).catch(() => undefined); }, []);
   useEffect(() => { setTargets(null); setPick(''); if (concept) targetsOf(concept).then(setTargets).catch(() => setTargets([])); }, [concept]);
   const upd = (i: number, p: Partial<EditLink>) => onChange(links.map((l, j) => (j === i ? { ...l, ...p } : p.role === 'primary' && l.role === 'primary' ? { ...l, role: 'secondary' } : l)));
-  const taken = new Set(links.map((l) => targetKey(l.target)));
+  const [refused, setRefused] = useState<string | null>(null);
+  const refOf = (t: TargetOption): { target: TargetRef; mcr: string | null } => t.target_kind === 'micro'
+    ? { target: { kind: 'micro', micro_id: t.micro_id! }, mcr: t.micro_id } : { target: { kind: 'discovery_group', group_pk: t.group_pk! }, mcr: t.equiv_micro_id && t.status !== 'pending' ? t.equiv_micro_id : null };
+  const why = (t: TargetOption) => { const r = refOf(t); return alreadyLinked(links, r.target, r.mcr); };
   const add = () => {
     const t = targets?.find((x) => (x.target_kind === 'micro' ? `m:${x.micro_id}` : `g:${x.group_pk}`) === pick);
     if (!t) return;
-    const target = t.target_kind === 'micro' ? { kind: 'micro' as const, micro_id: t.micro_id! } : { kind: 'discovery_group' as const, group_pk: t.group_pk! };
-    onChange([...links, { role: links.some((l) => l.role === 'primary') ? 'secondary' : 'primary', association: 'medium', target, label: t.name ?? t.key, concept: t.concept_id }]);
+    const { target, mcr } = refOf(t);
+    const no = alreadyLinked(links, target, mcr);
+    if (no) { setRefused(no); return; }
+    setRefused(null);
+    onChange([...links, { role: links.some((l) => l.role === 'primary') ? 'secondary' : 'primary', association: 'medium', target, label: t.name ?? t.key, concept: t.concept_id, mcr }]);
     setPick('');
   };
   return (
@@ -327,13 +336,15 @@ function LinkEditor({ row, links, onChange }: { row: MapRow; links: EditLink[]; 
         <label>Add from <select aria-label="Concept to add from" value={concept} onChange={(e) => setConcept(e.target.value)}>
           <option value="">Choose a concept…</option>
           {concepts.map((c) => <option key={c.concept_id} value={c.concept_id}>C{c.class} · {c.name}</option>)}</select></label>
-        <select aria-label="Micro-concept to add" value={pick} onChange={(e) => setPick(e.target.value)} disabled={!targets}>
+        <select aria-label="Micro-concept to add" value={pick} onChange={(e) => { setPick(e.target.value); setRefused(null); }} disabled={!targets}>
           <option value="">{targets ? `Choose a micro-concept (${targets.length})…` : concept ? 'Loading…' : '—'}</option>
           {(targets ?? []).map((t) => { const k = t.target_kind === 'micro' ? `m:${t.micro_id}` : `g:${t.group_pk}`;
-            return <option key={k} value={k} disabled={taken.has(k)}>{t.name}{t.target_kind === 'discovery_group' ? ` (Discovery, ${t.status})` : t.status !== 'active' ? ` (${t.status})` : ''} · {t.key}</option>; })}
+            const linked = why(t);
+            return <option key={k} value={k}>{t.name}{t.target_kind === 'discovery_group' ? ` (Discovery, ${t.status})` : t.status !== 'active' ? ` (${t.status})` : ''} · {t.key}{linked ? ' — already linked' : ''}</option>; })}
         </select>
         <button className="secondary" disabled={!pick} onClick={add}>Add</button>
       </div>
+      {refused && <p className="error small" role="alert">{refused}</p>}
     </div>
   );
 }

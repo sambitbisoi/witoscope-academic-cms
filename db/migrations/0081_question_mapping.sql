@@ -55,12 +55,22 @@
 --           cms_mapping_edit(question, run, links, note)  Part B screen action (authenticated, admin only, audited links
 --                                             before → after): change the primary, add / remove secondaries, set each
 --                                             rating. Removed links are marked removed, never deleted. Status changed.
---           internal: cms_mapping_link_state, cms_mapping_group_decided, cms_mapping_micro_retired,
---                     cms_mapping_primary_check (not executable by any login role).
+--           internal: cms_mapping_link_state, cms_mapping_group_decided, cms_mapping_micro_retired, cms_mapping_primary_check,
+--                     cms_mapping_merge_duplicates (not executable by any login role).
+--  Same MCR twice in one mapping (Sambit 20 Dec 2026): when a resolution (a group accepted, or accepted as an existing MCR)
+--           or a load leaves two live links of a mapping on the same MCR, they are merged: the primary is kept, of two
+--           secondaries the higher association; the other is marked removed, one audit row (mapping_merge) each. Edit refuses
+--           a micro-concept already linked to the question.
+--  Model id (Sambit 20 Dec 2026): cms_mapping_runs.model_name with model_name_source 'run_files' (read from runs/*/meta.json
+--           and the driver files) or 'by_hand' (npm run mapping:load -- --model-name ...).
 --  Views (Part B, security_invoker, read by the Mapping tab and the Tree):
 --           cms_question_micro_links          the question links: the Fractions hand links (source 'hand') + the ACTIVE
 --                                             run's resolved links (source 'mapping', with the run label).
 --           cms_micro_concept_link_counts     per MCR: questions linked as primary / secondary, all and by source.
+--           cms_micro_concept_tree_stats      the Tree's per-MCR row: question and band counts from the question links (hand +
+--                                             active run), the split, and the staged links waiting on a pending group equal to it.
+--           cms_micro_concept_tree_concepts   the Tree's concept row: "N questions" from the question links, the split, and the
+--                                             questions waiting on the concept's pending discovery groups.
 --           cms_mapping_link_rows             live links with their target's name, type, concept and an identity (an MCR,
 --                                             or the MCR a group was accepted as / recorded equal to, else the group).
 --           cms_mapping_overview              one row per mapped question: Claude vs Gemini, the primary match, the
@@ -80,6 +90,7 @@ create table cms.cms_mapping_runs (
   subject           text not null default 'math' check (subject = 'math'),
   model             text not null check (model in ('claude', 'gemini')),
   model_name        text,
+  model_name_source text check (model_name_source in ('run_files', 'by_hand')),
   prompt_version    text not null check (prompt_version ~ '^v[0-9]+'),
   library_snapshot  jsonb not null check (jsonb_typeof(library_snapshot) = 'object' and library_snapshot ? 'sha256'),
   question_snapshot jsonb not null check (jsonb_typeof(question_snapshot) = 'object' and question_snapshot ? 'sha256'),
@@ -87,7 +98,8 @@ create table cms.cms_mapping_runs (
   note              text,
   import_id         bigint references cms.cms_imports (import_id),
   created_at        timestamptz not null default now(),
-  created_by        text not null default 'cms'
+  created_by        text not null default 'cms',
+  check ((model_name is null) = (model_name_source is null))
 );
 create unique index cms_mapping_runs_one_active on cms.cms_mapping_runs (subject) where is_active;
 
@@ -251,7 +263,7 @@ alter table cms.cms_reviews add constraint cms_reviews_action_check check (actio
   'passage_recheck',
   'image_media', 'image_job', 'image_job_cancel', 'image_generated', 'image_job_failed', 'image_approve', 'image_reject',
   'image_restore',
-  'mapping_load', 'mapping_resolve', 'mapping_active', 'mapping_review', 'mapping_edit'));
+  'mapping_load', 'mapping_resolve', 'mapping_active', 'mapping_review', 'mapping_edit', 'mapping_merge'));
 alter table cms.cms_imports drop constraint cms_imports_kind_check;
 alter table cms.cms_imports add constraint cms_imports_kind_check check (kind in (
   'chapter', 'topics', 'seed', 'sources', 'book', 'originality', 'proposals', 'figures', 'updates', 'upload', 'science', 'science_rationalise',
@@ -376,6 +388,56 @@ create constraint trigger cms_mapping_primary_check after insert or update or de
 create constraint trigger cms_mapping_primary_check after insert or update of decision on cms.cms_question_mappings
   deferrable initially deferred for each row execute function cms.cms_mapping_primary_check();
 
+-- ---------------------------------------------------------------- internal: the same MCR twice in one mapping → merged (Sambit 20 Dec 2026)
+-- Two live resolved links of one mapping that resolve to the same MCR (e.g. a group accepted as an existing MCR the
+-- mapping already names): the primary is kept; of two secondaries the higher association (then the earlier position).
+-- The other is marked removed (never deleted), with one audit row per dropped link (its target, role and association, and
+-- the link kept). Called by the resolution trigger and the loader. Returns the number of links dropped.
+create function cms.cms_mapping_merge_duplicates(p_mappings bigint[], p_why text, p_by text default null)
+  returns int
+  language plpgsql
+  set search_path = ''
+as $$
+declare
+  d record;
+  n int := 0;
+  v_uid uuid := cms.cms_current_uid();
+  v_by uuid := coalesce(cms.cms_current_uid(), (select (value #>> '{}')::uuid from cms.cms_config where key = 'admin_user_id'),
+                        '00000000-0000-0000-0000-000000000000'::uuid);
+begin
+  if p_mappings is null or cardinality(p_mappings) = 0 then return 0; end if;
+  for d in
+    with live as (
+      select k.link_id, k.mapping_id, k.role, k.association, k.position, k.resolved_micro_id, k.resolved_via,
+             coalesce(k.micro_id, k.discovery_key, 'proposal ' || k.proposal_pk) as target
+        from cms.cms_question_mapping_links k
+       where k.mapping_id = any (p_mappings) and k.removed_at is null and k.state = 'resolved'),
+    ranked as (
+      select l.*, row_number() over w as rn, first_value(l.link_id) over w as keep_id, first_value(l.role) over w as keep_role,
+             first_value(l.association) over w as keep_association, first_value(l.target) over w as keep_target
+        from live l
+      window w as (partition by l.mapping_id, l.resolved_micro_id
+                   order by (l.role = 'primary') desc, case l.association when 'high' then 0 when 'medium' then 1 else 2 end, l.position))
+    select r.*, m.question_id, ru.run_label
+      from ranked r join cms.cms_question_mappings m on m.mapping_id = r.mapping_id join cms.cms_mapping_runs ru on ru.run_id = m.run_id
+     where r.rn > 1 order by r.mapping_id, r.position
+  loop
+    update cms.cms_question_mapping_links set removed_at = now(), removed_by = v_by where link_id = d.link_id;
+    insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_user, by_label)
+      values ('mapping', 'cms_question_mapping_links', d.run_label || ' · ' || d.question_id, 'mapping_merge',
+              format('%s linked twice (%s): the %s %s link is dropped, the %s %s link is kept', d.resolved_micro_id, p_why, d.association, d.role,
+                     d.keep_association, d.keep_role),
+              jsonb_build_object('mapping_id', d.mapping_id, 'micro_id', d.resolved_micro_id,
+                                 'dropped', jsonb_build_object('link_id', d.link_id, 'role', d.role, 'association', d.association, 'target', d.target, 'via', d.resolved_via),
+                                 'kept', jsonb_build_object('link_id', d.keep_id, 'role', d.keep_role, 'association', d.keep_association, 'target', d.keep_target)),
+              v_uid, coalesce(p_by, case when v_uid is null then 'cms' else 'Sambit' end));
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+revoke execute on function cms.cms_mapping_merge_duplicates(bigint[], text, text) from public, anon, authenticated, cms_reader;
+
 -- ---------------------------------------------------------------- resolution when a discovery group is decided
 create function cms.cms_mapping_group_decided()
   returns trigger
@@ -389,8 +451,10 @@ declare
   review jsonb := '[]';
   v_origin text;
   pr record;
+  maps bigint[] := '{}';
+  n_merged int := 0;
 begin
-  for l in select k.link_id, k.target_kind, k.micro_id, k.group_pk, k.discovery_key, k.key_hash, k.proposal_pk, k.state, k.resolved_micro_id,
+  for l in select k.link_id, k.mapping_id, k.target_kind, k.micro_id, k.group_pk, k.discovery_key, k.key_hash, k.proposal_pk, k.state, k.resolved_micro_id,
                   qm.question_id, qm.question_version
              from cms.cms_question_mapping_links k
              join cms.cms_question_mappings qm on qm.mapping_id = k.mapping_id
@@ -403,10 +467,13 @@ begin
     if s.state is distinct from l.state or s.resolved_micro_id is distinct from l.resolved_micro_id then
       update cms.cms_question_mapping_links set state = s.state, state_reason = s.reason, resolved_micro_id = s.resolved_micro_id, resolved_via = s.via, state_at = now()
        where link_id = l.link_id;
-      if s.state = 'resolved' then resolved := resolved || jsonb_build_object('link_id', l.link_id, 'question_id', l.question_id, 'via', s.via);
+      if s.state = 'resolved' then resolved := resolved || jsonb_build_object('link_id', l.link_id, 'question_id', l.question_id, 'via', s.via); maps := maps || l.mapping_id;
       else review := review || jsonb_build_object('link_id', l.link_id, 'question_id', l.question_id, 'state', s.state, 'reason', s.reason); end if;
     end if;
   end loop;
+
+  -- the same MCR twice in one mapping (e.g. accepted as an MCR the mapping already names): merged, audited
+  n_merged := cms.cms_mapping_merge_duplicates(maps, format('discovery group %s/%s %s', new.concept_id, new.group_id, new.status));
 
   -- an accepted proposal: the MCR it created carries the mapping origin
   if new.status = 'accepted' and old.status is distinct from 'accepted' and new.result_micro_id is not null then
@@ -427,7 +494,7 @@ begin
       values ('mapping', 'cms_question_mapping_links', 'group ' || new.group_pk, 'mapping_resolve',
               format('discovery group %s/%s %s → %s', new.concept_id, new.group_id, old.status, new.status),
               jsonb_build_object('group_pk', new.group_pk, 'status', jsonb_build_object('before', old.status, 'after', new.status),
-                                 'micro_id', new.result_micro_id, 'resolved', resolved, 'review', review),
+                                 'micro_id', new.result_micro_id, 'resolved', resolved, 'review', review, 'merged', n_merged),
               cms.cms_current_uid(), case when cms.cms_current_uid() is null then 'cms' else 'Sambit' end);
   end if;
   return null;
@@ -499,8 +566,11 @@ declare
   out jsonb := jsonb_build_object('run_created', false, 'proposals_new', 0, 'proposals_existing', 0, 'discovery_groups_new', 0,
                                   'mappings_new', 0, 'mappings_existing', 0, 'links_new', 0, 'staged', 0, 'resolved', 0, 'review', 0,
                                   'activated', 0, 'left_inactive', 0, 'low_confidence', 0, 'flag_version', 0, 'flag_text', 0, 'flag_over_secondary', 0,
-                                  'review_reasons', '{}'::jsonb);
+                                  'merged', 0, 'review_reasons', '{}'::jsonb);
   inc text[];
+  n_merged int;
+  v_mname text := nullif(btrim(r ->> 'model_name'), '');
+  v_msrc text := case when nullif(btrim(r ->> 'model_name'), '') is null then null else coalesce(r ->> 'model_name_source', 'run_files') end;
 begin
   -- the run (created once; the same label with other settings is refused)
   select * into run from cms.cms_mapping_runs where run_label = r ->> 'label' for update;
@@ -508,8 +578,8 @@ begin
     if coalesce((r ->> 'active')::boolean, false) then
       update cms.cms_mapping_runs set is_active = false where subject = 'math' and is_active;
     end if;
-    insert into cms.cms_mapping_runs (run_label, model, model_name, prompt_version, library_snapshot, question_snapshot, is_active, note, import_id, created_by)
-      values (r ->> 'label', r ->> 'model', r ->> 'model_name', r ->> 'prompt_version', r -> 'library_snapshot', r -> 'question_snapshot',
+    insert into cms.cms_mapping_runs (run_label, model, model_name, model_name_source, prompt_version, library_snapshot, question_snapshot, is_active, note, import_id, created_by)
+      values (r ->> 'label', r ->> 'model', v_mname, v_msrc, r ->> 'prompt_version', r -> 'library_snapshot', r -> 'question_snapshot',
               coalesce((r ->> 'active')::boolean, false), r ->> 'note', v_import, v_by)
       returning * into run;
     out := out || jsonb_build_object('run_created', true);
@@ -517,6 +587,15 @@ begin
         or run.library_snapshot ->> 'sha256' <> r -> 'library_snapshot' ->> 'sha256'
         or run.question_snapshot ->> 'sha256' <> r -> 'question_snapshot' ->> 'sha256' then
     raise exception 'Mapping run % exists with another model, prompt or snapshot: give the new run its own label.', run.run_label;
+  elsif v_mname is not null and run.model_name is distinct from v_mname then
+    -- the model id: filled in once when the run has none (audited); a different one is refused
+    if run.model_name is not null then
+      raise exception 'Mapping run % has model id % (%); the load gives %.', run.run_label, run.model_name, run.model_name_source, v_mname;
+    end if;
+    update cms.cms_mapping_runs set model_name = v_mname, model_name_source = v_msrc where run_id = run.run_id returning * into run;
+    insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_user, by_label, import_id)
+      values ('mapping', 'cms_mapping_runs', run.run_label, 'mapping_load', 'model id set (' || replace(v_msrc, '_', ' ') || ')',
+              jsonb_build_object('model_name', jsonb_build_object('before', null, 'after', v_mname), 'model_name_source', v_msrc), null, v_by, v_import);
   end if;
   out := out || jsonb_build_object('run_id', run.run_id, 'run_active', run.is_active);
 
@@ -591,6 +670,9 @@ begin
                                                      else 'link_review' end);
       end if;
     end loop;
+    -- the same MCR twice (a group already accepted as an MCR the mapping also names): merged, audited
+    n_merged := cms.cms_mapping_merge_duplicates(array[v_mapping], 'at load', v_by);
+    if n_merged > 0 then inc := inc || array_fill('merged'::text, array[n_merged]); v_flags := v_flags || '["duplicate_mcr_merged"]'::jsonb; end if;
     select coalesce(jsonb_agg(distinct x), '[]') into v_flags from jsonb_array_elements(v_flags) x;
     if v_flags <> '[]' then
       update cms.cms_question_mappings set flags = v_flags where mapping_id = v_mapping;
@@ -690,6 +772,85 @@ select micro_id,
   from cms.cms_question_micro_links
  group by micro_id;
 grant select on cms.cms_micro_concept_link_counts to authenticated;
+
+-- ---------------------------------------------------------------- the Tree's combined counts (Sambit 20 Dec 2026)
+-- cms_micro_concept_tree_stats: cms_micro_concept_stats (0071, unchanged) with the question counts and the band counts taken
+-- from the question links (hand + the ACTIVE run's resolved links; a question counted once per MCR, as primary if any of its
+-- links is), the hand / mapping split, and the STAGED links "waiting on a group": active-run links to a pending discovery
+-- group recorded as equal to this MCR. Flags, cross-concept and approved counts stay those of the hand links (0071).
+-- Same band rule as 0071: Simple, Medium, Complex count primary questions only; Achiever counts primary and secondary.
+create view cms.cms_micro_concept_tree_stats with (security_invoker = true) as
+with waiting as (
+  select g.existing_match_micro_id as micro_id,
+         count(distinct m.question_id) filter (where l.role = 'primary')::int as n_primary_waiting,
+         count(distinct m.question_id) filter (where l.role = 'secondary')::int as n_secondary_waiting
+    from cms.cms_question_mapping_links l
+    join cms.cms_question_mappings m on m.mapping_id = l.mapping_id and m.is_active
+    left join cms.cms_mapping_proposals p on p.proposal_pk = l.proposal_pk
+    join cms.cms_discovery_groups g on g.group_pk = coalesce(l.group_pk, p.group_pk)
+   where l.removed_at is null and l.state = 'staged' and g.status = 'pending' and g.existing_match_micro_id is not null
+   group by g.existing_match_micro_id)
+select s.micro_id, s.concept_id, s.name, s.statement, s.type, s.status, s.failure_description, s.origin, s.notes, s.local_ref,
+       s.ceiling_complexity, s.approved_at, s.created_at, s.updated_at, s.concept_name, s.concept_class, s.subject,
+       coalesce(k.n_primary, 0) as n_primary, coalesce(k.n_secondary, 0) as n_secondary,
+       coalesce(k.n_simple, 0) as n_simple, coalesce(k.n_medium, 0) as n_medium, coalesce(k.n_complex, 0) as n_complex,
+       coalesce(k.n_achiever, 0) as n_achiever,
+       coalesce(k.n_simple, 0) + coalesce(k.n_medium, 0) + coalesce(k.n_complex, 0) + coalesce(k.n_achiever, 0) as n_band_total,
+       s.n_flagged, s.n_cross, s.n_primary_approved, s.n_misconceptions,
+       coalesce(k.n_primary_hand, 0) as n_primary_hand, coalesce(k.n_secondary_hand, 0) as n_secondary_hand,
+       coalesce(k.n_primary_mapping, 0) as n_primary_mapping, coalesce(k.n_secondary_mapping, 0) as n_secondary_mapping,
+       coalesce(w.n_primary_waiting, 0) as n_primary_waiting, coalesce(w.n_secondary_waiting, 0) as n_secondary_waiting
+  from cms.cms_micro_concept_stats s
+  left join lateral (
+    select count(*) filter (where x.prim)::int as n_primary,
+           count(*) filter (where not x.prim)::int as n_secondary,
+           count(*) filter (where x.prim and b.band = 'Simple')::int as n_simple,
+           count(*) filter (where x.prim and b.band = 'Medium')::int as n_medium,
+           count(*) filter (where x.prim and b.band = 'Complex')::int as n_complex,
+           count(*) filter (where b.band = 'Achiever')::int as n_achiever,
+           count(*) filter (where x.ph)::int as n_primary_hand, count(*) filter (where x.sh)::int as n_secondary_hand,
+           count(*) filter (where x.pm)::int as n_primary_mapping, count(*) filter (where x.sm)::int as n_secondary_mapping
+      from (select l.question_id, bool_or(l.role = 'primary') as prim,
+                   bool_or(l.source = 'hand' and l.role = 'primary') as ph, bool_or(l.source = 'hand' and l.role = 'secondary') as sh,
+                   bool_or(l.source = 'mapping' and l.role = 'primary') as pm, bool_or(l.source = 'mapping' and l.role = 'secondary') as sm
+              from cms.cms_question_micro_links l where l.micro_id = s.micro_id group by l.question_id) x
+      join cms.cms_questions q on q.question_id = x.question_id and q.retired_at is null
+      join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
+      cross join lateral (select case when v.tier in ('Achiever', 'Super Achiever') then 'Achiever' else v.math_difficulty end as band) b
+  ) k on true
+  left join waiting w on w.micro_id = s.micro_id;
+grant select on cms.cms_micro_concept_tree_stats to authenticated;
+
+-- cms_micro_concept_tree_concepts: cms_micro_concept_concepts (0071, unchanged) with "N questions" from the question links
+-- (hand + the active run's resolved links), the split, and the questions WAITING on a pending discovery group of the concept
+-- (active-run staged links, proposals included).
+create view cms.cms_micro_concept_tree_concepts with (security_invoker = true) as
+with ql as (
+  select l.question_id, l.role, l.source, x.concept_id
+    from cms.cms_question_micro_links l join cms.cms_micro_concepts x on x.micro_id = l.micro_id),
+a as (
+  select concept_id, count(distinct question_id)::int as n_questions,
+         count(distinct question_id) filter (where role = 'primary')::int as n_primary_questions,
+         count(distinct question_id) filter (where source = 'hand')::int as n_questions_hand,
+         count(distinct question_id) filter (where source = 'mapping')::int as n_questions_mapping
+    from ql group by concept_id),
+w as (
+  select g.concept_id, count(distinct m.question_id)::int as n_waiting,
+         count(distinct m.question_id) filter (where l.role = 'primary')::int as n_waiting_primary
+    from cms.cms_question_mapping_links l
+    join cms.cms_question_mappings m on m.mapping_id = l.mapping_id and m.is_active
+    left join cms.cms_mapping_proposals p on p.proposal_pk = l.proposal_pk
+    join cms.cms_discovery_groups g on g.group_pk = coalesce(l.group_pk, p.group_pk)
+   where l.removed_at is null and l.state = 'staged' and g.status = 'pending'
+   group by g.concept_id)
+select c.concept_id, c.name, c.class, c.subject, c.n_micro, c.n_micro_active, c.n_micro_retired,
+       coalesce(a.n_questions, 0) as n_questions, coalesce(a.n_primary_questions, 0) as n_primary_questions,
+       coalesce(a.n_questions_hand, 0) as n_questions_hand, coalesce(a.n_questions_mapping, 0) as n_questions_mapping,
+       coalesce(w.n_waiting, 0) as n_waiting, coalesce(w.n_waiting_primary, 0) as n_waiting_primary
+  from cms.cms_micro_concept_concepts c
+  left join a on a.concept_id = c.concept_id
+  left join w on w.concept_id = c.concept_id;
+grant select on cms.cms_micro_concept_tree_concepts to authenticated;
 
 -- ---------------------------------------------------------------- live links with their target's name, type, concept and an identity for comparing runs
 -- ident: the MCR (resolved, named, or the one a group was accepted as / recorded equal to), else the group, else the proposal.
@@ -873,6 +1034,9 @@ declare
   l record;
   t cms.cms_mapping_targets;
   pr cms.cms_mapping_proposals;
+  v_ident text;
+  v_label text;
+  seen jsonb := '{}';
 begin
   if not cms.cms_is_admin(uid) then
     raise exception 'Only the CMS admin can edit mappings.' using errcode = '42501';
@@ -934,6 +1098,15 @@ begin
     else
       raise exception 'Unknown target kind "%".', v_kind;
     end if;
+    -- the same micro-concept only once (Sambit 20 Dec 2026): an MCR, or a group / proposal already accepted as that MCR
+    v_ident := case v_kind when 'micro' then v_micro
+                 when 'discovery_group' then case when t.status in ('accepted', 'accepted_existing') and t.micro_id is not null then t.micro_id else 'g' || v_group end
+                 else coalesce((select g.result_micro_id from cms.cms_discovery_groups g where g.group_pk = pr.group_pk and g.status in ('accepted', 'accepted_existing')), 'p' || v_prop) end;
+    if seen ? v_ident then
+      v_label := case when v_ident like 'MCR-%' then v_ident when v_kind = 'proposal' then 'proposal ' || pr.proposal_id else t.key end;
+      raise exception '% is already linked to this question as the %. A micro-concept can be linked only once.', v_label, seen ->> v_ident;
+    end if;
+    seen := seen || jsonb_build_object(v_ident, d ->> 'role');
     i := case when d ->> 'role' = 'primary' then 0 else n_sec + 1 end;
     if d ->> 'role' = 'secondary' then n_sec := n_sec + 1; end if;
     select * into ex from cms.cms_question_mapping_links k

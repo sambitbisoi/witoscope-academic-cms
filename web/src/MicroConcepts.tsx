@@ -11,7 +11,7 @@ import { STATUS_LABEL } from './logic';
 import { flagQuestion, linksOfQuestion, matchingMicros, microConcepts, microMisconceptions, microOne, microQuestions, microsOf, setMicroStatus,
   type LinkedMisconception, type MicroConceptRow, type MicroQuestion } from './microApi';
 import { anyMicroFilter, BAND_MIN, BANDS, cascadeSummary, gaps, MICRO_STATUS_LABEL, microHash, microMatches, NO_MICRO_FILTERS, shortSkipReason, sortMicros,
-  TOTAL_MAX, TOTAL_MIN, TYPE_LABEL, linkCountText, type CascadeResult, type MicroFilters, type MicroSel, type MicroStats } from './microLogic';
+  TOTAL_MAX, TOTAL_MIN, TYPE_LABEL, conceptQuestionText, linkCountText, type CascadeResult, type MicroFilters, type MicroSel, type MicroStats } from './microLogic';
 
 const go = (s: MicroSel) => { location.hash = microHash(s); };
 
@@ -91,7 +91,7 @@ export function MicroConceptsScreen({ sel }: { sel: MicroSel }) {
           {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <select aria-label="Status" value={f.status} onChange={(e) => set({ status: e.target.value })}><option value="">All statuses</option>
           {Object.entries(MICRO_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <label className="check"><input type="checkbox" checked={f.noQuestions} onChange={(e) => set({ noQuestions: e.target.checked })} /> No primary questions</label>
+        <label className="check" title="No primary question from the hand links or the active mapping run (links waiting on a Discovery group not counted)"><input type="checkbox" checked={f.noQuestions} onChange={(e) => set({ noQuestions: e.target.checked })} /> No primary questions</label>
         <label className="check"><input type="checkbox" checked={f.shortfall} onChange={(e) => set({ shortfall: e.target.checked })} /> Shortfall in a band</label>
         <label className="check"><input type="checkbox" checked={f.flagged} onChange={(e) => set({ flagged: e.target.checked })} /> Has flagged questions</label>
         <label className="check"><input type="checkbox" checked={f.cross} onChange={(e) => set({ cross: e.target.checked })} /> Cross-concept</label>
@@ -113,7 +113,8 @@ export function MicroConceptsScreen({ sel }: { sel: MicroSel }) {
                   <span className="caret" aria-hidden>{isOpen ? '▾' : '▸'}</span>
                   <span className="micro-cname">{c.name}</span>
                   <span className="tag level">Class {c.class}</span>
-                  <span className="muted small">{c.n_micro} micro-concept{c.n_micro === 1 ? '' : 's'} · <span className={c.n_micro_active === c.n_micro && c.n_micro ? 'ok-text' : ''}>{c.n_micro_active} approved</span> · {c.n_questions} question{c.n_questions === 1 ? '' : 's'}
+                  <span className="muted small">{c.n_micro} micro-concept{c.n_micro === 1 ? '' : 's'} · <span className={c.n_micro_active === c.n_micro && c.n_micro ? 'ok-text' : ''}>{c.n_micro_active} approved</span> · {conceptQuestionText(c).main}
+                    {conceptQuestionText(c).split && <> ({conceptQuestionText(c).split})</>}{conceptQuestionText(c).waiting && <> · <span className="waiting-text">{conceptQuestionText(c).waiting}</span></>}
                     {match && <> · <strong>{match.get(c.concept_id)?.size ?? 0} match</strong></>}</span>
                   <Id>{c.concept_id}</Id>
                 </button>
@@ -154,7 +155,7 @@ function StatusTag({ s }: { s: string }) {
 export function GapStrip({ m }: { m: MicroStats }) {
   const g = gaps(m);
   return (
-    <span className="gap-strip" title={`Target: ${BAND_MIN}+ in each band, ${TOTAL_MIN} to ${TOTAL_MAX} in total. Simple, Medium and Complex count primary questions only; Achiever counts primary and secondary.`}>
+    <span className="gap-strip" title={`Target: ${BAND_MIN}+ in each band, ${TOTAL_MIN} to ${TOTAL_MAX} in total. Simple, Medium and Complex count primary questions only; Achiever counts primary and secondary. Hand links and the active mapping run both count; links waiting on a Discovery group do not.`}>
       {BANDS.map((b) => (
         <span key={b} className={`gap-cell ${g.counts[b] < BAND_MIN ? 'short' : 'ok'}`}><span className="gap-b">{b === 'Achiever' ? 'Ach' : b.slice(0, 3)}</span> {g.counts[b]}</span>
       ))}
@@ -176,7 +177,7 @@ function MicroRow({ m, isOpen, selected, onToggle, onSelect, questions, selQ, on
             {m.n_flagged > 0 && <span className="tag flag-tag" title="Flagged questions are skipped when the micro-concept is approved">⚑ {m.n_flagged} flagged</span>}
             <Id>{m.micro_id}</Id></div>
           <div className="micro-statement">{m.statement ?? <span className="muted">No statement</span>}</div>
-          <div className="micro-meta small"><span>{linkCountText(m).main}{m.status === 'active' || m.n_primary_approved ? ` · ${m.n_primary_approved} approved` : ''}</span>{linkCountText(m).split && <span className="muted"> ({linkCountText(m).split})</span>} <GapStrip m={m} /></div>
+          <div className="micro-meta small"><span>{linkCountText(m).main}{m.status === 'active' || m.n_primary_approved ? ` · ${m.n_primary_approved} approved` : ''}</span>{linkCountText(m).split && <span className="muted"> ({linkCountText(m).split})</span>}{linkCountText(m).waiting && <span className="waiting-text"> · {linkCountText(m).waiting}</span>} <GapStrip m={m} /></div>
         </div>
       </div>
       {isOpen && (
@@ -245,7 +246,7 @@ function MicroPane({ id, onDone }: { id: string; onDone: (r: CascadeResult) => v
         <dt>Failure</dt><dd>{m.failure_description ?? <span className="muted">—</span>}</dd>
         <dt>Origin</dt><dd>{m.origin ?? <span className="muted">—</span>}</dd>
         <dt>Notes</dt><dd>{m.notes ?? <span className="muted">—</span>}</dd>
-        <dt>Questions</dt><dd>{linkCountText(m).main} · {m.n_primary_approved} approved{linkCountText(m).split && <span className="muted"> ({linkCountText(m).split})</span>}</dd>
+        <dt>Questions</dt><dd>{linkCountText(m).main} · {m.n_primary_approved} approved{linkCountText(m).split && <span className="muted"> ({linkCountText(m).split})</span>}{linkCountText(m).waiting && <span className="waiting-text"> · {linkCountText(m).waiting}</span>}</dd>
         <dt>Gap strip</dt><dd><GapStrip m={m} /></dd>
         {m.local_ref && <><dt>Workbook ref</dt><dd className="mono">{m.local_ref}</dd></>}
       </dl>

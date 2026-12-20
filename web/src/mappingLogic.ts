@@ -136,16 +136,31 @@ export function filterOptions(rows: MapRow[]) {
 
 // ---------------------------------------------------------------- editing a mapping
 export type TargetRef = { kind: 'micro'; micro_id: string } | { kind: 'discovery_group'; group_pk: number } | { kind: 'proposal'; proposal_pk: number };
-export interface EditLink { role: 'primary' | 'secondary'; association: 'high' | 'medium' | 'low'; target: TargetRef; label: string; concept: string | null }
+/** mcr: the micro-concept the link is (an MCR, or a group / proposal already accepted as one); null for a pending group or proposal. */
+export interface EditLink { role: 'primary' | 'secondary'; association: 'high' | 'medium' | 'low'; target: TargetRef; label: string; concept: string | null; mcr?: string | null }
 
 export const targetOf = (l: LinkRow): TargetRef =>
   l.target_kind === 'micro' ? { kind: 'micro', micro_id: l.micro_id! }
     : l.target_kind === 'discovery_group' ? { kind: 'discovery_group', group_pk: l.group_pk! } : { kind: 'proposal', proposal_pk: l.proposal_pk! };
 export const targetKey = (t: TargetRef) => (t.kind === 'micro' ? `m:${t.micro_id}` : t.kind === 'discovery_group' ? `g:${t.group_pk}` : `p:${t.proposal_pk}`);
 
+const DECIDED = ['accepted', 'accepted_existing'];
+/** The MCR a link is: resolved, named, or the one its group was accepted as (not a group only recorded as equal). */
+export const linkMcr = (l: LinkRow): string | null =>
+  l.resolved_micro_id ?? l.micro_id ?? (DECIDED.includes(l.target_status ?? '') && /^MCR-/.test(l.ident) ? l.ident : null);
+
 export function editFrom(links: LinkRow[]): EditLink[] {
   return [...links].sort((a, b) => a.position - b.position)
-    .map((l) => ({ role: l.role, association: l.association, target: targetOf(l), label: l.target_name ?? l.ident, concept: l.target_concept_id }));
+    .map((l) => ({ role: l.role, association: l.association, target: targetOf(l), label: l.target_name ?? l.ident, concept: l.target_concept_id, mcr: linkMcr(l) }));
+}
+
+/** Why a target can't be added: already linked to the question (the same target, or the same MCR), as primary or secondary. null = it can. */
+export function alreadyLinked(links: EditLink[], target: TargetRef, mcr: string | null): string | null {
+  const k = targetKey(target);
+  const hit = links.find((l) => targetKey(l.target) === k || (mcr != null && l.mcr === mcr));
+  if (!hit) return null;
+  const name = mcr ?? hit.label;
+  return `${name} is already linked to this question as the ${hit.role}. A micro-concept can be linked only once.`;
 }
 
 /** What is wrong with an edit before it is saved (the database checks the same). */
@@ -155,6 +170,8 @@ export function editProblems(links: EditLink[], maxSecondary: number): string[] 
   if (nPrim !== 1) out.push('Choose exactly one primary micro-concept.');
   const keys = links.map((l) => targetKey(l.target));
   if (new Set(keys).size !== keys.length) out.push('A micro-concept can be listed only once.');
+  const mcrs = links.map((l) => l.mcr).filter((m): m is string => !!m);
+  for (const m of [...new Set(mcrs.filter((m, i) => mcrs.indexOf(m) !== i))]) out.push(`${m} is listed twice (as two links that are the same micro-concept): remove one.`);
   const nSec = links.length - nPrim;
   if (nSec > maxSecondary) out.push(`More than ${maxSecondary} secondaries (the setting); it saves, with a flag.`);
   return out;
@@ -169,6 +186,12 @@ export function editPayload(links: EditLink[]) {
 export function editChanged(before: EditLink[], after: EditLink[]): boolean {
   const sig = (xs: EditLink[]) => JSON.stringify(editPayload(xs));
   return sig(before) !== sig(after);
+}
+
+/** A model's mapping can be accepted as it is when that model mapped the question and gave a primary. Claude low confidence: no
+ *  primary, so Edit; Gemini can still be accepted when it has a primary (Sambit 20 Dec 2026: its second opinion helps exactly there). */
+export function canAcceptRun(row: Pick<MapRow, 'c_run' | 'g_run'>, model: 'claude' | 'gemini', links: Pick<LinkRow, 'role'>[]): boolean {
+  return !!(model === 'claude' ? row.c_run : row.g_run) && links.some((l) => l.role === 'primary');
 }
 
 export function nextInList(rows: MapRow[], sel: string | null): string | null {

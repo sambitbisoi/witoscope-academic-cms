@@ -1454,3 +1454,5 @@ main.wide.mapping-main { max-width: 1840px; }
 .tag.conf-low { background: var(--warn-bg); color: var(--warn); }
 .disc-maporigin { margin: 4px 0; }
 .mapping .filters select[aria-label="Concept"] { max-width: 280px; }
+/* 0081 checkpoint 3: Tree counts waiting on a Discovery group (staged mapping links) */
+.waiting-text { color: #8a6d1a; }

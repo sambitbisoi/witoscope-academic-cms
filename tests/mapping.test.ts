@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildPlan, dryRun, readModelName, type DryWorld, fileProblems, groupOf, linkState, normDecision, normMove, type PlanLink, readInput, reasonKey,
+import { buildPlan, dryRun, modelId, modelIdAction, readModelName, type DryWorld, fileProblems, groupOf, linkState, normDecision, normMove, type PlanLink, readInput, reasonKey,
   type TargetRow, textHash } from '../scripts/lib/mapping.ts';
 
 const FIX = join(import.meta.dirname, 'fixtures/mapping-run');
@@ -154,5 +154,21 @@ describe('dry run counts', () => {
     expect(r).toMatchObject({ questions: 5, mappings_new: 5, low_confidence: 1, links_new: 7, staged: 5, resolved: 1, review: 1, activated: 5, flag_over_secondary: 1,
       flag_text: 1, duplicate_dropped: 1, proposals_new: 1, discovery_groups_new: 1, review_reasons: { 'discovery group text changed since mapping': 1 } });
     expect(dryRun(plan, { ...world({ groups, micros, active: false }), mapped: (x) => x === 'FQ001' }, 4)).toMatchObject({ mappings_existing: 1, mappings_new: 4, left_inactive: 4, discovery_groups_new: 0, flag_over_secondary: 0 });
+  });
+});
+
+describe('model id set by hand (--model-name, Sambit 20 Dec 2026)', () => {
+  it('--model-name wins and is recorded as set by hand; else the run files; else empty', () => {
+    expect(modelId('claude-sonnet-5-5', 'something-else')).toEqual({ modelName: 'claude-sonnet-5-5', modelNameSource: 'by_hand' });
+    expect(modelId(null, 'gemini-x')).toEqual({ modelName: 'gemini-x', modelNameSource: 'run_files' });
+    expect(modelId('  ', null)).toEqual({ modelName: null, modelNameSource: null });
+    expect(() => modelId('bad name!', null)).toThrow(/not a model id/);
+  });
+  it('a run that exists: set the id when it has none, stop when it has another', () => {
+    expect(modelIdAction(false, null, 'm')).toBe('none');
+    expect(modelIdAction(true, null, 'm')).toBe('set');
+    expect(modelIdAction(true, 'm', 'm')).toBe('none');
+    expect(modelIdAction(true, 'other', 'm')).toBe('conflict');
+    expect(modelIdAction(true, 'other', null)).toBe('none');
   });
 });

@@ -55,7 +55,7 @@ export interface PlanQuestion { question_id: string; question_version: number; b
   decision: Decision; move_kind: MoveKind | null; via_dedupe: boolean; new_concept_id: string | null; confidence: Assoc; reason: string | null;
   tentative: { primary: string | null; secondary: { key: string; association: string }[] } | null; flags: string[]; links: PlanLink[] }
 
-export interface MappingInput { dir: string; model: string; modelName: string | null; runLabel: string; prompt: string; links: LinksFile; low: LowConf[];
+export interface MappingInput { dir: string; model: string; modelName: string | null; modelNameSource: 'run_files' | 'by_hand' | null; runLabel: string; prompt: string; links: LinksFile; low: LowConf[];
   conceptGroup: Record<string, number>; libGroup: Record<string, number | null>; snapshotVersion: Record<string, number>;
   librarySnapshot: { file: string; sha256: string; taken?: string }; questionSnapshot: { file: string; sha256: string; taken?: string } }
 
@@ -79,14 +79,24 @@ export function normMove(k: string | null | undefined): { move_kind: MoveKind | 
 const assoc = (a: string): Assoc => { if (a === 'high' || a === 'medium' || a === 'low') return a; throw new Error(`unknown association "${a}"`); };
 export const groupOf = (s: string | undefined | null) => { const m = /^G?(\d+)$/i.exec(String(s ?? '').trim()); return m ? Number(m[1]) : null; };
 
-export function readInput(dir: string, model: string): MappingInput {
+/** The model id of a run: --model-name (set by hand, Sambit 20 Dec 2026) wins over the run files; null when neither says. */
+export function modelId(byHand: string | null | undefined, fromFiles: string | null): { modelName: string | null; modelNameSource: 'run_files' | 'by_hand' | null } {
+  const h = byHand?.trim();
+  if (h) {
+    if (!/^[a-z0-9][a-z0-9._-]{1,60}$/i.test(h)) throw new Error(`--model-name "${h}" is not a model id (letters, digits, . _ -)`);
+    return { modelName: h, modelNameSource: 'by_hand' };
+  }
+  return fromFiles ? { modelName: fromFiles, modelNameSource: 'run_files' } : { modelName: null, modelNameSource: null };
+}
+
+export function readInput(dir: string, model: string, o: { modelName?: string | null } = {}): MappingInput {
   const J = (p: string) => JSON.parse(readFileSync(join(dir, p), 'utf8'));
   const links = J(`loader/links-${model}.json`) as LinksFile;
   const low = J(`loader/low-confidence-${model}.json`) as LowConf[];
   const conceptGroup = J('data/concept_group.json') as Record<string, number>;
   const lib = J(links.library_snapshot) as { taken?: string; items: { key: string; group: number | null }[] };
   const qs = J(links.question_snapshot) as { taken?: string; questions: { question_id: string; current_version: number }[] };
-  return { dir, model, modelName: readModelName(dir, model), runLabel: links.run_id, prompt: links.prompt, links, low, conceptGroup,
+  return { dir, model, ...modelId(o.modelName, readModelName(dir, model)), runLabel: links.run_id, prompt: links.prompt, links, low, conceptGroup,
     libGroup: Object.fromEntries(lib.items.map((i) => [i.key, i.group ?? null])),
     snapshotVersion: Object.fromEntries(qs.questions.map((q) => [q.question_id, q.current_version])),
     librarySnapshot: { file: links.library_snapshot, sha256: fileSha(join(dir, links.library_snapshot)), taken: lib.taken },
@@ -206,6 +216,11 @@ export function linkState(l: PlanLink, q: { question_id: string; question_versio
   if (!l.key_hash || m.text_hash !== l.key_hash) return R(`group accepted as ${g.micro_id} with a changed text`);
   return { state: 'resolved', reason: null, resolved_micro_id: g.micro_id, via: 'direct' };
 }
+/** What the load does with the run's model id: nothing, set it (the run exists without one), or stop (it has another). */
+export function modelIdAction(runExists: boolean, stored: string | null, given: string | null): 'none' | 'set' | 'conflict' {
+  if (!runExists || !given || stored === given) return 'none';
+  return stored ? 'conflict' : 'set';
+}
 /** Review reasons grouped as the database groups them (numbers and ids → #). */
 export const reasonKey = (r: string) => r.replace(/(MCR-[0-9]+|v[0-9]+|[0-9]+)/g, '#');
 
@@ -251,7 +266,7 @@ export function dryRun(plan: { questions: PlanQuestion[]; proposals: FileProposa
 
 /** The payload of one cms_mapping_load_batch call. */
 export function payload(inp: MappingInput, plan: { questions: PlanQuestion[]; proposals: FileProposal[] }, o: { active: boolean; importId: number | null; by: string; maxSecondary: number; note?: string }) {
-  return { run: { label: inp.runLabel, model: inp.model, model_name: inp.modelName, prompt_version: inp.prompt,
+  return { run: { label: inp.runLabel, model: inp.model, model_name: inp.modelName, model_name_source: inp.modelNameSource, prompt_version: inp.prompt,
       library_snapshot: inp.librarySnapshot, question_snapshot: inp.questionSnapshot, active: o.active, note: o.note ?? null },
     import_id: o.importId, by: o.by, max_secondary: o.maxSecondary,
     proposals: plan.proposals.map((p) => ({ proposal_id: p.proposal_id, title: p.title, statement: p.statement, type: p.type, home_concept_id: p.home_concept_id,
@@ -263,11 +278,11 @@ export function payload(inp: MappingInput, plan: { questions: PlanQuestion[]; pr
 type Tx = postgres.Sql | postgres.TransactionSql;
 export type DryWorld = World & Parameters<typeof dryRun>[1];
 export async function loadWorld(sql: Tx, inp: Pick<MappingInput, 'runLabel' | 'model' | 'prompt' | 'librarySnapshot' | 'questionSnapshot' | 'snapshotVersion'>,
-  qids: string[], active: boolean): Promise<{ w: DryWorld; maxSecondary: number; runExists: boolean }> {
+  qids: string[], active: boolean): Promise<{ w: DryWorld; maxSecondary: number; runExists: boolean; runModelName: string | null }> {
   const qs = await sql<QuestionRow[]>`select question_id, current_version, retired_at is not null as retired from cms.cms_questions where question_id = any (${qids})`;
   const targets = await sql<TargetRow[]>`select target_kind, key, group_pk::int as group_pk, status, micro_id, text_hash, run_superseded from cms.cms_mapping_targets`;
-  const [run] = await sql<{ run_id: number; is_active: boolean; model: string; prompt_version: string; lib: string; qsn: string }[]>`
-    select run_id::int, is_active, model, prompt_version, library_snapshot ->> 'sha256' as lib, question_snapshot ->> 'sha256' as qsn
+  const [run] = await sql<{ run_id: number; is_active: boolean; model: string; prompt_version: string; lib: string; qsn: string; model_name: string | null }[]>`
+    select run_id::int, is_active, model, prompt_version, model_name, library_snapshot ->> 'sha256' as lib, question_snapshot ->> 'sha256' as qsn
       from cms.cms_mapping_runs where run_label = ${inp.runLabel}`;
   if (run && (run.model !== inp.model || run.prompt_version !== inp.prompt || run.lib !== inp.librarySnapshot.sha256 || run.qsn !== inp.questionSnapshot.sha256)) {
     throw new Error(`mapping run ${inp.runLabel} exists with another model, prompt or snapshot: give the new run its own label`);
@@ -286,5 +301,5 @@ export async function loadWorld(sql: Tx, inp: Pick<MappingInput, 'runLabel' | 'm
     proposalGroup: (pid) => (props.has(pid) ? props.get(pid)! : undefined), runActive: run ? run.is_active : active,
     mapped: (q) => mapped.has(q), activeElsewhere: (q) => activeElsewhere.has(q), proposalExists: (pid) => props.has(pid),
     snapshotVersion: (q) => inp.snapshotVersion[q] };
-  return { w, maxSecondary: Number(cfg?.n ?? 4), runExists: !!run };
+  return { w, maxSecondary: Number(cfg?.n ?? 4), runExists: !!run, runModelName: run?.model_name ?? null };
 }

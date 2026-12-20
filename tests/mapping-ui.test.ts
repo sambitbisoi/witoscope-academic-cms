@@ -2,9 +2,9 @@
 // (the screen saves only through the audited functions and never writes a question).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { editChanged, editFrom, editPayload, editProblems, filterOptions, filterRows, inList, listCounts, mapHash, matchClass, nextInList, NO_FILTERS,
+import { alreadyLinked, canAcceptRun, editChanged, editFrom, editPayload, editProblems, filterOptions, filterRows, inList, listCounts, mapHash, matchClass, nextInList, NO_FILTERS,
   parseMapRoute, secondaryLabel, type LinkRow, type MapRow } from '../web/src/mappingLogic.ts';
-import { linkCountText } from '../web/src/microLogic.ts';
+import { conceptQuestionText, gaps, linkCountText, microMatches, type MicroStats, NO_MICRO_FILTERS } from '../web/src/microLogic.ts';
 import { parseRoute } from '../web/src/logic.ts';
 
 const row = (p: Partial<MapRow>): MapRow => ({
@@ -125,10 +125,10 @@ describe('Mapping tab: editing a mapping', () => {
 
 describe('Tree: combined link counts', () => {
   it('uses the combined view when there, with the hand / mapping split only when the mapping adds links', () => {
-    expect(linkCountText({ n_primary: 3, n_secondary: 1 })).toEqual({ main: '3 primary · 1 secondary', split: null });
+    expect(linkCountText({ n_primary: 3, n_secondary: 1 })).toEqual({ main: '3 primary · 1 secondary', split: null, waiting: null });
     expect(linkCountText({ n_primary: 3, n_secondary: 1, links: { n_primary: 3, n_secondary: 1, n_primary_hand: 3, n_secondary_hand: 1, n_primary_mapping: 0, n_secondary_mapping: 0 } }).split).toBeNull();
     expect(linkCountText({ n_primary: 3, n_secondary: 1, links: { n_primary: 10, n_secondary: 6, n_primary_hand: 3, n_secondary_hand: 1, n_primary_mapping: 8, n_secondary_mapping: 5 } }))
-      .toEqual({ main: '10 primary · 6 secondary', split: 'hand 3 + 1 · mapping 8 + 5' });
+      .toEqual({ main: '10 primary · 6 secondary', split: 'hand 3 + 1 · mapping 8 + 5', waiting: null });
   });
 });
 
@@ -142,5 +142,71 @@ describe('Mapping tab: source checks', () => {
   });
   it('explicit Save and next, Needs another look and Skip; the bulk bar accepts Claude / Gemini or marks needs another look', () => {
     for (const t of ['Save and next', 'Needs another look', 'Skip', 'Accept Claude', 'Accept Gemini', 'Mark needs another look', 'Open it in Discovery']) expect(screen).toContain(t);
+  });
+});
+
+// ---------------------------------------------------------------- checkpoint 3 (Sambit 20 Dec 2026)
+describe('Edit refuses a micro-concept already linked to the question', () => {
+  const base = editFrom([link({}), link({ link_id: 2, role: 'secondary', position: 1, target_kind: 'discovery_group', micro_id: null, group_pk: 1340, discovery_key: 'C/G3',
+    resolved_micro_id: 'MCR-0312', resolved_via: 'existing', ident: 'MCR-0312', target_name: 'Same skill', target_status: 'accepted_existing' }),
+  link({ link_id: 3, role: 'secondary', position: 2, target_kind: 'discovery_group', micro_id: null, group_pk: 77, discovery_key: 'C/G9', resolved_micro_id: null, resolved_via: null,
+    state: 'staged', ident: 'MCR-0009', target_name: 'Recorded equal only', target_status: 'pending' })]);
+  it('each link knows the MCR it is (named, resolved, or the group accepted as it; not a pending group recorded as equal)', () => {
+    expect(base.map((l) => l.mcr)).toEqual(['MCR-0001', 'MCR-0312', null]);
+  });
+  it('the same target or the same MCR, as primary or as secondary, with a clear message; anything else can be added', () => {
+    expect(alreadyLinked(base, { kind: 'micro', micro_id: 'MCR-0001' }, 'MCR-0001')).toBe('MCR-0001 is already linked to this question as the primary. A micro-concept can be linked only once.');
+    expect(alreadyLinked(base, { kind: 'micro', micro_id: 'MCR-0312' }, 'MCR-0312')).toBe('MCR-0312 is already linked to this question as the secondary. A micro-concept can be linked only once.');
+    expect(alreadyLinked(base, { kind: 'discovery_group', group_pk: 77 }, null)).toMatch(/Recorded equal only is already linked to this question as the secondary/);
+    expect(alreadyLinked(base, { kind: 'micro', micro_id: 'MCR-0009' }, 'MCR-0009')).toBeNull();   // only recorded as equal: the merge handles it if accepted so
+    expect(alreadyLinked(base, { kind: 'discovery_group', group_pk: 78 }, null)).toBeNull();
+  });
+  it('an edit that holds the same MCR twice cannot be saved', () => {
+    const twice = [...base, { role: 'secondary' as const, association: 'low' as const, target: { kind: 'micro' as const, micro_id: 'MCR-0312' }, label: 'x', concept: null, mcr: 'MCR-0312' }];
+    expect(editProblems(twice, 4)).toContain('MCR-0312 is listed twice (as two links that are the same micro-concept): remove one.');
+    expect(editProblems(base, 4)).toEqual([]);
+  });
+});
+
+describe('Accept Gemini when Claude is low confidence', () => {
+  it('a model can be accepted as it is when it mapped the question with a primary; Claude low confidence (no links) cannot, Gemini still can', () => {
+    const r = row({ c_decision: 'low_confidence', c_primary: null });
+    expect(canAcceptRun(r, 'claude', [])).toBe(false);
+    expect(canAcceptRun(r, 'gemini', [link({ model: 'gemini' })])).toBe(true);
+    expect(canAcceptRun(row({ g_run: null }), 'gemini', [link({ model: 'gemini' })])).toBe(false);
+    expect(canAcceptRun(r, 'gemini', [link({ model: 'gemini', role: 'secondary' })])).toBe(false);
+  });
+  it('the decision panel shows the hint and enables Accept Gemini from canAcceptRun', () => {
+    const src = readFileSync(new URL('../web/src/Mapping.tsx', import.meta.url), 'utf8');
+    expect(src).toContain("canAcceptRun(row, m, m === 'claude' ? claude : gemini)");
+    expect(src).toContain('Claude is low confidence (no primary): accept Gemini, or Edit.');
+  });
+});
+
+describe('Tree: combined counts with the split and what waits on a Discovery group', () => {
+  const ms = (p: Partial<MicroStats>): MicroStats => ({ micro_id: 'MCR-0001', concept_id: 'C', name: 'n', statement: null, type: 'base_skill', status: 'active', failure_description: null,
+    origin: null, notes: null, local_ref: null, ceiling_complexity: null, approved_at: null, concept_name: 'c', concept_class: 3, subject: 'math',
+    n_primary: 0, n_secondary: 0, n_simple: 0, n_medium: 0, n_complex: 0, n_achiever: 0, n_band_total: 0, n_flagged: 0, n_cross: 0, n_primary_approved: 0, n_misconceptions: 0, ...p });
+  const L = { n_primary_hand: 0, n_secondary_hand: 0, n_primary_mapping: 0, n_secondary_mapping: 0 };
+  it('nothing linked vs waiting on a group read differently', () => {
+    expect(linkCountText(ms({ links: { n_primary: 0, n_secondary: 0, ...L } }))).toEqual({ main: '0 primary · 0 secondary', split: null, waiting: null });
+    expect(linkCountText(ms({ links: { n_primary: 0, n_secondary: 0, ...L, n_primary_waiting: 2, n_secondary_waiting: 1 } })))
+      .toEqual({ main: '0 primary · 0 secondary', split: null, waiting: 'waiting on a Discovery group: 2 + 1' });
+    expect(linkCountText(ms({ n_primary: 5, n_secondary: 13, links: { n_primary: 5, n_secondary: 13, ...L, n_primary_mapping: 5, n_secondary_mapping: 13 } })))
+      .toEqual({ main: '5 primary · 13 secondary', split: 'hand 0 + 0 · mapping 5 + 13', waiting: null });
+  });
+  it('concept row: N questions (combined), the split, the questions waiting', () => {
+    expect(conceptQuestionText({ n_questions: 1 })).toEqual({ main: '1 question', split: null, waiting: null });
+    expect(conceptQuestionText({ n_questions: 12, n_questions_hand: 4, n_questions_mapping: 9, n_waiting: 30 }))
+      .toEqual({ main: '12 questions', split: 'hand 4 · mapping 9', waiting: '30 waiting on Discovery groups' });
+  });
+  it('the gap strip and "No primary questions" read the combined columns (n_primary and the bands of cms_micro_concept_tree_stats)', () => {
+    const mapped = ms({ n_primary: 5, n_simple: 2, n_medium: 2, n_complex: 1, n_achiever: 0, n_band_total: 5 });
+    expect(microMatches(mapped, { ...NO_MICRO_FILTERS, noQuestions: true })).toBe(false);
+    expect(microMatches(ms({ links: { n_primary: 0, n_secondary: 0, ...L, n_primary_waiting: 3 } }), { ...NO_MICRO_FILTERS, noQuestions: true })).toBe(true);
+    expect(gaps(mapped).shortBands).toEqual(['Complex', 'Achiever']);
+    const api = readFileSync(new URL('../web/src/microApi.ts', import.meta.url), 'utf8');
+    expect(api).toContain("TREE_STATS = 'cms_micro_concept_tree_stats'");
+    expect(api).toContain("TREE_CONCEPTS = 'cms_micro_concept_tree_concepts'");
   });
 });
