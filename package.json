@@ -61,7 +61,8 @@
     "images:plan": "tsx scripts/images-plan.ts",
     "images:load": "tsx scripts/images-load.ts",
     "images:worker": "tsx scripts/images-worker.ts",
-    "images:seed": "tsx scripts/images-seed.ts"
+    "images:seed": "tsx scripts/images-seed.ts",
+    "mapping:load": "tsx scripts/mapping-load.ts"
   },
   "devDependencies": {
     "@types/node": "22.9.0",

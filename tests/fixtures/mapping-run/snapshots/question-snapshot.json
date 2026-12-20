@@ -1,0 +1,25 @@
+{
+ "taken": "fixture",
+ "questions": [
+  {
+   "question_id": "FQ001",
+   "current_version": 1
+  },
+  {
+   "question_id": "FQ002",
+   "current_version": 1
+  },
+  {
+   "question_id": "FQ003",
+   "current_version": 1
+  },
+  {
+   "question_id": "FQ004",
+   "current_version": 1
+  },
+  {
+   "question_id": "FQ005",
+   "current_version": 1
+  }
+ ]
+}
