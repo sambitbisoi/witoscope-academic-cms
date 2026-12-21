@@ -94,6 +94,15 @@ export const lowFileOf = (linksFile: string) => join(dirname(linksFile), basenam
 
 /** The run's files: <dir>/loader/links-<model>.json, or a links file given by path (--links; Sambit 21 Dec 2026: the re-map files
  *  links-<model>-r2.json), with its low-confidence file beside it. Snapshots and data/ are read from dir. */
+/** The loader's --links rule (Sambit 21 Dec 2026): the links file is required and given by path (no fallback to the R1 files of
+ *  2026-12-20-mapping-full); it must exist and be named for the run's model (links-<model>…json). Returns the problem, or null. */
+export function linksArgProblem(links: string | null, model: string, exists: (p: string) => boolean = existsSync): string | null {
+  if (!links) return `--links <file> is required: the run's links file by path, e.g. --links ~/WitoScope/CMS-updates/2026-12-20-mapping-xgroup/loader/links-${model}-r2.json (there is no default).`;
+  if (!exists(links)) return `--links ${links}: no such file.`;
+  if (!new RegExp(`^links-${model}[-.].*\\.json$|^links-${model}\\.json$`).test(basename(links))) return `--links ${links}: the file name must start with links-${model} for --run ${model}.`;
+  return null;
+}
+
 export function readInput(dir: string, model: string, o: { modelName?: string | null; linksFile?: string | null } = {}): MappingInput {
   const J = (p: string) => JSON.parse(readFileSync(p.startsWith('/') ? p : join(dir, p), 'utf8'));
   const linksFile = o.linksFile ?? join(dir, `loader/links-${model}.json`);

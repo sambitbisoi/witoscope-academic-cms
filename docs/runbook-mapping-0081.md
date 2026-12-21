@@ -296,7 +296,7 @@ npx tsx --env-file=$E/.env.real.reader scripts/mapping-load.ts --run claude \
   --model-name claude-sonnet-5-5 --report $R/real-dry-claude.json
 ```
 
-- **`--links` is required here.** Without it the loader reads the old R1 files (`2026-12-20-mapping-full`). The low-confidence file (`low-confidence-claude-r2.json`) is read from beside it, and the snapshots from `$X`.
+- **`--links` is required** (since 21 Dec): without it, or with the other model's file, the loader stops with exit 1. There is no fallback to the old R1 files. The low-confidence file (`low-confidence-claude-r2.json`) is read from beside it, and the snapshots from `$X`.
 - **Expected** (rehearsed on the backup + 0081, 21 Dec):
   - `run MAP-2026-12-20-claude-r2 (active)`; `model id: claude-sonnet-5-5 (set by hand with --model-name)`;
   - review flags: `flagged Claude 139, Gemini 103, union 178; look first: Claude 8, Gemini 8`;

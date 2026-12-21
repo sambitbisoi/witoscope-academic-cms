@@ -2,7 +2,7 @@
 // check against the run being loaded, and the Mapping tab's flag list, filter and before / after line. Made-up keys only.
 import { describe, expect, it } from 'vitest';
 import { computeFlags, flagCounts, flagFileProblems, type FlagFile, listedOtherGroup, ownSecondaryBest, planLabel, primaries, type QInfo } from '../scripts/lib/mappingFlags.ts';
-import type { FileLink, LowConf, PlanQuestion } from '../scripts/lib/mapping.ts';
+import { type FileLink, linksArgProblem, type LowConf, type PlanQuestion } from '../scripts/lib/mapping.ts';
 import { beforeAfterLine, filterRows, inList, listCounts, mapHash, NO_FILTERS, parseMapRoute, type MapRow } from '../web/src/mappingLogic.ts';
 
 const L = (q: string, role: 'primary' | 'secondary', key: string, association = 'high', extra: Partial<FileLink> = {}): FileLink => ({ run_id: 'R', question_id: q, question_version: 1,
@@ -106,5 +106,21 @@ describe('Mapping tab: the cross-group re-map review list', () => {
     expect(beforeAfterLine(d, (k) => (k === 'OTHER/G1' ? 'A week has 7 days' : null)))
       .toBe('Before the re-map: Claude low confidence (tentative OWN/G1), Gemini OWN/G1; after: Claude A week has 7 days (OTHER/G1), Gemini OWN/G1');
     expect(beforeAfterLine(null)).toBeNull();
+  });
+});
+
+describe('mapping:load --links is required (Sambit 21 Dec 2026: no fallback to the R1 files)', () => {
+  const has = (p: string) => p.startsWith('/x/');
+  it('refuses a missing --links, a missing file and a file of the other model', () => {
+    expect(linksArgProblem(null, 'claude')).toMatch(/--links <file> is required/);
+    expect(linksArgProblem('/nowhere/links-claude-r2.json', 'claude', has)).toMatch(/no such file/);
+    expect(linksArgProblem('/x/loader/links-gemini-r2.json', 'claude', has)).toMatch(/must start with links-claude/);
+    expect(linksArgProblem('/x/loader/links-claude-r2.json', 'gemini', has)).toMatch(/must start with links-gemini/);
+    expect(linksArgProblem('/x/loader/links-claudex.json', 'claude', has)).toMatch(/must start with links-claude/);
+  });
+  it('accepts the run model\'s links file by path', () => {
+    expect(linksArgProblem('/x/loader/links-claude-r2.json', 'claude', has)).toBeNull();
+    expect(linksArgProblem('/x/loader/links-gemini-r2.json', 'gemini', has)).toBeNull();
+    expect(linksArgProblem('/x/loader/links-claude.json', 'claude', has)).toBeNull();
   });
 });

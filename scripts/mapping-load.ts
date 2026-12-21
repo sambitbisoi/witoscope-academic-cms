@@ -1,5 +1,5 @@
 // npm run mapping:load — load a question → micro-concept mapping run (migration 0081; Sambit 20 Dec 2026, Part A).
-//   npm run mapping:load -- --run claude|gemini [--group G15] [--dir <folder>] [--dry-run (default) | --write [--confirm-real]]
+//   npm run mapping:load -- --run claude|gemini --links <file> [--review-flags <file>] [--group G15] [--dir <folder>] [--dry-run (default) | --write [--confirm-real]]
 //                           [--active | --inactive] [--model-name <id>] [--report <json>]
 //   --dry-run (default)  READS ONLY (works as cms_reader, in a READ ONLY transaction): checks the files, then the library keys,
 //                        their text hashes and the question versions against the database, and reports what the load would
@@ -13,7 +13,7 @@
 //                        Without it the id is read from runs/*/meta.json and the driver files ('run_files'), else left empty.
 //                        A run that exists with no id gets it (audited); a different id is refused.
 //   --group G15          only the questions whose own concept is in batch group 15 (data/concept_group.json, v4 groups).
-//   --links <file>       the run's links file by path (Sambit 21 Dec 2026: the re-map files loader/links-<model>-r2.json); its
+//   --links <file>       REQUIRED (no fallback to the R1 files; Sambit 21 Dec 2026): the run's links file by path, named links-<model>…json (Sambit 21 Dec 2026: the re-map files loader/links-<model>-r2.json); its
 //                        low-confidence file is read from beside it; snapshots and data/ from --dir (default: the folder above loader/).
 //   --review-flags <file>  the review flags made by npm run mapping:flags (cross-group re-map: primary changed). Checked against this
 //                        run's files (R2 run id and each flagged question's primary), printed (per model, union, look first, and that no
@@ -22,23 +22,23 @@
 // counts are compared with the dry-run plan; a difference stops the run (exit 3).
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { assertRole, connect, freshConnections, type Lease, takeLease, targetUrl, urlRole } from './lib/db.ts';
-import { buildPlan, type DryReport, dryRun, fileProblems, fileSha, groupOf, loadWorld, modelIdAction, type PlanQuestion, payload, questionIssues, readInput } from './lib/mapping.ts';
+import { buildPlan, type DryReport, dryRun, fileProblems, fileSha, groupOf, linksArgProblem, loadWorld, modelIdAction, type PlanQuestion, payload, questionIssues, readInput } from './lib/mapping.ts';
 import { type FlagFile, flagFileProblems, flagPayload, type Model } from './lib/mappingFlags.ts';
 
 const args = process.argv.slice(2);
 const opt = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] ?? null : null);
 const model = opt('--run');
 const linksArg = opt('--links') ? resolve(opt('--links')!) : null;
-const dir = resolve(opt('--dir') ?? (linksArg ? dirname(dirname(linksArg)) : join(homedir(), 'WitoScope/CMS-updates/2026-12-20-mapping-full')));
+const dir = linksArg ? resolve(opt('--dir') ?? dirname(dirname(linksArg))) : '';
 const flagsArg = opt('--review-flags') ? resolve(opt('--review-flags')!) : null;
 const write = args.includes('--write'), confirmReal = args.includes('--confirm-real');
 const groupArg = opt('--group'), group = groupArg ? groupOf(groupArg) : null;
 const host = new URL(targetUrl()).hostname, local = host === '127.0.0.1' || host === 'localhost';
-if (!model || !['claude', 'gemini'].includes(model)) { console.error('usage: npm run mapping:load -- --run claude|gemini [--group G15] [--write [--confirm-real]]'); process.exit(1); }
+if (!model || !['claude', 'gemini'].includes(model)) { console.error('usage: npm run mapping:load -- --run claude|gemini --links <links-<model>…json> [--review-flags <file>] [--group G15] [--write [--confirm-real]]'); process.exit(1); }
+{ const lp = linksArgProblem(linksArg, model); if (lp) { console.error(lp); process.exit(1); } }
 if (groupArg && group == null) { console.error(`--group ${groupArg}: give a batch group such as G15`); process.exit(1); }
 if (args.includes('--dry-run') && write) { console.error('Give --dry-run or --write, not both.'); process.exit(1); }
 if (write && !local && !confirmReal) { console.error(`Refusing to write to ${host} without --confirm-real.`); process.exit(1); }
