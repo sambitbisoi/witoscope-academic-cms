@@ -67,8 +67,8 @@ afterAll(async () => {
 });
 
 describe('catalog: every table is locked the same way', () => {
-  it('has 83 tables, all with RLS enabled', async () => {
-    expect(tables).toHaveLength(83); // 0078 cms_image_media, cms_image_jobs, cms_image_checks, cms_image_workers; 0072 the four discovery tables; 0068 the three micro-concept tables; 0066 cms_generation_passages, cms_passage_originality; 0064 cms_passages, cms_passage_versions; 0056 cms_item_types; 0052 cms_key_reservations; 0051 cms_work_lease; 0018 added cms_catalogue_proposals; 0032 the four Science tables; 0035 cms_row_misconceptions; 0038 cms_held_out; 0045 the 7 course tables; 0047 cms_generation_items; 0049 cms_version_images, cms_image_runs, cms_image_run_items
+  it('has 89 tables, all with RLS enabled', async () => {
+    expect(tables).toHaveLength(89); // 0081 the six mapping tables (runs, question mappings, links, proposals, misconception matches, review flags); 0078 cms_image_media, cms_image_jobs, cms_image_checks, cms_image_workers; 0072 the four discovery tables; 0068 the three micro-concept tables; 0066 cms_generation_passages, cms_passage_originality; 0064 cms_passages, cms_passage_versions; 0056 cms_item_types; 0052 cms_key_reservations; 0051 cms_work_lease; 0018 added cms_catalogue_proposals; 0032 the four Science tables; 0035 cms_row_misconceptions; 0038 cms_held_out; 0045 the 7 course tables; 0047 cms_generation_items; 0049 cms_version_images, cms_image_runs, cms_image_run_items
     const off = await su`select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
                          where n.nspname = 'cms' and c.relkind = 'r' and not c.relrowsecurity`;
     expect(off).toEqual([]);
@@ -225,6 +225,18 @@ describe('catalog: every table is locked the same way', () => {
       { proname: 'cms_lease_json', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_lease_state', prosecdef: true, provolatile: 's', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_linked_item', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      // 0081 (question mapping): resolution triggers, link state, the loader (cms_owner only), the active-run switch (screen)
+      { proname: 'cms_mapping_decide', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_edit', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_flag_keep', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_flags_resolve', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_group_decided', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_link_state', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_load_batch', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_merge_duplicates', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_micro_retired', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_primary_check', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_mapping_set_active', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_mint', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       // 0068 (micro-concepts)
       { proname: 'cms_mint_micro_concept', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
@@ -373,7 +385,7 @@ describe('an app user gets zero rows', () => {
       return out;
     });
     expect(Object.values(counts).every((n) => n === 0)).toBe(true);
-    expect(Object.keys(counts)).toHaveLength(82); // + the four image tables (0078) + the four discovery tables (0072) + the three micro-concept tables (0068) + cms_generation_passages, cms_passage_originality (0066) + cms_passages, cms_passage_versions (0064) + cms_item_types (0056) + cms_work_lease (0051), cms_key_reservations (0052) + the four Science tables (0032) + cms_row_misconceptions (0035) + cms_held_out (0038) + 7 course tables (0045) + cms_generation_items (0047) + 3 image tables (0049)
+    expect(Object.keys(counts)).toHaveLength(88); // + the six mapping tables (incl. review flags) (0081) + the four image tables (0078) + the four discovery tables (0072) + the three micro-concept tables (0068) + cms_generation_passages, cms_passage_originality (0066) + cms_passages, cms_passage_versions (0064) + cms_item_types (0056) + cms_work_lease (0051), cms_key_reservations (0052) + the four Science tables (0032) + cms_row_misconceptions (0035) + cms_held_out (0038) + 7 course tables (0045) + cms_generation_items (0047) + 3 image tables (0049)
   });
 
   it('SQL: zero rows from every cms view (views are security_invoker)', async () => {

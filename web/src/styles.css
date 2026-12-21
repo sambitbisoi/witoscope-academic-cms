@@ -1389,3 +1389,75 @@ table.disc-runs tr.clickable:hover { background: var(--hover); }
 .disc-optpick { margin-left: -6px; }
 .disc-scope label, .modal label.disc-inline { display: inline-flex; align-items: center; gap: 4px; }
 .disc-scope input, .modal label.disc-inline input { width: auto; margin: 0; }
+
+/* ---------------------------------------------------------------- Mapping tab (0081 Part B) */
+.mapping .map-lists { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.mapping .map-lists button { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-weight: 500; }
+.mapping .map-lists button.on { background: var(--sel-bg); border-color: var(--accent); font-weight: 700; }
+.mapping .map-lists .n { color: var(--muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
+.map-bulk { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--notice-bg); border: 1px solid var(--notice-line); border-radius: 8px; margin: 6px 0; }
+.map-msg { margin: 4px 0; }
+main.wide.mapping-main { max-width: 1840px; }
+.map-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(380px, 1fr); gap: 16px; align-items: start; }
+.map-list { overflow-x: auto; }
+.map-list table tbody tr.sel { background: var(--sel-bg); box-shadow: inset 3px 0 0 var(--accent); }
+.map-list th, .map-list td { padding: 6px 6px; white-space: nowrap; }
+.map-list td { vertical-align: top; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+.map-list td.map-stem { max-width: 130px; }
+.map-list td.map-status { max-width: none; }
+.map-list td.map-status .tag { margin-left: 3px; }
+.map-list td .muted { display: inline; margin-left: 4px; }
+.nowrap { white-space: nowrap; }
+.map-detail { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.map-qhead { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.map-qhead .spacer { flex: 1; }
+.map-opts { margin: 6px 0; padding-left: 22px; }
+.map-opts li.correct { font-weight: 600; color: var(--ok); }
+.map-strip { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 0; margin: 8px 0; border-top: 1px solid var(--row-line); border-bottom: 1px solid var(--row-line); }
+.map-flag { border: 1px solid #e0c97a; background: #fff8e1; border-radius: 6px; padding: 6px 10px; margin: 6px 0; display: grid; gap: 4px; }
+.map-flag.resolved { border-color: var(--row-line); background: #f4f8f4; }
+.map-flag .tag { margin-left: 6px; }
+.map-listhead { background: #fff8e1; border: 1px solid #e0c97a; border-radius: 6px; padding: 6px 10px; }
+.map-list .flagmark { color: var(--muted); } .map-list .flagmark.look { color: var(--warn); font-weight: 600; }
+.map-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.map-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--subtle); min-width: 0; }
+.map-card.active { border-color: var(--ok-line); background: var(--ok-soft); }
+.map-card h3 { margin: 0 0 4px; font-size: 1rem; }
+.map-card h4 { margin: 8px 0 2px; font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.map-link { padding: 2px 0; }
+.map-link .map-lname { font-weight: 600; margin-right: 4px; }
+.map-proposal { margin-top: 8px; padding: 6px 8px; border: 1px dashed var(--notice-line); background: var(--notice-bg); border-radius: 6px; }
+.map-proposal p { margin: 4px 0; }
+.map-decide { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.map-decide h3 { margin: 0 0 6px; font-size: 1rem; }
+.map-choices { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.map-choices .link.on { font-weight: 700; text-decoration: underline; }
+.map-editor { margin: 8px 0; }
+.map-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.map-add select { max-width: 320px; }
+.map-note { display: block; margin: 8px 0; }
+.map-note input { width: 100%; }
+.map-actions { display: flex; gap: 8px; align-items: center; }
+.tag.mm-green { background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+.tag.mm-yellow { background: #fff6bf; color: #6b5800; font-weight: 600; }
+.tag.mm-orange { background: #ffe2cc; color: #8f3b00; font-weight: 600; }
+.tag.mm-grey { background: var(--chip); color: var(--muted); }
+@media (prefers-color-scheme: dark) {
+  .tag.mm-yellow { background: #3d3510; color: #f1dc6b; }
+  .tag.mm-orange { background: #46260f; color: #ffb27a; }
+}
+.tag.via { background: #e8e6fb; color: #4a3fa3; }
+.tag.rv-to_review { background: var(--chip); color: var(--muted); }
+.tag.rv-accepted { background: var(--ok-bg); color: var(--ok); }
+.tag.rv-changed { background: #e3ecff; color: #234aa8; }
+.tag.rv-needs_another_look { background: var(--warn-bg); color: var(--warn); }
+.tag.ls-staged { background: var(--chip); color: var(--muted); }
+.tag.ls-resolved { background: var(--ok-bg); color: var(--ok); }
+.tag.ls-review { background: var(--warn-bg); color: var(--warn); }
+.tag.conf-high { background: var(--ok-bg); color: var(--ok); }
+.tag.conf-medium { background: #e3ecff; color: #234aa8; }
+.tag.conf-low { background: var(--warn-bg); color: var(--warn); }
+.disc-maporigin { margin: 4px 0; }
+.mapping .filters select[aria-label="Concept"] { max-width: 280px; }
+/* 0081 checkpoint 3: Tree counts waiting on a Discovery group (staged mapping links) */
+.waiting-text { color: #8a6d1a; }

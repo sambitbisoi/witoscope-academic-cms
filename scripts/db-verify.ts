@@ -91,7 +91,8 @@ try {
     'cms_edit_discovery_group',  // 0075 (discovery records)
     'cms_image_save_media', 'cms_image_queue', 'cms_image_cancel', 'cms_image_decide', 'cms_image_approve', 'cms_image_reject', 'cms_image_panel', 'cms_image_restore',
     'cms_image_worker_beat', 'cms_image_claim', 'cms_image_record', 'cms_image_job_fail',  // 0078 (images phase 1)
-    'cms_image_seed'];  // 0080 (geometric pictures by script)
+    'cms_image_seed',  // 0080 (geometric pictures by script)
+    'cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep'];  // 0081 (question → micro-concept mapping; decide/edit/flag_keep: the Mapping tab)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -421,6 +422,62 @@ try {
         gx!.code_no_template + gx!.spec_on_gemini + gx!.class_without_method === 0,
         `${gx!.code} by code, ${gx!.gemini} by Gemini, ${gx!.before_0080} before 0080; bad: ${gx!.code_no_template} code without template, ${gx!.spec_on_gemini} Gemini with a spec, ${gx!.class_without_method} classified without a method`);
     }
+  }
+
+  // Question → micro-concept mapping (0081, Sambit 20 Dec 2026)
+  const [has81] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_question_mapping_links'`;
+  if (has81!.n) {
+    const mfns = await sql`select p.proname, has_function_privilege('authenticated', p.oid, 'execute') as auth, has_function_privilege('cms_reader', p.oid, 'execute') as reader,
+                                  has_function_privilege('cms_gen_writer', p.oid, 'execute') as genw,
+                                  exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as public_exec
+                             from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'cms' and p.proname like 'cms\\_mapping\\_%'`;
+    const badM = mfns.filter((f) => f.public_exec || f.reader || f.genw || f.auth !== ['cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep'].includes(f.proname));
+    check('mapping functions (0081): none for PUBLIC, cms_reader or cms_gen_writer; only the screen actions (set_active, decide, edit, flag_keep) for authenticated (loader and internals: cms_owner)',
+      mfns.length >= 11 && badM.length === 0, badM.map((f) => f.proname).join(', ') || `${mfns.length} functions`);
+    const [mx] = await sql`select
+        (select count(*)::int from cms.cms_question_mappings m where not (
+           (select count(*) from cms.cms_question_mapping_links l where l.mapping_id = m.mapping_id and l.removed_at is null and l.role = 'primary') = 1
+           or (m.decision = 'low_confidence' and not exists (select 1 from cms.cms_question_mapping_links l where l.mapping_id = m.mapping_id and l.removed_at is null)))) as bad_primary,
+        (select count(*)::int from cms.cms_question_mapping_links l where l.removed_at is null and l.state = 'resolved'
+           and not exists (select 1 from cms.cms_micro_concepts mc where mc.micro_id = l.resolved_micro_id and mc.status <> 'retired')) as resolved_dead,
+        (select count(*)::int from cms.cms_question_mapping_links l left join cms.cms_mapping_proposals p on p.proposal_pk = l.proposal_pk
+           join cms.cms_discovery_groups g on g.group_pk = coalesce(l.group_pk, p.group_pk)
+           where l.removed_at is null and l.state = 'staged' and g.status <> 'pending') as staged_decided,
+        (select count(*)::int from cms.cms_question_mapping_links l join cms.cms_discovery_groups g on g.group_pk = l.group_pk
+           where l.discovery_key <> g.concept_id || '/' || g.group_id) as key_mismatch,
+        (select count(*)::int from cms.cms_mapping_proposals p join cms.cms_discovery_groups g on g.group_pk = p.group_pk join cms.cms_discovery_runs r on r.run_id = g.run_id
+           where r.origin <> 'mapping' or g.concept_id <> p.home_concept_id) as proposal_bad_group,
+        (select count(*)::int from cms.cms_question_mappings) as mappings,
+        (select count(*)::int from cms.cms_question_mapping_links where removed_at is null) as links,
+        (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and state = 'staged') as staged,
+        (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and state = 'resolved') as resolved,
+        (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and state = 'review') as review,
+        (select count(*)::int from cms.cms_question_mappings where flags <> '[]') as flagged,
+        (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and resolved_via = 'existing') as via_existing,
+        (select count(*)::int from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id where m.review_status <> 'to_review'
+           and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action in ('mapping_review', 'mapping_edit') and v.target_id = r.run_label || ' · ' || m.question_id)) as unaudited,
+        (select count(*)::int from (select mapping_id, resolved_micro_id from cms.cms_question_mapping_links where removed_at is null and state = 'resolved'
+           group by mapping_id, resolved_micro_id having count(*) > 1) d) as dup_mcr,
+        (select count(*)::int from cms.cms_question_mapping_links l join cms.cms_question_mappings m on m.mapping_id = l.mapping_id join cms.cms_mapping_runs r on r.run_id = m.run_id
+          where l.removed_at is not null
+            and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.target_id = r.run_label || ' · ' || m.question_id
+                              and (v.action = 'mapping_edit' or (v.action = 'mapping_merge' and v.field_diff -> 'dropped' ->> 'link_id' = l.link_id::text)))) as removed_unaudited,
+        (select count(*)::int from cms.cms_reviews where action = 'mapping_merge') as merged,
+        (select count(*)::int from cms.cms_mapping_runs where model_name is null) as runs_no_model,
+        (select string_agg(run_label || ' ' || coalesce(model_name, '—') || coalesce(' (' || model_name_source || ')', ''), ', ' order by run_id) from cms.cms_mapping_runs) as run_models,
+        (select count(*)::int from cms.cms_mapping_review_flags) as flags,
+        (select count(*)::int from cms.cms_mapping_review_flags where status = 'open') as flags_open,
+        (select count(*)::int from cms.cms_mapping_review_flags where status = 'open' and look_first) as flags_look_first,
+        (select count(*)::int from cms.cms_mapping_review_flags f where not exists (select 1 from cms.cms_question_mappings m where m.question_id = f.question_id)) as flags_unmapped,
+        (select count(*)::int from cms.cms_mapping_review_flags f where not exists (select 1 from cms.cms_reviews v where v.action = 'mapping_flag'
+           and v.target_table = 'cms_mapping_review_flags' and v.target_id = f.question_id and (v.field_diff ->> 'flag_id')::bigint = f.flag_id
+           and v.field_diff -> 'status' ->> 'after' = f.status)) as flags_unaudited`;
+    check('question mappings (0081): every review decision audited; exactly one live primary (a low-confidence mapping may have no links); resolved links point to a live MCR; staged links only to pending groups; keys match their group; proposals sit in a mapping discovery run under their home concept; no MCR twice in one mapping; every removed link audited (edit or merge); every review flag on a mapped question, its state audited',
+      mx!.bad_primary + mx!.resolved_dead + mx!.staged_decided + mx!.key_mismatch + mx!.proposal_bad_group + mx!.unaudited + mx!.dup_mcr + mx!.removed_unaudited + mx!.flags_unmapped + mx!.flags_unaudited === 0,
+      `${mx!.mappings} mappings, ${mx!.links} links (${mx!.staged} staged, ${mx!.resolved} resolved [${mx!.via_existing} via existing], ${mx!.review} review), ${mx!.flagged} flagged; bad: ${mx!.bad_primary} primary, ${mx!.unaudited} reviewed without an audit row, `
+      + `${mx!.resolved_dead} resolved to a retired MCR, ${mx!.staged_decided} staged on a decided group, ${mx!.key_mismatch} key mismatches, ${mx!.proposal_bad_group} proposal groups, `
+      + `${mx!.dup_mcr} MCR twice, ${mx!.removed_unaudited} removed without an audit row; ${mx!.merged} merged so far; model ids: ${mx!.run_models ?? 'no runs'}; `
+      + `review flags ${mx!.flags} (${mx!.flags_open} open, ${mx!.flags_look_first} look first; ${mx!.flags_unmapped} on an unmapped question, ${mx!.flags_unaudited} not audited)`);
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

@@ -12,6 +12,31 @@ export interface MicroStats {
   approved_at: string | null; concept_name: string; concept_class: number; subject: string;
   n_primary: number; n_secondary: number; n_simple: number; n_medium: number; n_complex: number; n_achiever: number; n_band_total: number;
   n_flagged: number; n_cross: number; n_primary_approved: number; n_misconceptions: number;
+  /** 0081: the split of the counts above (hand links / the active mapping run's resolved links) and the staged links waiting on a group */
+  links?: LinkCounts;
+}
+/** 0081 (cms_micro_concept_tree_stats): n_primary / n_secondary are the combined counts; waiting = active-run links STAGED on a
+ *  pending discovery group recorded as equal to this MCR (they become links when that group is accepted). */
+export interface LinkCounts { n_primary: number; n_secondary: number; n_primary_hand: number; n_secondary_hand: number; n_primary_mapping: number; n_secondary_mapping: number;
+  n_primary_waiting?: number; n_secondary_waiting?: number }
+
+/** "12 primary · 30 secondary" (hand + mapping), the source split when the mapping adds any, and what waits on a group. */
+export function linkCountText(m: Pick<MicroStats, 'n_primary' | 'n_secondary' | 'links'>): { main: string; split: string | null; waiting: string | null } {
+  const l = m.links;
+  if (!l) return { main: `${m.n_primary} primary · ${m.n_secondary} secondary`, split: null, waiting: null };
+  const split = l.n_primary_mapping || l.n_secondary_mapping
+    ? `hand ${l.n_primary_hand} + ${l.n_secondary_hand} · mapping ${l.n_primary_mapping} + ${l.n_secondary_mapping}` : null;
+  const pw = l.n_primary_waiting ?? 0, sw = l.n_secondary_waiting ?? 0;
+  const waiting = pw || sw ? `waiting on a Discovery group: ${pw} + ${sw}` : null;
+  return { main: `${l.n_primary} primary · ${l.n_secondary} secondary`, split, waiting };
+}
+
+/** The concept row: "N questions", with the split when the mapping adds any, and the questions waiting on its Discovery groups. */
+export function conceptQuestionText(c: { n_questions: number; n_questions_hand?: number; n_questions_mapping?: number; n_waiting?: number }): { main: string; split: string | null; waiting: string | null } {
+  const main = `${c.n_questions} question${c.n_questions === 1 ? '' : 's'}`;
+  const split = c.n_questions_mapping ? `hand ${c.n_questions_hand ?? 0} · mapping ${c.n_questions_mapping}` : null;
+  const waiting = c.n_waiting ? `${c.n_waiting} waiting on Discovery groups` : null;
+  return { main, split, waiting };
 }
 
 export const TYPE_LABEL: Record<string, string> = {

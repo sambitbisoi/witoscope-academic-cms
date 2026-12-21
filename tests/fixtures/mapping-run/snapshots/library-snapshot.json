@@ -1,0 +1,33 @@
+{
+ "taken": "fixture",
+ "items": [
+  {
+   "key": "FX-C1/G1",
+   "name": "Plain case: add tens",
+   "group": 7,
+   "group_pk": 1001,
+   "hash": "a58b4ce21f08b8d1"
+  },
+  {
+   "key": "FX-C1/G2",
+   "name": "Carry slip",
+   "group": 7,
+   "group_pk": 1002,
+   "hash": "4806b9de617130c2"
+  },
+  {
+   "key": "FX-C2/G1",
+   "name": "Plain case: subtract tens",
+   "group": 8,
+   "group_pk": 1003,
+   "hash": "61f0ec4deec7e536"
+  },
+  {
+   "key": "MCR-9901",
+   "name": "Count on by ten",
+   "group": 7,
+   "hash": "467070184627d888"
+  }
+ ],
+ "equivalents": {}
+}

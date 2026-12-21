@@ -1,0 +1,21 @@
+[
+ {
+  "run_id": "MAP-2099-01-01-claude",
+  "question_id": "FQ005",
+  "question_version": 1,
+  "original_concept_id": "FX-C1",
+  "decision": "low confidence",
+  "move_kind": null,
+  "new_concept_id": null,
+  "confidence": "low",
+  "reason": "made-up",
+  "multi_skill": false,
+  "tentative_primary": "FX-C1/G1",
+  "tentative_secondary": [
+   {
+    "key": "FX-C1/G2",
+    "association": "medium"
+   }
+  ]
+ }
+]

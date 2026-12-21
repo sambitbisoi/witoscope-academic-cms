@@ -11,7 +11,7 @@ const must = <T>(r: { data: T | null; error: { message: string } | null }): T =>
 };
 
 export const discRuns = async () =>
-  must<DiscRun[]>(await supabase.from('cms_discovery_runs').select('run_id, subject, scope, models, prompt_versions, status, spend_usd, created_at, created_by, superseded_by, superseded_at').order('created_at', { ascending: false }));
+  must<DiscRun[]>(await supabase.from('cms_discovery_runs').select('run_id, subject, scope, models, prompt_versions, status, spend_usd, created_at, created_by, superseded_by, superseded_at, origin').order('created_at', { ascending: false }));
 export const discConcepts = async (run: string) =>
   must<DiscConcept[]>(await supabase.from('cms_discovery_concepts').select('*').eq('run_id', run).order('concept_class').order('concept_id'));
 export const discGroups = async (run: string, concept: string) =>
