@@ -8,9 +8,9 @@ import { discHash } from './discoveryLogic';
 import { FigureImage } from './QuestionDetail';
 import { Id } from './Id';
 import { TYPE_LABEL } from './microLogic';
-import { decide, editMapping, mappingLinks, mappingRow, mappingRows, mathConcepts, maxSecondary, proposalsByPk, targetsOf,
+import { decide, editMapping, keepFlags, mappingLinks, mappingRow, mappingRows, mathConcepts, maxSecondary, proposalsByPk, targetNames, targetsOf,
   type ProposalRow, type TargetOption } from './mappingApi';
-import { DECISION_LABEL, alreadyLinked, canAcceptRun, LISTS, MATCH_LABEL, MOVE_LABEL, REVIEW_LABEL, STATE_LABEL, editChanged, editFrom, editPayload, editProblems, filterOptions, filterRows,
+import { DECISION_LABEL, alreadyLinked, beforeAfterLine, canAcceptRun, changedByText, FLAG_FILTERS, FLAG_HOW, LISTS, MATCH_LABEL, MOVE_LABEL, REVIEW_LABEL, STATE_LABEL, editChanged, editFrom, editPayload, editProblems, filterOptions, filterRows,
   listCounts, mapHash, matchClass, nextInList, secondaryLabel, targetKey, type EditLink, type LinkRow, type TargetRef, type MapRoute, type MapRow } from './mappingLogic';
 
 const PAGE = 200;
@@ -28,7 +28,7 @@ export function MappingScreen({ route }: { route: MapRoute }) {
   const opts = useMemo(() => filterOptions(rows ?? []), [rows]);
   const list = useMemo(() => filterRows(rows ?? [], route), [rows, route]);
   const counts = useMemo(() => listCounts(rows ?? [], route), [rows, route]);
-  useEffect(() => { setShown(PAGE); setPicked(new Set()); }, [route.list, route.group, route.concept, route.cls, route.book, route.pic, route.status, route.q]);
+  useEffect(() => { setShown(PAGE); setPicked(new Set()); }, [route.list, route.group, route.concept, route.cls, route.book, route.pic, route.status, route.flag, route.q]);
   const sel = route.sel ? (rows ?? []).find((r) => r.question_id === route.sel) ?? null : null;
   const set = (p: Partial<MapRoute>) => go({ ...route, ...p });
   /** after a save: refresh that one row in place (the list keeps its order), then move on */
@@ -73,6 +73,8 @@ export function MappingScreen({ route }: { route: MapRoute }) {
           <option value="yes">With a picture</option><option value="no">No picture</option></select></label>
         <label>Status <select aria-label="Status" value={route.status} onChange={(e) => set({ status: e.target.value, sel: null })}><option value="">Any</option>
           {Object.entries(REVIEW_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <label>Review flag <select aria-label="Review flag" value={route.flag ?? ''} onChange={(e) => set({ flag: e.target.value as MapRoute['flag'], sel: null })}>
+          {FLAG_FILTERS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <SearchBox value={route.q} onSearch={(q) => set({ q, sel: null })} />
       </div>
       <div className="map-lists small" role="tablist" aria-label="Ready-made lists">
@@ -80,6 +82,10 @@ export function MappingScreen({ route }: { route: MapRoute }) {
         {LISTS.map(([k, label]) => (
           <button key={k} role="tab" aria-selected={route.list === k} className={route.list === k ? 'on' : ''} onClick={() => set({ list: k, sel: null })}>{label} <span className="n">{counts[k]}</span></button>))}
       </div>
+      {route.list === 'xgroup' && (
+        <p className="small map-listhead"><strong>Cross-group re-map review: {list.length} open</strong>
+          {' '}({list.filter((r) => r.flag_look_first).length} look first, shown first). The re-map changed the primary of these questions (Claude or Gemini).
+          Decide each one: accept Claude, accept Gemini, Edit, or "Looks fine, keep". The flag clears when you decide; it never blocks anything.</p>)}
       {picked.size > 0 && (
         <div className="map-bulk small" role="region" aria-label="Bulk actions">
           <strong>{picked.size} selected</strong>
@@ -100,13 +106,16 @@ export function MappingScreen({ route }: { route: MapRoute }) {
               <tr key={r.question_id} className={`clickable ${r.question_id === route.sel ? 'sel' : ''}`} onClick={() => set({ sel: r.question_id })}>
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${r.question_id}`} checked={picked.has(r.question_id)}
                   onChange={(e) => { const s = new Set(picked); if (e.target.checked) s.add(r.question_id); else s.delete(r.question_id); setPicked(s); }} /></td>
-                <td className="mono">{r.question_id}</td><td>{r.class} · {r.book ?? '—'}</td>
+                <td className="mono">{r.question_id}{r.flag_status === 'open' && <span className={`flagmark${r.flag_look_first ? ' look' : ''}`} title={`${r.flag_reason_text ?? 'review flag'}${r.flag_look_first ? ' · look first' : ''}`} aria-label="Open review flag"> ⚑</span>}</td><td>{r.class} · {r.book ?? '—'}</td>
                 <td className="map-stem" title={r.stem ?? undefined}>{r.has_picture && <span title="Has a picture" aria-label="Has a picture">🖼 </span>}{(r.stem ?? '').slice(0, 70)}</td>
                 <td title={r.concept_name ?? undefined}>{r.concept_name ?? r.concept_id}</td>
                 <td title={r.c_primary_name ?? undefined}>{primaryCell(r.c_primary_name, r.c_decision)}</td><td title={r.g_primary_name ?? undefined}>{primaryCell(r.g_primary_name, r.g_decision)}</td>
                 <td><span className={`tag ${matchClass(r.match_primary)}`} title={MATCH_LABEL[r.match_primary]}>{MATCH_SHORT[r.match_primary]}</span></td>
                 <td className="nowrap">{secondaryLabel(r.sec_common, r.sec_total)}</td>
                 <td className="map-status"><span className={`tag rv-${r.review_status}`} title={r.active_model ? `Active: ${cap(r.active_model)}` : 'No active mapping'}>{REVIEW_LABEL[r.review_status] ?? r.review_status}</span>
+                  {r.flag_status === 'open' && <span className={`tag ${r.flag_look_first ? 'mismatch' : 'via'}`} title={`${r.flag_reason_text ?? 'review flag'} (${changedByText(r.flag_changed_by)})`}>
+                    ⚑ re-map{r.flag_look_first ? ' · look first' : ''}</span>}
+                  {r.flag_status === 'resolved' && <span className="tag rv-accepted" title={`${r.flag_reason_text ?? 'review flag'}: ${FLAG_HOW[r.flag_resolved_how ?? ''] ?? 'resolved'}`}>re-map ✓</span>}
                   {r.other_group && <span className="tag mismatch" title="A model chose a micro-concept from another batch group">other group</span>}
                   {r.via_existing && <span className="tag via" title="A link resolved through a Discovery group accepted as an existing micro-concept">via existing</span>}
                   {r.n_review_links > 0 && <span className="tag mismatch" title="Links to review">⚑ {r.n_review_links}</span>}</td>
@@ -178,11 +187,31 @@ function MappingDetail({ row, onSaved, onSkip }: { row: MapRow; onSaved: (moveOn
         {row.other_group && <span className="tag mismatch">Concept from another batch group</span>}
         <span>Status: <span className={`tag rv-${row.review_status}`}>{REVIEW_LABEL[row.review_status]}</span>{row.active_run && <span className="muted"> · active {row.active_run}</span>}</span>
       </div>
+      {row.flag_status && <FlagBox row={row} />}
       <div className="map-cards">
         <ModelCard name="Claude" row={row} m="c" links={claude} props={props} active={row.active_model === 'claude'} />
         <ModelCard name="Gemini" row={row} m="g" links={gemini} props={props} active={row.active_model === 'gemini'} />
       </div>
       <DecisionPanel row={row} claude={claude} gemini={gemini} onSaved={async (moveOn) => { await load(); await onSaved(moveOn); }} onSkip={onSkip} />
+    </div>
+  );
+}
+
+function FlagBox({ row }: { row: MapRow }) {
+  const [names, setNames] = useState<Record<string, string>>({});
+  const d = row.flag_detail;
+  useEffect(() => {
+    const keys = [d?.claude?.r1_primary, d?.claude?.r2_primary, d?.gemini?.r1_primary, d?.gemini?.r2_primary].filter((k): k is string => !!k);
+    targetNames([...new Set(keys)]).then(setNames).catch(() => undefined);
+  }, [row.question_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const open = row.flag_status === 'open';
+  return (
+    <div className={`map-flag small ${open ? 'open' : 'resolved'}`} role="note" aria-label="Review flag">
+      <div><strong>⚑ {row.flag_reason_text ?? 'Review flag'}</strong> · changed by {changedByText(row.flag_changed_by)}
+        {open && row.flag_look_first && <span className="tag mismatch" title="The new primary sits in the listed concept from another batch group, and the own concept has no or only a low secondary">look first ({(row.flag_look_first_models ?? []).map(cap).join(', ')})</span>}
+        {' '}{open ? <span className="tag rv-to_review">open</span>
+          : <span className="tag rv-accepted">resolved: {FLAG_HOW[row.flag_resolved_how ?? ''] ?? row.flag_resolved_how}{row.flag_resolved_at ? ` · ${row.flag_resolved_at.slice(0, 10)}` : ''}</span>}</div>
+      <div>{beforeAfterLine(d, (k) => names[k] ?? null)}</div>
     </div>
   );
 }
@@ -291,6 +320,8 @@ function DecisionPanel({ row, claude, gemini, onSaved, onSkip }: { row: MapRow; 
         <button disabled={busy || !choice || blocking.length > 0 || (choice === 'edit' && !changed)} onClick={save}>Save and next</button>
         <button className="secondary" disabled={busy || !row.active_run} title={row.active_run ? undefined : 'No active mapping yet: accept or edit one first'}
           onClick={() => run(() => decide([{ question_id: row.question_id, action: 'look' }], note.trim() || null), true)}>Needs another look</button>
+        {row.flag_status === 'open' && <button className="secondary" disabled={busy} title="Clear the re-map flag and keep the mappings as they are"
+          onClick={() => run(() => keepFlags([row.question_id], note.trim() || null), true)}>Looks fine, keep</button>}
         <button className="link" disabled={busy} onClick={onSkip}>Skip</button>
         {choice === 'edit' && !changed && <span className="muted small">No change yet.</span>}
       </div>

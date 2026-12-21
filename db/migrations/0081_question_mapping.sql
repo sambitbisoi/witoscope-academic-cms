@@ -28,6 +28,13 @@
 --                                          rejected or edited through the existing discovery actions, unchanged.
 --           cms_misconception_micro_matches  staging for catalogue misconception → micro-concept matches (Part C loads
 --                                          it); cms_misconceptions.replaced_by_micro_id is the redirect (nothing deleted).
+--           cms_mapping_review_flags       (Sambit 21 Dec 2026) a review flag keyed by QUESTION (so it shows on both runs): reason
+--                                          'xgroup_primary_changed' ("cross-group re-map: primary changed"), who changed it (claude /
+--                                          gemini / both), each model's primary before (R1) and after (R2) the re-map, "look first"
+--                                          (R2 primary in the listed other-group concept and no or only low own-concept secondary, per
+--                                          model), open / resolved (how, by, when, note). Created by the loader (--review-flags),
+--                                          resolved and audited when Sambit decides the question on the Mapping tab (accept, edit or
+--                                          "Looks fine, keep"). A flag never blocks anything and never changes a mapping.
 --  Columns  cms_discovery_runs.origin ('discovery' | 'mapping'), cms_misconceptions.replaced_by_micro_id.
 --  View     cms_mapping_targets            every MCR and every micro-concept discovery group with its CURRENT text hash:
 --                                          left(sha256(name || E'\n' || statement), 16 hex), the same as the run's
@@ -55,7 +62,9 @@
 --           cms_mapping_edit(question, run, links, note)  Part B screen action (authenticated, admin only, audited links
 --                                             before → after): change the primary, add / remove secondaries, set each
 --                                             rating. Removed links are marked removed, never deleted. Status changed.
---           internal: cms_mapping_link_state, cms_mapping_group_decided, cms_mapping_micro_retired, cms_mapping_primary_check,
+--           cms_mapping_flag_keep(questions, note)  screen action (authenticated, admin only, audited): "Looks fine, keep" resolves
+--                                             the questions' open review flags without changing any mapping.
+--           internal: cms_mapping_flags_resolve (called by decide / edit / keep), cms_mapping_link_state, cms_mapping_group_decided, cms_mapping_micro_retired, cms_mapping_primary_check,
 --                     cms_mapping_merge_duplicates (not executable by any login role).
 --  Same MCR twice in one mapping (Sambit 20 Dec 2026): when a resolution (a group accepted, or accepted as an existing MCR)
 --           or a load leaves two live links of a mapping on the same MCR, they are merged: the primary is kept, of two
@@ -75,8 +84,8 @@
 --                                             or the MCR a group was accepted as / recorded equal to, else the group).
 --           cms_mapping_overview              one row per mapped question: Claude vs Gemini, the primary match, the
 --                                             secondaries in common, the active mapping and the review lists.
---  Grants   every new function: no PUBLIC, anon, cms_reader; authenticated only for the three screen actions
---           (cms_mapping_set_active, cms_mapping_decide, cms_mapping_edit).
+--  Grants   every new function: no PUBLIC, anon, cms_reader; authenticated only for the four screen actions
+--           (cms_mapping_set_active, cms_mapping_decide, cms_mapping_edit, cms_mapping_flag_keep).
 --  Nothing here changes a question, its text or a version, and nothing creates or approves a bank question.
 
 -- ---------------------------------------------------------------- columns on existing tables (additive)
@@ -222,13 +231,40 @@ create table cms.cms_misconception_micro_matches (
 create unique index cms_misconception_micro_matches_one_active on cms.cms_misconception_micro_matches (misconception_id) where is_active;
 create index cms_misconception_micro_matches_group on cms.cms_misconception_micro_matches (group_pk) where group_pk is not null;
 
+-- review flags (Sambit 21 Dec 2026): one per question and reason; never blocks anything, never changes a mapping
+create table cms.cms_mapping_review_flags (
+  flag_id           bigint generated always as identity primary key,
+  question_id       text not null references cms.cms_questions (question_id),
+  reason            text not null check (reason in ('xgroup_primary_changed')),
+  reason_text       text not null check (btrim(reason_text) <> ''),
+  changed_by        text not null check (changed_by in ('claude', 'gemini', 'both')),
+  look_first        boolean not null default false,
+  look_first_models text[] not null default '{}' check (look_first_models <@ array['claude', 'gemini']::text[]),
+  detail            jsonb not null check (jsonb_typeof(detail) = 'object'),
+  status            text not null default 'open' check (status in ('open', 'resolved')),
+  resolved_how      text check (resolved_how in ('accept_claude', 'accept_gemini', 'edit', 'keep')),
+  resolved_run      text,
+  resolved_by       uuid,
+  resolved_at       timestamptz,
+  resolved_note     text,
+  source            jsonb check (source is null or jsonb_typeof(source) = 'object'),
+  import_id         bigint references cms.cms_imports (import_id),
+  created_at        timestamptz not null default now(),
+  created_by        text not null default 'mapping:load',
+  unique (question_id, reason),
+  check (look_first = (cardinality(look_first_models) > 0)),
+  check ((status = 'resolved') = (resolved_how is not null and resolved_at is not null))
+);
+create index cms_mapping_review_flags_open on cms.cms_mapping_review_flags (question_id) where status = 'open';
+
 alter table cms.cms_mapping_runs enable row level security;
 alter table cms.cms_mapping_proposals enable row level security;
 alter table cms.cms_question_mappings enable row level security;
 alter table cms.cms_question_mapping_links enable row level security;
 alter table cms.cms_misconception_micro_matches enable row level security;
+alter table cms.cms_mapping_review_flags enable row level security;
 grant select on cms.cms_mapping_runs, cms.cms_mapping_proposals, cms.cms_question_mappings, cms.cms_question_mapping_links,
-  cms.cms_misconception_micro_matches to authenticated;
+  cms.cms_misconception_micro_matches, cms.cms_mapping_review_flags to authenticated;
 create policy cms_admin_only on cms.cms_mapping_runs for all to authenticated
   using (cms.cms_is_admin((select cms.cms_current_uid()))) with check (cms.cms_is_admin((select cms.cms_current_uid())));
 create policy cms_admin_only on cms.cms_mapping_proposals for all to authenticated
@@ -238,6 +274,8 @@ create policy cms_admin_only on cms.cms_question_mappings for all to authenticat
 create policy cms_admin_only on cms.cms_question_mapping_links for all to authenticated
   using (cms.cms_is_admin((select cms.cms_current_uid()))) with check (cms.cms_is_admin((select cms.cms_current_uid())));
 create policy cms_admin_only on cms.cms_misconception_micro_matches for all to authenticated
+  using (cms.cms_is_admin((select cms.cms_current_uid()))) with check (cms.cms_is_admin((select cms.cms_current_uid())));
+create policy cms_admin_only on cms.cms_mapping_review_flags for all to authenticated
   using (cms.cms_is_admin((select cms.cms_current_uid()))) with check (cms.cms_is_admin((select cms.cms_current_uid())));
 
 -- ---------------------------------------------------------------- setting: secondaries above this are FLAGGED (never refused)
@@ -263,7 +301,7 @@ alter table cms.cms_reviews add constraint cms_reviews_action_check check (actio
   'passage_recheck',
   'image_media', 'image_job', 'image_job_cancel', 'image_generated', 'image_job_failed', 'image_approve', 'image_reject',
   'image_restore',
-  'mapping_load', 'mapping_resolve', 'mapping_active', 'mapping_review', 'mapping_edit', 'mapping_merge'));
+  'mapping_load', 'mapping_resolve', 'mapping_active', 'mapping_review', 'mapping_edit', 'mapping_merge', 'mapping_flag'));
 alter table cms.cms_imports drop constraint cms_imports_kind_check;
 alter table cms.cms_imports add constraint cms_imports_kind_check check (kind in (
   'chapter', 'topics', 'seed', 'sources', 'book', 'originality', 'proposals', 'figures', 'updates', 'upload', 'science', 'science_rationalise',
@@ -566,7 +604,9 @@ declare
   out jsonb := jsonb_build_object('run_created', false, 'proposals_new', 0, 'proposals_existing', 0, 'discovery_groups_new', 0,
                                   'mappings_new', 0, 'mappings_existing', 0, 'links_new', 0, 'staged', 0, 'resolved', 0, 'review', 0,
                                   'activated', 0, 'left_inactive', 0, 'low_confidence', 0, 'flag_version', 0, 'flag_text', 0, 'flag_over_secondary', 0,
-                                  'merged', 0, 'review_reasons', '{}'::jsonb);
+                                  'merged', 0, 'flags_new', 0, 'flags_existing', 0, 'review_reasons', '{}'::jsonb);
+  fj jsonb;
+  v_fid bigint;
   inc text[];
   n_merged int;
   v_mname text := nullif(btrim(r ->> 'model_name'), '');
@@ -686,6 +726,25 @@ begin
               null, v_by, v_import);
     -- counters (one jsonb_set per name)
     select out || coalesce(jsonb_object_agg(k, (out ->> k)::int + n), '{}') into out from (select k, count(*)::int n from unnest(inc) k group by k) c;
+  end loop;
+
+  -- review flags (Sambit 21 Dec 2026): keyed by question, add-only (an existing flag, open or resolved, is left alone); audited
+  for fj in select * from jsonb_array_elements(coalesce(p -> 'review_flags', '[]')) loop
+    insert into cms.cms_mapping_review_flags (question_id, reason, reason_text, changed_by, look_first, look_first_models, detail, source, import_id, created_by)
+      values (fj ->> 'question_id', fj ->> 'reason', fj ->> 'reason_text', fj ->> 'changed_by', coalesce((fj ->> 'look_first')::boolean, false),
+              array(select jsonb_array_elements_text(coalesce(fj -> 'look_first_models', '[]'))), fj -> 'detail', p -> 'review_flags_source', v_import, v_by)
+      on conflict (question_id, reason) do nothing
+      returning flag_id into v_fid;
+    if v_fid is null then
+      out := jsonb_set(out, '{flags_existing}', to_jsonb((out ->> 'flags_existing')::int + 1));
+      continue;
+    end if;
+    insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_user, by_label, import_id)
+      values ('mapping', 'cms_mapping_review_flags', fj ->> 'question_id', 'mapping_flag', 'review flag: ' || (fj ->> 'reason_text'),
+              jsonb_build_object('flag_id', v_fid, 'reason', fj ->> 'reason', 'changed_by', fj ->> 'changed_by', 'look_first', coalesce((fj ->> 'look_first')::boolean, false),
+                                 'status', jsonb_build_object('before', null, 'after', 'open')), null, v_by, v_import);
+    out := jsonb_set(out, '{flags_new}', to_jsonb((out ->> 'flags_new')::int + 1));
+    v_fid := null;
   end loop;
   return out;
 end;
@@ -905,7 +964,9 @@ mm as (
          coalesce(a.groups, '{}') as groups
     from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id left join agg a on a.mapping_id = m.mapping_id
    order by m.question_id, r.model, r.run_id desc),
-qq as (select distinct question_id from cms.cms_question_mappings)
+qq as (select distinct question_id from cms.cms_question_mappings),
+fl as (select distinct on (question_id) question_id, reason, reason_text, changed_by, look_first, look_first_models, detail, status, resolved_how, resolved_at
+         from cms.cms_mapping_review_flags order by question_id, (status = 'open') desc, flag_id)
 select q.question_id, q.class, cv.image_status, cv.image_status is not null as has_picture, left(cv.text, 240) as stem, bk.book,
        coalesce(c.batch_group, g.batch_group) as batch_group, coalesce(c.original_concept_id, g.original_concept_id) as concept_id, oc.name as concept_name,
        c.mapping_id as c_mapping_id, c.run_label as c_run, c.decision as c_decision, c.move_kind as c_move_kind, c.confidence as c_confidence, c.reason as c_reason,
@@ -921,7 +982,10 @@ select q.question_id, q.class, cv.image_status, cv.image_status is not null as h
        coalesce(a.review_status, 'to_review') as review_status, a.reviewed_at, coalesce(a.flags, '[]') as flags,
        a.p_type as active_primary_type, coalesce(a.n_sec, 0) as n_secondary, coalesce(a.n_high, 0) >= 2 as multi_skill,
        coalesce(a.n_review, 0) as n_review_links, coalesce(a.n_staged, 0) as n_staged_links, coalesce(a.n_resolved, 0) as n_resolved_links,
-       coalesce(a.via_existing, false) as via_existing
+       coalesce(a.via_existing, false) as via_existing,
+       fl.reason as flag_reason, fl.reason_text as flag_reason_text, fl.status as flag_status, fl.changed_by as flag_changed_by,
+       coalesce(fl.look_first, false) as flag_look_first, coalesce(fl.look_first_models, '{}') as flag_look_first_models, fl.detail as flag_detail,
+       fl.resolved_how as flag_resolved_how, fl.resolved_at as flag_resolved_at
   from qq
   join cms.cms_questions q on q.question_id = qq.question_id
   left join cms.cms_question_versions cv on cv.question_id = q.question_id and cv.version_no = q.current_version
@@ -929,6 +993,7 @@ select q.question_id, q.class, cv.image_status, cv.image_status is not null as h
   left join mm g on g.question_id = q.question_id and g.model = 'gemini'
   left join mm a on a.question_id = q.question_id and a.is_active
   left join cms.cms_concepts oc on oc.concept_id = coalesce(c.original_concept_id, g.original_concept_id)
+  left join fl on fl.question_id = q.question_id
   left join lateral (select string_agg(distinct s.publisher, ' + ' order by s.publisher) as book
                        from cms.cms_version_source_refs sr join cms.cms_source_items i on i.ref_id = sr.ref_id join cms.cms_sources s on s.source_id = i.source_id
                       where sr.version_id = cv.version_id) bk on true;
@@ -974,6 +1039,7 @@ begin
       if not exists (select 1 from cms.cms_question_mapping_links l where l.mapping_id = mp.mapping_id and l.removed_at is null and l.role = 'primary') then
         raise exception '% has no primary micro-concept in run % (low confidence): edit it to choose one.', mp.question_id, mp.run_label;
       end if;
+      perform cms.cms_mapping_flags_resolve(mp.question_id, 'accept_' || (select r.model from cms.cms_mapping_runs r where r.run_id = mp.run_id), mp.run_label, v_note, uid);
       if mp.is_active and mp.review_status = 'accepted' then n_same := n_same + 1; continue; end if;
       update cms.cms_question_mappings set is_active = false where question_id = mp.question_id and is_active and mapping_id <> mp.mapping_id;
       update cms.cms_question_mappings set is_active = true, review_status = 'accepted', reviewed_by = uid, reviewed_at = now(), review_note = coalesce(v_note, review_note)
@@ -1146,6 +1212,7 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object('role', role, 'association', association, 'target', coalesce(micro_id, discovery_key, 'proposal ' || proposal_pk), 'state', state)
                             order by position), '[]')
     into after from cms.cms_question_mapping_links where mapping_id = mp.mapping_id and removed_at is null;
+  perform cms.cms_mapping_flags_resolve(p_question_id, 'edit', mp.run_label, nullif(btrim(p_note), ''), uid);
   insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_user, by_label)
     values ('mapping', 'cms_question_mappings', mp.run_label || ' · ' || p_question_id, 'mapping_edit', coalesce(nullif(btrim(p_note), ''), 'links edited'),
             jsonb_build_object('mapping_id', mp.mapping_id, 'links', jsonb_build_object('before', before, 'after', after),
@@ -1157,3 +1224,59 @@ end;
 $$;
 revoke execute on function cms.cms_mapping_edit(text, text, jsonb, text) from public, anon, cms_reader;
 grant execute on function cms.cms_mapping_edit(text, text, jsonb, text) to authenticated;
+
+-- ================================================================ review flags (Sambit 21 Dec 2026): cross-group re-map, primary changed
+-- internal: resolve a question's open flags (how: accept_claude / accept_gemini / edit / keep), one audit row per flag. Never touches a mapping.
+create function cms.cms_mapping_flags_resolve(p_question_id text, p_how text, p_run_label text, p_note text, p_uid uuid)
+  returns int
+  language plpgsql
+  volatile
+  set search_path = ''
+as $$
+declare
+  f record;
+  n int := 0;
+begin
+  for f in update cms.cms_mapping_review_flags set status = 'resolved', resolved_how = p_how, resolved_run = p_run_label, resolved_by = p_uid,
+                  resolved_at = now(), resolved_note = p_note
+            where question_id = p_question_id and status = 'open'
+            returning flag_id, reason, reason_text loop
+    insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_user, by_label)
+      values ('mapping', 'cms_mapping_review_flags', p_question_id, 'mapping_flag', coalesce(p_note, 'review flag resolved: ' || replace(p_how, '_', ' ')),
+              jsonb_build_object('flag_id', f.flag_id, 'reason', f.reason, 'how', p_how, 'run', p_run_label,
+                                 'status', jsonb_build_object('before', 'open', 'after', 'resolved')), p_uid, 'Sambit');
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+revoke execute on function cms.cms_mapping_flags_resolve(text, text, text, text, uuid) from public, anon, authenticated, cms_reader;
+
+-- screen action: "Looks fine, keep": resolve the questions' open review flags; the mappings stay as they are
+create function cms.cms_mapping_flag_keep(p_questions text[], p_note text)
+  returns jsonb
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  uid uuid := cms.cms_current_uid();
+  q text;
+  n int := 0;
+  n_none int := 0;
+  k int;
+begin
+  if not cms.cms_is_admin(uid) then
+    raise exception 'Only the CMS admin can resolve review flags.' using errcode = '42501';
+  end if;
+  if p_questions is null or cardinality(p_questions) = 0 then raise exception 'Say which questions to keep.'; end if;
+  foreach q in array p_questions loop
+    k := cms.cms_mapping_flags_resolve(q, 'keep', (select r.run_label from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id
+                                                     where m.question_id = q and m.is_active), coalesce(nullif(btrim(p_note), ''), 'looks fine, keep'), uid);
+    if k = 0 then n_none := n_none + 1; else n := n + k; end if;
+  end loop;
+  return jsonb_build_object('resolved', n, 'no_open_flag', n_none);
+end;
+$$;
+revoke execute on function cms.cms_mapping_flag_keep(text[], text) from public, anon, cms_reader;
+grant execute on function cms.cms_mapping_flag_keep(text[], text) to authenticated;

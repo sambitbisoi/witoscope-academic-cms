@@ -47,3 +47,15 @@ export async function decide(items: { question_id: string; action: 'accept' | 'l
 export async function editMapping(questionId: string, runLabel: string | null, links: { role: string; association: string; target: TargetRef }[], note: string | null) {
   return must<Record<string, unknown>>(await supabase.rpc('cms_mapping_edit', { p_question_id: questionId, p_run_label: runLabel, p_links: links, p_note: note }));
 }
+
+/** "Looks fine, keep" (Sambit 21 Dec 2026): resolve the questions' open review flags; no mapping changes. Audited. */
+export async function keepFlags(questionIds: string[], note: string | null) {
+  return must<{ resolved: number; no_open_flag: number }>(await supabase.rpc('cms_mapping_flag_keep', { p_questions: questionIds, p_note: note }));
+}
+
+/** Names of micro-concepts / Discovery groups by key (for the before / after line of a re-map flag). */
+export async function targetNames(keys: string[]): Promise<Record<string, string>> {
+  if (!keys.length) return {};
+  const rows = must<{ key: string; name: string | null }[]>(await supabase.from('cms_mapping_targets').select('key, name').in('key', keys));
+  return Object.fromEntries(rows.filter((r) => r.name).map((r) => [r.key, r.name!]));
+}

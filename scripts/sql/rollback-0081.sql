@@ -4,7 +4,7 @@
 --   psql "<cms_owner url>" -f scripts/sql/rollback-0081.sql
 -- STOPS (changes nothing) while any mapping run or misconception match is stored: roll the loads back first
 -- (scripts/sql/rollback-mapping-run.sql, one run at a time), or restore the pre-migration backup instead.
--- Drops what 0081 added: its triggers, functions, views, five tables, the two added columns and the cms_config key, and removes
+-- Drops what 0081 added: its triggers, functions, views, six tables (the review flags of 21 Dec 2026 included), the two added columns and the cms_config key, and removes
 -- the 0081 row from cms_schema_migrations so the migration can be applied again later. KEEPS the widened CHECKs on cms_reviews
 -- (target 'mapping', the mapping_* actions) and cms_imports (kind 'mapping'): every value of before is still allowed, and the
 -- audit rows written while 0081 was on (loads, resolutions, the rollback) stay readable. One transaction: all or nothing.
@@ -20,6 +20,8 @@ begin
   if n > 0 then raise exception '% misconception match(es) still stored. Nothing changed.', n; end if;
   select count(*) into n from cms.cms_misconceptions where replaced_by_micro_id is not null;
   if n > 0 then raise exception '% misconception(s) redirected to a micro-concept. Nothing changed.', n; end if;
+  select count(*) into n from cms.cms_mapping_review_flags;
+  if n > 0 then raise exception '% review flag(s) still stored. Nothing changed.', n; end if;
   select count(*) into n from cms.cms_discovery_runs where origin = 'mapping';
   if n > 0 then raise exception '% discovery run(s) created by mapping still stored. Nothing changed.', n; end if;
 end $$;
@@ -34,12 +36,15 @@ drop view cms.cms_question_micro_links;
 drop function cms.cms_mapping_decide(jsonb, text);
 drop function cms.cms_mapping_edit(text, text, jsonb, text);
 drop function cms.cms_mapping_set_active(text, text[], text);
+drop function cms.cms_mapping_flag_keep(text[], text);
+drop function cms.cms_mapping_flags_resolve(text, text, text, text, uuid);
 drop function cms.cms_mapping_load_batch(jsonb);
 drop table cms.cms_question_mapping_links;           -- its constraint trigger goes with it
 drop table cms.cms_question_mappings;
 drop table cms.cms_mapping_proposals;
 drop table cms.cms_mapping_runs;
 drop table cms.cms_misconception_micro_matches;
+drop table cms.cms_mapping_review_flags;
 drop function cms.cms_mapping_primary_check();
 drop function cms.cms_mapping_merge_duplicates(bigint[], text, text);
 drop function cms.cms_mapping_group_decided();

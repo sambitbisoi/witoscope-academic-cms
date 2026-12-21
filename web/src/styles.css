@@ -1414,6 +1414,11 @@ main.wide.mapping-main { max-width: 1840px; }
 .map-opts { margin: 6px 0; padding-left: 22px; }
 .map-opts li.correct { font-weight: 600; color: var(--ok); }
 .map-strip { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 0; margin: 8px 0; border-top: 1px solid var(--row-line); border-bottom: 1px solid var(--row-line); }
+.map-flag { border: 1px solid #e0c97a; background: #fff8e1; border-radius: 6px; padding: 6px 10px; margin: 6px 0; display: grid; gap: 4px; }
+.map-flag.resolved { border-color: var(--row-line); background: #f4f8f4; }
+.map-flag .tag { margin-left: 6px; }
+.map-listhead { background: #fff8e1; border: 1px solid #e0c97a; border-radius: 6px; padding: 6px 10px; }
+.map-list .flagmark { color: var(--muted); } .map-list .flagmark.look { color: var(--warn); font-weight: 600; }
 .map-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .map-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--subtle); min-width: 0; }
 .map-card.active { border-color: var(--ok-line); background: var(--ok-soft); }

@@ -10,6 +10,7 @@ Every step was rehearsed on a local copy of the 20 Dec real backup (`real-cms-20
 - Merging `mapping-0081` into `main` deploys to production (DL-066). It is **not** part of this runbook and needs its own go. Order agreed on 20 Dec: migration on real → merge → loads. This runbook covers the migration, a preview of the branch, and the loads. Sambit decides when the merge happens.
 - Keys stay out of the terminal. The commands read them from the git-ignored env files in the main checkout and never echo them.
 - Run every command from the worktree, on branch `mapping-0081`, with a clean working tree.
+- **Review flags (added 21 Dec, step 1 of 3):** 0081 also has `cms_mapping_review_flags`. The loader's `--review-flags` stores the cross-group re-map flags (178 questions); they show on the Mapping tab under "Cross-group re-map review" and never block or change a mapping. Step 2 rewrites this runbook for them.
 
 ```sh
 cd ~/WitoScope/witoscope-cms-mapping && git status --short && git log --oneline -1   # clean, branch mapping-0081
@@ -58,7 +59,7 @@ Rollback: none needed; this step only reads real.
 
 ```sh
 npx tsx --env-file=$E/.env.real scripts/migrate-guarded.ts \
-  --allow cms_config,cms_mapping_runs,cms_mapping_proposals,cms_question_mappings,cms_question_mapping_links,cms_misconception_micro_matches \
+  --allow cms_config,cms_mapping_runs,cms_mapping_proposals,cms_question_mappings,cms_question_mapping_links,cms_misconception_micro_matches,cms_mapping_review_flags \
   --exclude cms_discovery_runs.origin,cms_misconceptions.replaced_by_micro_id
 ```
 

@@ -135,9 +135,9 @@ describe('Tree: combined link counts', () => {
 describe('Mapping tab: source checks', () => {
   const api = readFileSync(new URL('../web/src/mappingApi.ts', import.meta.url), 'utf8');
   const screen = readFileSync(new URL('../web/src/Mapping.tsx', import.meta.url), 'utf8');
-  it('writes only through cms_mapping_decide and cms_mapping_edit (no table writes, no question writes)', () => {
+  it('writes only through cms_mapping_decide, cms_mapping_edit and cms_mapping_flag_keep (no table writes, no question writes)', () => {
     expect(api).not.toMatch(/\.(insert|update|upsert|delete)\(/);
-    expect([...api.matchAll(/rpc\('([a-z_]+)'/g)].map((m) => m[1]).sort()).toEqual(['cms_mapping_decide', 'cms_mapping_edit']);
+    expect([...api.matchAll(/rpc\('([a-z_]+)'/g)].map((m) => m[1]).sort()).toEqual(['cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep']);
     expect(screen).not.toMatch(/supabase\./);
   });
   it('explicit Save and next, Needs another look and Skip; the bulk bar accepts Claude / Gemini or marks needs another look', () => {

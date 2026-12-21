@@ -7,7 +7,7 @@
 // cms.cms_mapping_link_state so a read-only dry run (cms_reader) reports what the load would write.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type postgres from 'postgres';
 
 // The model id of a run, read from the meta.json of each runs/<model>-G<n> folder and from runs/driver-<model>.json (keys
@@ -55,7 +55,7 @@ export interface PlanQuestion { question_id: string; question_version: number; b
   decision: Decision; move_kind: MoveKind | null; via_dedupe: boolean; new_concept_id: string | null; confidence: Assoc; reason: string | null;
   tentative: { primary: string | null; secondary: { key: string; association: string }[] } | null; flags: string[]; links: PlanLink[] }
 
-export interface MappingInput { dir: string; model: string; modelName: string | null; modelNameSource: 'run_files' | 'by_hand' | null; runLabel: string; prompt: string; links: LinksFile; low: LowConf[];
+export interface MappingInput { dir: string; linksFile: string; model: string; modelName: string | null; modelNameSource: 'run_files' | 'by_hand' | null; runLabel: string; prompt: string; links: LinksFile; low: LowConf[];
   conceptGroup: Record<string, number>; libGroup: Record<string, number | null>; snapshotVersion: Record<string, number>;
   librarySnapshot: { file: string; sha256: string; taken?: string }; questionSnapshot: { file: string; sha256: string; taken?: string } }
 
@@ -89,14 +89,20 @@ export function modelId(byHand: string | null | undefined, fromFiles: string | n
   return fromFiles ? { modelName: fromFiles, modelNameSource: 'run_files' } : { modelName: null, modelNameSource: null };
 }
 
-export function readInput(dir: string, model: string, o: { modelName?: string | null } = {}): MappingInput {
-  const J = (p: string) => JSON.parse(readFileSync(join(dir, p), 'utf8'));
-  const links = J(`loader/links-${model}.json`) as LinksFile;
-  const low = J(`loader/low-confidence-${model}.json`) as LowConf[];
+/** The low-confidence file that goes with a links file: same folder, links-<x>.json → low-confidence-<x>.json. */
+export const lowFileOf = (linksFile: string) => join(dirname(linksFile), basename(linksFile).replace(/^links-/, 'low-confidence-'));
+
+/** The run's files: <dir>/loader/links-<model>.json, or a links file given by path (--links; Sambit 21 Dec 2026: the re-map files
+ *  links-<model>-r2.json), with its low-confidence file beside it. Snapshots and data/ are read from dir. */
+export function readInput(dir: string, model: string, o: { modelName?: string | null; linksFile?: string | null } = {}): MappingInput {
+  const J = (p: string) => JSON.parse(readFileSync(p.startsWith('/') ? p : join(dir, p), 'utf8'));
+  const linksFile = o.linksFile ?? join(dir, `loader/links-${model}.json`);
+  const links = J(linksFile) as LinksFile;
+  const low = J(lowFileOf(linksFile)) as LowConf[];
   const conceptGroup = J('data/concept_group.json') as Record<string, number>;
   const lib = J(links.library_snapshot) as { taken?: string; items: { key: string; group: number | null }[] };
   const qs = J(links.question_snapshot) as { taken?: string; questions: { question_id: string; current_version: number }[] };
-  return { dir, model, ...modelId(o.modelName, readModelName(dir, model)), runLabel: links.run_id, prompt: links.prompt, links, low, conceptGroup,
+  return { dir, linksFile, model, ...modelId(o.modelName, readModelName(dir, model)), runLabel: links.run_id, prompt: links.prompt, links, low, conceptGroup,
     libGroup: Object.fromEntries(lib.items.map((i) => [i.key, i.group ?? null])),
     snapshotVersion: Object.fromEntries(qs.questions.map((q) => [q.question_id, q.current_version])),
     librarySnapshot: { file: links.library_snapshot, sha256: fileSha(join(dir, links.library_snapshot)), taken: lib.taken },
@@ -227,14 +233,31 @@ export const reasonKey = (r: string) => r.replace(/(MCR-[0-9]+|v[0-9]+|[0-9]+)/g
 export interface DryReport { questions: number; mappings_existing: number; mappings_new: number; low_confidence: number; links_new: number;
   staged: number; resolved: number; resolved_existing: number; review: number; review_reasons: Record<string, number>; activated: number; left_inactive: number;
   flag_version: number; flag_text: number; flag_over_secondary: number; duplicate_dropped: number; proposals_new: number; proposals_existing: number;
-  discovery_groups_new: number; missing_questions: string[]; snapshot_version_differs: number; by_target: Record<string, number>; by_association: Record<string, number> }
+  discovery_groups_new: number; missing_questions: string[]; snapshot_version_differs: number; by_target: Record<string, number>; by_association: Record<string, number>;
+  flags_new: number; flags_existing: number }
+
+/** Per question: does any link go to review for a stale version or a changed text (the loader prints this for flagged questions). */
+export function questionIssues(q: PlanQuestion, w: World): { stale: boolean; text: boolean; review: number } {
+  let stale = false, text = false, review = 0;
+  for (const l of q.links) {
+    const s = linkState(l, q, w);
+    if (s.state !== 'review') continue;
+    review++;
+    if (s.reason!.startsWith('question version changed')) stale = true;
+    if (/text changed|text differs/.test(s.reason!)) text = true;
+  }
+  return { stale, text, review };
+}
 
 /** What cms_mapping_load_batch would write for these questions, from the database as it is (reads only). */
-export function dryRun(plan: { questions: PlanQuestion[]; proposals: FileProposal[] }, w: World & {
-  mapped(qid: string): boolean; activeElsewhere(qid: string): boolean; proposalExists(pid: string): boolean; snapshotVersion(qid: string): number | undefined }, maxSecondary: number): DryReport {
+export function dryRun(plan: { questions: PlanQuestion[]; proposals: FileProposal[]; flags?: { question_id: string }[] }, w: World & {
+  mapped(qid: string): boolean; activeElsewhere(qid: string): boolean; proposalExists(pid: string): boolean; snapshotVersion(qid: string): number | undefined;
+  flagExists?(qid: string): boolean }, maxSecondary: number): DryReport {
   const r: DryReport = { questions: plan.questions.length, mappings_existing: 0, mappings_new: 0, low_confidence: 0, links_new: 0, staged: 0, resolved: 0, resolved_existing: 0, review: 0,
     review_reasons: {}, activated: 0, left_inactive: 0, flag_version: 0, flag_text: 0, flag_over_secondary: 0, duplicate_dropped: 0,
-    proposals_new: 0, proposals_existing: 0, discovery_groups_new: 0, missing_questions: [], snapshot_version_differs: 0, by_target: {}, by_association: {} };
+    proposals_new: 0, proposals_existing: 0, discovery_groups_new: 0, missing_questions: [], snapshot_version_differs: 0, by_target: {}, by_association: {},
+    flags_new: 0, flags_existing: 0 };
+  for (const f of plan.flags ?? []) { if (w.flagExists?.(f.question_id)) r.flags_existing++; else r.flags_new++; }
   for (const p of plan.proposals) { if (w.proposalExists(p.proposal_id)) r.proposals_existing++; else { r.proposals_new++; if (w.runActive) r.discovery_groups_new++; } }
   for (const q of plan.questions) {
     if (!w.question(q.question_id)) { r.missing_questions.push(q.question_id); continue; }
@@ -265,13 +288,14 @@ export function dryRun(plan: { questions: PlanQuestion[]; proposals: FileProposa
 }
 
 /** The payload of one cms_mapping_load_batch call. */
-export function payload(inp: MappingInput, plan: { questions: PlanQuestion[]; proposals: FileProposal[] }, o: { active: boolean; importId: number | null; by: string; maxSecondary: number; note?: string }) {
+export function payload(inp: MappingInput, plan: { questions: PlanQuestion[]; proposals: FileProposal[]; flags?: unknown[]; flagsSource?: unknown },
+  o: { active: boolean; importId: number | null; by: string; maxSecondary: number; note?: string }) {
   return { run: { label: inp.runLabel, model: inp.model, model_name: inp.modelName, model_name_source: inp.modelNameSource, prompt_version: inp.prompt,
       library_snapshot: inp.librarySnapshot, question_snapshot: inp.questionSnapshot, active: o.active, note: o.note ?? null },
     import_id: o.importId, by: o.by, max_secondary: o.maxSecondary,
     proposals: plan.proposals.map((p) => ({ proposal_id: p.proposal_id, title: p.title, statement: p.statement, type: p.type, home_concept_id: p.home_concept_id,
       questions: p.questions, closest_existing: p.closest_existing ?? null })),
-    questions: plan.questions };
+    questions: plan.questions, review_flags: plan.flags ?? [], review_flags_source: plan.flagsSource ?? null };
 }
 
 // ---------------------------------------------------------------- what the database holds now (reads only; cms_reader is enough)
@@ -293,6 +317,7 @@ export async function loadWorld(sql: Tx, inp: Pick<MappingInput, 'runLabel' | 'm
   const props = run ? new Map((await sql`select proposal_id, group_pk::int as group_pk from cms.cms_mapping_proposals where run_id = ${run.run_id}`)
     .map((r) => [r.proposal_id as string, (r.group_pk as number | null) ?? null])) : new Map<string, number | null>();
   const [cfg] = await sql`select (value #>> '{}')::int as n from cms.cms_config where key = 'mapping_max_secondary'`;
+  const flagged = new Set((await sql`select question_id from cms.cms_mapping_review_flags where question_id = any (${qids})`).map((r) => r.question_id as string));
   const Q = new Map(qs.map((q) => [q.question_id, q]));
   const M = new Map(targets.filter((t) => t.target_kind === 'micro').map((t) => [t.key, t]));
   const G = new Map(targets.filter((t) => t.target_kind === 'discovery_group').map((t) => [t.group_pk!, t]));
@@ -300,6 +325,6 @@ export async function loadWorld(sql: Tx, inp: Pick<MappingInput, 'runLabel' | 'm
     question: (id) => Q.get(id), micro: (id) => M.get(id), group: (pk) => G.get(pk),
     proposalGroup: (pid) => (props.has(pid) ? props.get(pid)! : undefined), runActive: run ? run.is_active : active,
     mapped: (q) => mapped.has(q), activeElsewhere: (q) => activeElsewhere.has(q), proposalExists: (pid) => props.has(pid),
-    snapshotVersion: (q) => inp.snapshotVersion[q] };
+    snapshotVersion: (q) => inp.snapshotVersion[q], flagExists: (q) => flagged.has(q) };
   return { w, maxSecondary: Number(cfg?.n ?? 4), runExists: !!run, runModelName: run?.model_name ?? null };
 }

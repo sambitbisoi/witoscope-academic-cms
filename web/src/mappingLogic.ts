@@ -13,7 +13,30 @@ export interface MapRow {
   active_model: 'claude' | 'gemini' | null; active_run: string | null; active_mapping_id: number | null;
   decision: string | null; move_kind: string | null; confidence: string | null; review_status: string; reviewed_at: string | null; flags: string[];
   active_primary_type: string | null; n_secondary: number; multi_skill: boolean; n_review_links: number; n_staged_links: number; n_resolved_links: number; via_existing: boolean;
+  /** review flag (Sambit 21 Dec 2026: cross-group re-map, primary changed); null when the question has none */
+  flag_reason?: string | null; flag_reason_text?: string | null; flag_status?: 'open' | 'resolved' | null; flag_changed_by?: 'claude' | 'gemini' | 'both' | null;
+  flag_look_first?: boolean; flag_look_first_models?: string[]; flag_detail?: FlagDetail | null; flag_resolved_how?: string | null; flag_resolved_at?: string | null;
 }
+
+export interface FlagModelDetail { r1_run: string; r2_run: string; r1_primary: string | null; r2_primary: string | null; r1_display: string; r2_display: string;
+  changed: boolean; look_first: boolean; own_secondary_best: string }
+export interface FlagDetail { own_concept: string; listed_other_group: string[]; claude?: FlagModelDetail; gemini?: FlagModelDetail }
+export const FLAG_HOW: Record<string, string> = { accept_claude: 'accepted Claude', accept_gemini: 'accepted Gemini', edit: 'edited', keep: 'looks fine, kept' };
+
+/** "Before the re-map: Claude X, Gemini Y; after: Claude X2, Gemini Y2" (names when known, else the key / low confidence / new skill). */
+export function beforeAfterLine(d: FlagDetail | null | undefined, name: (key: string) => string | null = () => null): string | null {
+  if (!d) return null;
+  const one = (m: FlagModelDetail | undefined, w: 'r1' | 'r2') => {
+    if (!m) return 'not mapped';
+    const k = w === 'r1' ? m.r1_primary : m.r2_primary;
+    const disp = w === 'r1' ? m.r1_display : m.r2_display;
+    return k ? `${name(k) ?? k}${name(k) ? ` (${k})` : ''}` : disp;
+  };
+  const side = (w: 'r1' | 'r2') => `Claude ${one(d.claude, w)}, Gemini ${one(d.gemini, w)}`;
+  return `Before the re-map: ${side('r1')}; after: ${side('r2')}`;
+}
+/** Which model changed, in words. */
+export const changedByText = (c: MapRow['flag_changed_by']) => (c === 'both' ? 'both models' : c === 'claude' ? 'Claude' : c === 'gemini' ? 'Gemini' : '—');
 
 export interface LinkRow {
   link_id: number; mapping_id: number; question_id: string; run_id: number; run_label: string; model: 'claude' | 'gemini'; is_active: boolean;
@@ -34,6 +57,7 @@ export const MATCH_LABEL: Record<MapRow['match_primary'], string> = {
 
 /** Ready-made lists (shown with counts). All but "models differ" and "other group" read the active mapping. */
 export const LISTS = [
+  ['xgroup', 'Cross-group re-map review'],
   ['moved', 'Moved to another concept'],
   ['new_skill', 'New skill proposed'],
   ['low', 'Low confidence'],
@@ -48,6 +72,7 @@ export type ListKey = (typeof LISTS)[number][0];
 
 export function inList(r: MapRow, l: ListKey): boolean {
   switch (l) {
+    case 'xgroup': return r.flag_status === 'open';
     case 'moved': return r.decision === 'moved';
     case 'new_skill': return r.decision === 'new_skill';
     case 'low': return r.decision === 'low_confidence' || r.confidence === 'low';
@@ -62,8 +87,11 @@ export function inList(r: MapRow, l: ListKey): boolean {
 
 export interface MapFilters {
   list: ListKey | null; group: string; concept: string; cls: string; book: string; pic: '' | 'yes' | 'no'; status: string; q: string;
+  /** review flag: '' any, 'open', 'look_first' (open and look first), 'resolved', 'any_flag' */
+  flag?: '' | 'open' | 'look_first' | 'resolved' | 'any_flag';
 }
-export const NO_FILTERS: MapFilters = { list: null, group: '', concept: '', cls: '', book: '', pic: '', status: '', q: '' };
+export const NO_FILTERS: MapFilters = { list: null, group: '', concept: '', cls: '', book: '', pic: '', status: '', q: '', flag: '' };
+export const FLAG_FILTERS: [NonNullable<MapFilters['flag']>, string][] = [['', 'Any'], ['any_flag', 'Flagged'], ['open', 'Flag open'], ['look_first', 'Look first'], ['resolved', 'Flag resolved']];
 
 export interface MapRoute extends MapFilters { sel: string | null }
 
@@ -77,13 +105,14 @@ export function parseMapRoute(qs: URLSearchParams): MapRoute {
     group: ok(qs.get('group'), /^[0-9]{1,3}$/), concept: ok(qs.get('concept'), /^[A-Za-z0-9-]{2,40}$/), cls: ok(qs.get('cls'), /^[1-6]$/),
     book: ok(qs.get('book'), /^[A-Za-z0-9 +&.-]{1,40}$/), pic: pic === 'yes' || pic === 'no' ? pic : '',
     status: ok(qs.get('status'), /^(to_review|accepted|changed|needs_another_look)$/), q: (qs.get('q') ?? '').slice(0, 80),
+    flag: ok(qs.get('flag'), /^(open|look_first|resolved|any_flag)$/) as MapFilters['flag'],
     sel: ok(qs.get('sel'), /^[A-Za-z0-9-]{2,40}$/) || null,
   };
 }
 export function mapHash(r: Partial<MapRoute>): string {
   const p = new URLSearchParams();
   if (r.list) p.set('list', r.list);
-  for (const k of ['group', 'concept', 'cls', 'book', 'pic', 'status', 'q'] as const) if (r[k]) p.set(k, String(r[k]));
+  for (const k of ['group', 'concept', 'cls', 'book', 'pic', 'status', 'flag', 'q'] as const) if (r[k]) p.set(k, String(r[k]));
   if (r.sel) p.set('sel', r.sel);
   const s = p.toString();
   return `#/micro-concepts/mapping${s ? `?${s}` : ''}`;
@@ -98,6 +127,10 @@ export function matchesFilters(r: MapRow, f: MapFilters): boolean {
   if (f.pic === 'yes' && !r.has_picture) return false;
   if (f.pic === 'no' && r.has_picture) return false;
   if (f.status && r.review_status !== f.status) return false;
+  if (f.flag === 'any_flag' && !r.flag_status) return false;
+  if (f.flag === 'open' && r.flag_status !== 'open') return false;
+  if (f.flag === 'look_first' && !(r.flag_status === 'open' && r.flag_look_first)) return false;
+  if (f.flag === 'resolved' && r.flag_status !== 'resolved') return false;
   const t = f.q.trim().toLowerCase();
   if (t && !r.question_id.toLowerCase().includes(t) && !(r.stem ?? '').toLowerCase().includes(t)
     && !(r.c_primary_name ?? '').toLowerCase().includes(t) && !(r.g_primary_name ?? '').toLowerCase().includes(t)
@@ -106,7 +139,9 @@ export function matchesFilters(r: MapRow, f: MapFilters): boolean {
 }
 
 export function filterRows(rows: MapRow[], f: MapFilters): MapRow[] {
-  return rows.filter((r) => matchesFilters(r, f) && (!f.list || inList(r, f.list)));
+  const out = rows.filter((r) => matchesFilters(r, f) && (!f.list || inList(r, f.list)));
+  // the re-map review list: "look first" questions first, then the rest (each in question order)
+  return f.list === 'xgroup' ? [...out.filter((r) => r.flag_look_first), ...out.filter((r) => !r.flag_look_first)] : out;
 }
 
 export function listCounts(rows: MapRow[], f: MapFilters): Record<ListKey, number> {
