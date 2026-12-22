@@ -64,12 +64,17 @@ describe('class levels: one cell', () => {
 });
 
 describe('Generate similar: save route', () => {
-  it('a clone goes through cms_save_clone with the parent and its book refs', () => {
-    const r = saveRoute({ mode: 'similar', sourceId: 'MQ000123', source: { source_refs: [{ ref_id: 'N5-01-003', relation: 'modelled_on' }] } });
+  it('a Math clone goes through cms_save_clone with the parent and its book refs', () => {
+    const r = saveRoute({ mode: 'similar', subject: 'math', sourceId: 'MQ000123', source: { source_refs: [{ ref_id: 'N5-01-003', relation: 'modelled_on' }] } });
     expect(r).toEqual({ fn: 'cms_save_clone', args: { p_parent: 'MQ000123' }, sourceRefs: [{ ref_id: 'N5-01-003', relation: 'modelled_on' }] });
   });
   it('fill a typical set is unchanged (no parent, no book ref)', () => {
-    expect(saveRoute({ mode: 'fill', sourceId: null, source: { source_refs: [{ ref_id: 'N5-01-003', relation: 'modelled_on' }] } }))
+    expect(saveRoute({ mode: 'fill', subject: 'math', sourceId: null, source: { source_refs: [{ ref_id: 'N5-01-003', relation: 'modelled_on' }] } }))
       .toEqual({ fn: 'cms_apply_save', args: {}, sourceRefs: [] });
+  });
+  it('Science and English clones are saved as before 0082 (no lineage, no book ref)', () => {
+    for (const subject of ['science', 'grammar'])
+      expect(saveRoute({ mode: 'similar', subject, sourceId: 'SQ000001', source: { source_refs: [{ ref_id: 'N5-01-003', relation: 'modelled_on' }] } }))
+        .toEqual({ fn: 'cms_apply_save', args: {}, sourceRefs: [] });
   });
 });
