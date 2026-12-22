@@ -63,7 +63,7 @@ drop function cms.cms_levels_mark();
 drop function cms.cms_levels_recalc();
 drop table cms.cms_levels_state;
 drop table cms.cms_micro_class_levels;
-alter table cms.cms_questions drop constraint cms_questions_extra_english;
+alter table cms.cms_questions drop constraint cms_questions_twins_english_math;
 alter table cms.cms_questions add constraint cms_questions_twins_english check ((twin_group_id is null and not is_extra) or subject = 'grammar');
 alter table cms.cms_questions drop constraint cms_questions_parent_source, drop constraint cms_questions_parent_not_self;
 drop index cms.cms_questions_parent;

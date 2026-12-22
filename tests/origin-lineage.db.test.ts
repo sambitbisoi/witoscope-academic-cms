@@ -1,5 +1,5 @@
 // Build phase 1 (0082): origin and lineage, Generate similar clones, origin corrections passed to clones, class levels (one-click
-// save, recalculation at commit, manual values kept and carried), and the triggers staying quiet for Science.
+// save, recalculation at commit, manual values kept and carried), the triggers staying quiet for Science, and Math only (Science / English refused or skipped).
 // Needs a local copy WITH real-shaped data, 0082 and the back-fill (e.g. LOCAL_CMS_DB=cms_origin_test, a copy of cms_origin_scratch).
 // Every test is ONE rolled-back transaction; deferred triggers are fired inside it with SET CONSTRAINTS ALL IMMEDIATE while the
 // role is still authenticated, which is what happens at COMMIT when the browser saves.
@@ -136,12 +136,28 @@ describe('origin and lineage (0082)', () => {
     });
   });
 
-  it('twin groups: any subject may carry one; "extra" stays English only', async () => {
+  it('twin groups: English and Math may carry one, Science may not; "extra" stays English only', async () => {
     if (skip()) return;
     await rolledBack(async (tx) => {
       const sci = (await tx`select question_id from cms.cms_questions where subject = 'science' limit 1`)[0]!.question_id;
-      await tx`update cms.cms_questions set twin_group_id = 'TG-TEST-1' where question_id = ${sci}`;
-      await fails(tx, (sp) => sp`update cms.cms_questions set is_extra = true where question_id = ${parent}`, /cms_questions_extra_english/);
+      await fails(tx, (sp) => sp`update cms.cms_questions set twin_group_id = 'TG-TEST-1' where question_id = ${sci}`, /cms_questions_twins_english_math/);
+      await tx`update cms.cms_questions set twin_group_id = 'TG-TEST-1' where question_id = ${parent}`;
+      await fails(tx, (sp) => sp`update cms.cms_questions set is_extra = true where question_id = ${parent}`, /cms_questions_twins_english_math/);
+    });
+  });
+
+  it('Math only: Science and English questions get no origin, no lineage and no correction', async () => {
+    if (skip()) return;
+    await rolledBack(async (tx, h) => {
+      const ids = (await tx`(select question_id from cms.cms_questions where subject = 'science' limit 3) union all (select question_id from cms.cms_questions where subject = 'grammar' limit 3)`).map((r) => r.question_id as string);
+      const r = (await tx`select cms.cms_origin_fill(${ids}::text[], true, 'test') as r`)[0]!.r;
+      expect(r).toEqual({ filled: 0, changed: 0 });
+      expect((await tx`select count(*)::int as n from cms.cms_questions where question_id = any (${ids}) and (origin is not null or made_how is not null or book_citations <> '[]' or origin_by_hand)`)[0]!.n).toBe(0);
+      await h.as();
+      await fails(tx, (sp) => sp`select cms.cms_set_question_origin(${sp.json({ question_id: ids[0], origin: 'ncert' } as never)})`, /Math questions only/);
+      await fails(tx, (sp) => sp`select cms.cms_set_question_origin(${sp.json({ question_id: ids[3], origin: 'own' } as never)})`, /Math questions only/);
+      const pay = await clonePayload(tx, parent, 'Science-parent draft');
+      await fails(tx, (sp) => sp`select cms.cms_save_clone(${sp.json(pay as never)}, ${ids[0]!})`, /Math only/);
     });
   });
 });

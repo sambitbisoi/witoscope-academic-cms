@@ -489,15 +489,18 @@ try {
     const INTERNAL82 = ['cms_origin_fill', 'cms_origin_fill_trg', 'cms_lineage_clone', 'cms_levels_recalc', 'cms_levels_mark', 'cms_levels_recalc_trg',
       'cms_levels_touch', 'cms_levels_touch_questions', 'cms_levels_touch_versions', 'cms_levels_touch_concepts'];
     const f82 = await sql`select p.proname, has_function_privilege('authenticated', p.oid, 'execute') as auth, has_function_privilege('cms_reader', p.oid, 'execute') as reader,
+                                 has_function_privilege('anon', p.oid, 'execute') as anon,
                                  has_function_privilege('cms_gen_writer', p.oid, 'execute') as genw,
                                  exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as public_exec
                             from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'cms' and p.proname = any (${[...SCREEN82, ...INTERNAL82]})`;
-    const bad82 = f82.filter((f) => f.public_exec || f.reader || f.genw || f.auth !== SCREEN82.includes(f.proname));
-    check('origin and class-level functions (0082): none for PUBLIC, cms_reader or cms_gen_writer; only the screen actions (save_clone, set_question_origin, set_class_level) for authenticated',
+    const bad82 = f82.filter((f) => f.public_exec || f.anon || f.reader || f.genw || f.auth !== SCREEN82.includes(f.proname));
+    check('origin and class-level functions (0082): none for PUBLIC, anon, cms_reader or cms_gen_writer; only the screen actions (save_clone, set_question_origin, set_class_level) for authenticated',
       f82.length === SCREEN82.length + INTERNAL82.length && bad82.length === 0, bad82.map((f) => f.proname).join(', ') || `${f82.length} functions`);
     const [bf] = await sql`select value from cms.cms_config where key = 'origin_backfill'`;
     const [o] = await sql`select
-        (select count(*)::int from cms.cms_questions where origin is null or made_how is null) as empty,
+        (select count(*)::int from cms.cms_questions where subject = 'math' and (origin is null or made_how is null)) as empty,
+        (select count(*)::int from cms.cms_questions where subject <> 'math' and (origin is not null or made_how is not null or book_citations <> '[]' or book_class is not null
+            or book_page is not null or parent_question_id is not null or parent_source_ref is not null or origin_by_hand or shape_key is not null)) as non_math_set,
         (select count(*)::int from cms.cms_questions q, jsonb_array_elements(q.book_citations) c
           where jsonb_typeof(c) <> 'object' or exists (select 1 from jsonb_object_keys(c) k where k not in ('publisher', 'source_id', 'class', 'page_from', 'page_to', 'ref_id'))
              or not exists (select 1 from cms.cms_sources s where s.source_id = c ->> 'source_id' and s.publisher = c ->> 'publisher' and s.class is not distinct from (c ->> 'class')::int)
@@ -516,10 +519,10 @@ try {
         (select count(*)::int from cms.cms_questions q where q.origin_by_hand and not exists (select 1 from cms.cms_reviews v where v.action = 'origin_set' and v.target_id = q.question_id)) as hand_unaudited,
         (select count(*)::int from cms.cms_questions where parent_question_id is not null) as clones,
         (select string_agg(x, ', ') from (select subject || ' ' || origin || '/' || made_how || ' ' || count(*) as x from cms.cms_questions
-           where retired_at is null and bank = 'production' group by subject, origin, made_how order by subject, count(*) desc) z) as mix`;
-    const ok82 = o!.bad_cite + o!.not_ncert_first + o!.bad_class + o!.bad_page + o!.bad_item + o!.clone_off + o!.clone_no_group + o!.single_nonenglish + o!.hand_unaudited === 0 && (!bf || o!.empty === 0);
-    check('question origin (0082): book citations are citations only (publisher, source, class, pages, book item) and NCERT first; headline class / page agree with them; book items exist; a clone carries its parent\'s origin and twin group; no one-member Math / Science twin group; every hand correction audited; after the back-fill no question without origin',
-      ok82, `${bf ? `back-filled ${String((bf.value as { at: string }).at).slice(0, 10)}` : 'back-fill not run yet'}; ${o!.empty} without origin, ${o!.bad_cite} bad citations, ${o!.not_ncert_first} not NCERT first, `
+           where retired_at is null and bank = 'production' and subject = 'math' group by subject, origin, made_how order by subject, count(*) desc) z) as mix`;
+    const ok82 = o!.bad_cite + o!.not_ncert_first + o!.bad_class + o!.bad_page + o!.bad_item + o!.clone_off + o!.clone_no_group + o!.single_nonenglish + o!.hand_unaudited + o!.non_math_set === 0 && (!bf || o!.empty === 0);
+    check('question origin (0082): book citations are citations only (publisher, source, class, pages, book item) and NCERT first; headline class / page agree with them; book items exist; a clone carries its parent\'s origin and twin group; no one-member Math / Science twin group; every hand correction audited; Math only: no origin field on a Science / English question; after the back-fill no Math question without origin',
+      ok82, `${bf ? `back-filled ${String((bf.value as { at: string }).at).slice(0, 10)}` : 'back-fill not run yet'}; ${o!.empty} Math without origin, ${o!.non_math_set} Science / English with origin fields, ${o!.bad_cite} bad citations, ${o!.not_ncert_first} not NCERT first, `
       + `${o!.bad_class} class / ${o!.bad_page} page off, ${o!.bad_item} missing book items, ${o!.clone_off} clones off their parent, ${o!.clone_no_group} clones outside the parent's group, `
       + `${o!.single_nonenglish} one-member groups, ${o!.hand_unaudited} unaudited; ${o!.clones} clones. Live: ${o!.mix ?? '—'}`);
     const [lv] = await sql`with f as (select * from cms.cms_micro_class_levels_fresh), s as (select * from cms.cms_micro_class_levels where in_scope)

@@ -2,7 +2,10 @@
 -- same-shape key, and the Math micro-concept class levels. Schema cms only. Adds only: new columns on cms_questions (empty;
 -- filled by `npm run origin:backfill`), two new tables, views and functions; the English-only twin-group CHECK and two
 -- cms_reviews CHECKs are made wider. No existing row changes, apart from the new empty columns; the last statement fills the
--- two new tables / the new shape_key column from the current data (the first recalculation).
+-- two new tables / the new shape_key column of Math questions from the current data (the first recalculation).
+-- MATH ONLY for data (Sambit, 22 Dec 2026): Science and English have no micro-concepts, so their origin / lineage is deferred.
+-- The new columns are optional (null, or the constant defaults '[]' / false) and stay empty on Science and English rows: the
+-- fill, the clone lineage and the origin correction refuse or skip any question that is not Math (db:verify checks it).
 --
 --  cms_questions   origin            ncert | dav | own | other | unknown (null only until the commit that creates the question)
 --                  made_how          from_book | ai_clone | ai_generated | typed | unknown
@@ -14,7 +17,7 @@
 --                  origin_by_hand    set by cms_set_question_origin; the automatic fill never overwrites it
 --                  shape_key         Math: md5(primary | high+medium secondaries | the 12 signature attributes), recalculated
 --                  As twin_group_id / clone_batch_id: on the question, not the version, so a change is not a new version; changes
---                  are audited (action origin_set). twin_group_id may now be set on any subject (is_extra stays English only).
+--                  are audited (action origin_set). twin_group_id may now be set on English and Math (is_extra stays English only).
 --  Automatic fill  cms_origin_derived (view) holds the rules; a deferred trigger on a question's first version fills a new
 --                  question at commit (imports, packs, manual add and upload need no change); an error there leaves 'unknown'
 --                  and never blocks the import. The backfill (cms_origin_fill) uses the same view.
@@ -48,9 +51,10 @@ alter table cms.cms_questions add constraint cms_questions_parent_source check (
 alter table cms.cms_questions add constraint cms_questions_parent_not_self check (parent_question_id is distinct from question_id);
 create index cms_questions_parent on cms.cms_questions (parent_question_id) where parent_question_id is not null;
 create index cms_questions_shape_key on cms.cms_questions (shape_key) where shape_key is not null;
--- a clone joins its parent's twin group, on any subject; "extra" stays English only
+-- a Math clone joins its parent's twin group; Science stays without twin groups; "extra" stays English only
 alter table cms.cms_questions drop constraint cms_questions_twins_english;
-alter table cms.cms_questions add constraint cms_questions_extra_english check (not is_extra or subject = 'grammar');
+alter table cms.cms_questions add constraint cms_questions_twins_english_math
+  check ((twin_group_id is null and not is_extra) or subject = 'grammar' or (subject = 'math' and not is_extra));
 
 -- ---------------------------------------------------------------- audit: actions and target
 alter table cms.cms_reviews drop constraint cms_reviews_action_check;
@@ -143,7 +147,7 @@ begin
            jsonb_build_object('origin', d.origin, 'made_how', d.made_how, 'book_citations', d.book_citations, 'book_class', d.book_class,
                               'book_page', d.book_page, 'parent_source_kind', d.parent_source_kind, 'parent_source_ref', d.parent_source_ref) as after
       from cms.cms_questions q join cms.cms_origin_derived d on d.question_id = q.question_id
-     where q.question_id = any (p_ids) and not q.origin_by_hand and q.parent_question_id is null and (q.origin is null or p_refresh)
+     where q.question_id = any (p_ids) and q.subject = 'math' and not q.origin_by_hand and q.parent_question_id is null and (q.origin is null or p_refresh)
      for update of q
   loop
     continue when r.before = r.after;
@@ -170,11 +174,11 @@ revoke execute on function cms.cms_origin_fill(text[], boolean, text) from publi
 create function cms.cms_origin_fill_trg() returns trigger language plpgsql security definer set search_path = ''
 as $$
 begin
-  if exists (select 1 from cms.cms_questions where question_id = new.question_id and origin is null) then
+  if exists (select 1 from cms.cms_questions where question_id = new.question_id and subject = 'math' and origin is null) then
     begin
       perform cms.cms_origin_fill(array[new.question_id], false, 'automatic');
     exception when others then
-      update cms.cms_questions set origin = 'unknown', made_how = coalesce(made_how, 'unknown') where question_id = new.question_id and origin is null;
+      update cms.cms_questions set origin = 'unknown', made_how = coalesce(made_how, 'unknown') where question_id = new.question_id and subject = 'math' and origin is null;
     end;
   end if;
   return null;
@@ -198,6 +202,7 @@ begin
   if p.question_id is null then raise exception 'Parent question % is not in the CMS.', p_parent; end if;
   if c.question_id is null then raise exception 'Question % is not in the CMS.', p_child; end if;
   if p.question_id = c.question_id then raise exception 'A question cannot be its own parent.'; end if;
+  if p.subject <> 'math' then raise exception 'Lineage is recorded for Math questions only (% is %).', p.question_id, p.subject; end if;
   if p.subject <> c.subject then raise exception 'Parent % is a % question; % is %.', p.question_id, p.subject, c.question_id, c.subject; end if;
   tg := coalesce(p.twin_group_id, 'TG-' || p.question_id);
   if p.twin_group_id is null then
@@ -231,6 +236,9 @@ begin
   if not cms.cms_is_admin(cms.cms_current_uid()) then raise exception 'Only the CMS admin can save questions.' using errcode = '42501'; end if;
   if coalesce(payload ->> 'mode', '') <> 'create' then raise exception 'cms_save_clone creates a new question (mode create).'; end if;
   if not exists (select 1 from cms.cms_questions where question_id = p_parent) then raise exception 'Parent question % is not in the CMS.', p_parent; end if;
+  if not exists (select 1 from cms.cms_questions where question_id = p_parent and subject = 'math') then
+    raise exception 'cms_save_clone records lineage for Math only; save a % clone with cms_apply_save.', (select subject from cms.cms_questions where question_id = p_parent);
+  end if;
   res := cms.cms_apply_save(payload);
   lin := cms.cms_lineage_clone(res ->> 'question_id', p_parent, 'Generate similar');
   return res || lin;
@@ -254,6 +262,7 @@ begin
   if not cms.cms_is_admin(uid) then raise exception 'Only the CMS admin can change a question''s origin.' using errcode = '42501'; end if;
   select * into q from cms.cms_questions where question_id = p ->> 'question_id' for update;
   if q.question_id is null then raise exception 'Question % is not in the CMS.', p ->> 'question_id'; end if;
+  if q.subject <> 'math' then raise exception 'Origin is recorded for Math questions only (% is %).', q.question_id, q.subject; end if;
   v_origin := case when p ? 'origin' then p ->> 'origin' else q.origin end;
   v_how := case when p ? 'made_how' then p ->> 'made_how' else q.made_how end;
   v_cites := case when p ? 'book_citations' then coalesce(p -> 'book_citations', '[]') else q.book_citations end;
