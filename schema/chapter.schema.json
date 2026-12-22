@@ -141,6 +141,7 @@
         "typical_set_id": { "$ref": "#/$defs/typicalSetId" },
         "pattern_id": { "$ref": "#/$defs/patternId" },
         "clone_batch_id": { "type": "string" },
+        "clone_of": { "type": "string", "pattern": "^MQ[0-9]{6}$", "description": "Math only (0084): the bank question this one was cloned from. On import the CMS records the parent and its twin group (cms_lineage_clone) and copies the parent's micro-concept mappings, links to pending groups included." },
         "locale": { "const": "IN" },
         "text": { "type": "string", "minLength": 1 },
         "figure": {

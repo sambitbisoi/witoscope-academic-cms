@@ -60,6 +60,11 @@ export async function loadCatalog(tx: Tx, file: ChapterFile): Promise<Catalog> {
     tx`select file_key, question_id from cms.cms_questions where file_key is not null`,
     tx`select ref_id from cms.cms_source_items`,
   ]);
+  // 0084: the parents named by clone_of (only when the file has clones, and only once the lineage columns exist)
+  const cloneOf = [...new Set(file.questions.map((q) => q.clone_of).filter((x): x is string => !!x))];
+  const parents = cloneOf.length
+    ? await tx`select question_id, subject, bank, retired_at is not null as retired, parent_question_id from cms.cms_questions where question_id = any (${cloneOf})`
+    : [];
   return {
     ruleVersions: new Set(ruleVersions.map((r) => r.rule_version)),
     chapter: (chapter[0] as Catalog['chapter']) ?? null,
@@ -72,6 +77,7 @@ export async function loadCatalog(tx: Tx, file: ChapterFile): Promise<Catalog> {
     stems: new Map(stems.map((s) => [normaliseStem(s.text), s.file_key ?? s.question_id])),
     keyToQuestionId: new Map(keys.map((k) => [k.file_key, k.question_id])),
     sourceItems: new Set(sourceItems.map((s) => s.ref_id)),
+    cloneParents: new Map(parents.map((r) => [r.question_id as string, { subject: r.subject, bank: r.bank, retired: r.retired, parent_question_id: r.parent_question_id ?? null }])),
   };
 }
 
@@ -252,6 +258,7 @@ export async function runChapter(sql: Sql, filePath: string, mode: 'validate' | 
         // Q21 (17 Nov 2026): a question blocked ONLY for placement / catalogue reasons goes to the Held-out area
         // (never a near-copy: its originality error has no placement code, so it stays blocked and on the Mac)
         const held = { by: 'chapter importer', sets: await inCmsSets(tx) };
+        const clones: { key: string; qid: string; parent: string }[] = [];   // 0084: lineage + the parent's mappings, after the loop
         for (const q of file.questions) {
           if (blocked.has(q.key) && !schemaBlocked.has(q.key)) {
             const why = placementReason(problems, q.key);
@@ -286,11 +293,16 @@ export async function runChapter(sql: Sql, filePath: string, mode: 'validate' | 
             const [v] = await tx`insert into cms.cms_question_versions ${tx({ question_id: qid, version_no: 1, status: 'draft', ...enc(tx, cols) } as never)} returning version_id`;
             await writeChildren(tx, Number(v!.version_id), q);
             report.outcomes.push({ key: q.key, question_id: qid, result: 'created', version: 1 });
+            if (q.clone_of) clones.push({ key: q.key, qid, parent: q.clone_of });
             continue;
           }
 
           const qid = existing.question_id as string;
           if (existing.retired_at) { blockWith(q.key, qid, `question ${qid} is retired; restore it before importing changes`); continue; }
+          if (q.clone_of && existing.parent_question_id && existing.parent_question_id !== q.clone_of) {
+            blockWith(q.key, qid, `${qid} is already a clone of ${existing.parent_question_id}; clone_of says ${q.clone_of} (a parent is never changed by an import)`); continue;
+          }
+          if (q.clone_of && !existing.parent_question_id) clones.push({ key: q.key, qid, parent: q.clone_of });
           const [cur] = await tx`select version_id, version_no, status, content_hash, created_from, edited_at from cms.cms_question_versions
                                  where question_id = ${qid} and version_no = ${existing.current_version}`;
           const prevTexts = await textsFromDb(tx, Number(cur!.version_id));
@@ -331,6 +343,17 @@ export async function runChapter(sql: Sql, filePath: string, mode: 'validate' | 
           await tx`update cms.cms_questions set ${tx({ ...qFields, current_version: next } as never)} where question_id = ${qid}`;
           report.outcomes.push({ key: q.key, question_id: qid, result: 'new_version', version: next,
             note: change.kind === 'new' ? change.reason : `previous v${cur!.version_no} is ${cur!.status}, so wording changes need a new version` });
+        }
+        // 0084: each clone records its parent and twin group (cms_lineage_clone) and gets a copy of the parent's mappings
+        // (every run, links to pending groups included; audited); a blocked question gets nothing
+        for (const c of clones) {
+          if (report.outcomes.some((o) => o.key === c.key && o.result === 'blocked')) continue;
+          const [r] = await tx`select cms.cms_clone_import(${c.qid}, ${c.parent}, 'chapter importer', ${importId}) as r`;
+          const res = r!.r as { twin_group_id: string; mappings: number; links: number; staged: number; resolved: number; review: number; hand_links: number };
+          const o = report.outcomes.find((x) => x.key === c.key && x.question_id === c.qid);
+          if (o) o.note = [o.note, `clone of ${c.parent} (${res.twin_group_id}): ${res.mappings} mapping(s), ${res.links} links (${res.staged} staged, ${res.resolved} resolved, ${res.review} review)${res.hand_links ? `, ${res.hand_links} hand links` : ''}`].filter(Boolean).join('; ');
+          for (const k of ['mappings', 'links', 'staged', 'resolved', 'review', 'hand_links'] as const) report.counts[`clone_${k}`] = (report.counts[`clone_${k}`] ?? 0) + Number(res[k] ?? 0);
+          report.counts.clones = (report.counts.clones ?? 0) + 1;
         }
       } else {
         for (const q of file.questions) report.outcomes.push({ key: q.key, result: 'blocked' });
@@ -395,7 +418,7 @@ export function printReport(r: ChapterReport) {
     draft_replaced: 'draft replaced', unchanged: 'unchanged, skipped', blocked: 'BLOCKED', held_out: 'HELD OUT (see the Held out tab)',
   };
   console.log(`\n${r.mode === 'validate' ? 'Validate (DRY RUN — nothing saved)' : `Import #${r.importId}`}: ${r.file} → ${r.result.toUpperCase()}`);
-  if (Object.keys(r.counts).length) console.log('  ' + Object.entries(r.counts).map(([k, n]) => `${label[k as Outcome['result']]} ${n}`).join(' · '));
+  if (Object.keys(r.counts).length) console.log('  ' + Object.entries(r.counts).map(([k, n]) => `${label[k as Outcome['result']] ?? k.replace(/_/g, ' ')} ${n}`).join(' · '));
   const byKey = new Map<string, Problem[]>();
   for (const p of r.problems) byKey.set(p.key, [...(byKey.get(p.key) ?? []), p]);
   for (const p of byKey.get('file') ?? []) console.log(`  ✗ file: ${p.message}`);

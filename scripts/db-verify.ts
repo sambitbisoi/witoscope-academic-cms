@@ -568,6 +568,25 @@ try {
         nf!.n === INTERNAL83.length && f83.length === 0 && ct!.off === 0 && ct!.dirty === 0,
         `${nf!.n}/${INTERNAL83.length} functions${f83.length ? `, open: ${f83.map((f) => f.proname).join(', ')}` : ''}; ${ct!.n} contributions, ${ct!.off} off; ${ct!.dirty} dirty; last recalculation ${ct!.last_mode ?? '—'}`);
     }
+
+    // 0084 (Sambit 22 Dec 2026): clone import. Owner only; copied mappings belong to clones of the same parent; clones never count in class levels.
+    const [has84] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_question_mappings' and column_name = 'copied_from'`;
+    if (has84!.n) {
+      const [c84] = await sql`select
+          (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'cms' and p.proname = 'cms_clone_import'
+              and not p.prosecdef and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
+              and not has_function_privilege('cms_reader', p.oid, 'execute') and not has_function_privilege('cms_gen_writer', p.oid, 'execute')
+              and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE')) as fn_ok,
+          (select count(*)::int from cms.cms_question_mappings c join cms.cms_question_mappings s on s.mapping_id = c.copied_from
+             join cms.cms_questions q on q.question_id = c.question_id
+            where c.run_id <> s.run_id or q.parent_question_id is distinct from s.question_id) as copy_off,
+          (select count(*)::int from cms.cms_question_mappings where copied_from is not null) as copied,
+          (select count(distinct question_id)::int from cms.cms_question_mappings where copied_from is not null) as clone_q,
+          (select count(*)::int from cms.cms_levels_contrib c join cms.cms_questions q using (question_id) where q.parent_question_id is not null) as clone_counted`;
+      check('clone import (0084): cms_clone_import is owner only; a copied mapping is in its parent mapping\'s run and belongs to a clone of that parent; clones are not counted in class levels',
+        c84!.fn_ok === 1 && c84!.copy_off === 0 && c84!.clone_counted === 0,
+        `${c84!.copied} copied mappings on ${c84!.clone_q} clones; ${c84!.copy_off} off; ${c84!.clone_counted} clone contributions`);
+    }
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

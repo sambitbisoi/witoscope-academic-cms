@@ -250,3 +250,36 @@ describe('same version vs new version (design §3)', () => {
     expect(numbersIn({ a: '5/6 − 1/4 = 7/12; 3.5 and 1,000' })).toEqual(['1,000', '1/4', '3.5', '5/6', '7/12']);
   });
 });
+
+describe('clone_of (0084)', () => {
+  type P = { subject: string; bank: string; retired: boolean; parent_question_id: string | null };
+  const parent = (over: Partial<P> = {}): P => ({ subject: 'math', bank: 'production', retired: false, parent_question_id: null, ...over });
+  const withClone = (cloneOf: string) => { const q = q0(); q.clone_of = cloneOf; return withQ(q); };
+  const cat = (ps: [string, P][], over: Partial<Catalog> = {}) => catalog({ cloneParents: new Map(ps), ...over });
+
+  it('the schema accepts an MQ id and refuses anything else', () => {
+    expect(schemaProblems(withClone('MQ000123'))).toEqual([]);
+    expect(schemaProblems(withClone('SQ000123')).length).toBeGreaterThan(0);
+  });
+  it('a live Math production parent passes', () => {
+    expect(errs(withClone('MQ000123'), cat([['MQ000123', parent()]]))).toEqual([]);
+  });
+  it('refuses a parent not in the CMS, a Science, gold or retired parent', () => {
+    expect(errs(withClone('MQ000999'), cat([]))).toEqual(['clone_of MQ000999 is not in the CMS']);
+    expect(errs(withClone('MQ000123'), cat([['MQ000123', parent({ subject: 'science' })]]))).toEqual(['clone_of MQ000123 is a science question; lineage is Math only']);
+    expect(errs(withClone('MQ000123'), cat([['MQ000123', parent({ bank: 'gold' })]]))).toEqual(['clone_of MQ000123 is a gold question; clone production questions only']);
+    expect(errs(withClone('MQ000123'), cat([['MQ000123', parent({ retired: true })]]))).toEqual(['clone_of MQ000123 is retired; restore it or clone another question']);
+  });
+  it('refuses a non-Math file', () => {
+    const f = withClone('MQ000123'); f.subject = 'science';
+    expect(errs(f, cat([['MQ000123', parent()]]))).toContain('clone_of is Math only (this file is science)');
+  });
+  it('refuses a question that names itself', () => {
+    const f = withClone('MQ000123');
+    expect(errs(f, cat([['MQ000123', parent()]], { keyToQuestionId: new Map([[f.questions[0]!.key, 'MQ000123']]) }))).toEqual(['clone_of MQ000123 is this question itself']);
+  });
+  it('warns, without blocking, when the parent is itself a clone', () => {
+    const ms = msgs(withClone('MQ000123'), cat([['MQ000123', parent({ parent_question_id: 'MQ000100' })]]));
+    expect(ms).toEqual(['warning: clone_of MQ000123 is itself a clone of MQ000100; this one joins the same twin group']);
+  });
+});
