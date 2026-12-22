@@ -5,6 +5,25 @@ Scratch databases (this repo's local container): `cms_origin_base` = pg_restore 
 `cms_origin_scratch` = base + 0082 + backfill + twins (screens, counts); the DB tests run on a copy too.
 Inputs: `~/WitoScope/CMS-updates/2026-12-22-origin-check/report.md` (origin report), `…/2026-12-22-micro-reconcile/` (the 4,328 set), `docs/runbook-mapping-0081.md`.
 
+## Scope change (Sambit, 22 Dec 2026, before any real step): data changes are MATH ONLY
+
+Science and English have no micro-concepts, so their part is deferred. This overrides the Science / English rows below. Those rows are kept as the record of the derivation rules; the view `cms_origin_derived` still holds them, but nothing applies them.
+
+| Item | Now |
+|---|---|
+| Origin fill (back-fill and the commit-time trigger) | Math only; Science / English rows are skipped |
+| `cms_save_clone`, `cms_set_question_origin` | refuse a non-Math question |
+| Generate similar (web) | Math → `cms_save_clone`; Science / English → `cms_apply_save` exactly as before 0082 |
+| Twin groups | English (as before) and Math (clones); Science still none. CHECK `cms_questions_twins_english_math` |
+| English twins back-fill | not in the real runbook. `twins:backfill` keeps its old default; `--min-members` and `rollback-twins-backfill.sql` stay unused for the later English phase |
+| New columns | optional (null / constant defaults); empty on Science and English rows; db:verify fails otherwise |
+| Expected back-fill | 6,406 Math (6,328 production + 78 gold); Science / English 0 |
+
+Rehearsal evidence is in `docs/runbook-origin-0082.md` ("Rehearsal record"):
+- row hashes before and after are identical
+- Science and English imports work on 0082
+- function rights are checked
+
 ## What gets built
 
 | # | Part | Where | Writes |
