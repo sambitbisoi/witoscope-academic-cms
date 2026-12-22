@@ -436,6 +436,9 @@ try {
     const badM = mfns.filter((f) => f.public_exec || f.reader || f.genw || f.auth !== ['cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep'].includes(f.proname));
     check('mapping functions (0081): none for PUBLIC, cms_reader or cms_gen_writer; only the screen actions (set_active, decide, edit, flag_keep) for authenticated (loader and internals: cms_owner)',
       mfns.length >= 11 && badM.length === 0, badM.map((f) => f.proname).join(', ') || `${mfns.length} functions`);
+    // 0084: a clone's copied mapping carries its parent's review; it is audited by the clone's import / re-sync row (mapping_load),
+    // and links a re-sync replaced are listed in that row (removed_links)
+    const copies84 = (await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_question_mappings' and column_name = 'copied_from'`)[0]!.n === 1;
     const [mx] = await sql`select
         (select count(*)::int from cms.cms_question_mappings m where not (
            (select count(*) from cms.cms_question_mapping_links l where l.mapping_id = m.mapping_id and l.removed_at is null and l.role = 'primary') = 1
@@ -457,13 +460,17 @@ try {
         (select count(*)::int from cms.cms_question_mappings where flags <> '[]') as flagged,
         (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and resolved_via = 'existing') as via_existing,
         (select count(*)::int from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id where m.review_status <> 'to_review'
-           and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action in ('mapping_review', 'mapping_edit') and v.target_id = r.run_label || ' · ' || m.question_id)) as unaudited,
+           and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action in ('mapping_review', 'mapping_edit') and v.target_id = r.run_label || ' · ' || m.question_id)
+           ${copies84 ? sql`and not (m.copied_from is not null and exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action = 'mapping_load' and v.target_id = m.question_id
+                                    and (v.reason like 'copied from parent %' or v.reason like 'synced from parent %')))` : sql``}) as unaudited,
         (select count(*)::int from (select mapping_id, resolved_micro_id from cms.cms_question_mapping_links where removed_at is null and state = 'resolved'
            group by mapping_id, resolved_micro_id having count(*) > 1) d) as dup_mcr,
         (select count(*)::int from cms.cms_question_mapping_links l join cms.cms_question_mappings m on m.mapping_id = l.mapping_id join cms.cms_mapping_runs r on r.run_id = m.run_id
           where l.removed_at is not null
             and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.target_id = r.run_label || ' · ' || m.question_id
-                              and (v.action = 'mapping_edit' or (v.action = 'mapping_merge' and v.field_diff -> 'dropped' ->> 'link_id' = l.link_id::text)))) as removed_unaudited,
+                              and (v.action = 'mapping_edit' or (v.action = 'mapping_merge' and v.field_diff -> 'dropped' ->> 'link_id' = l.link_id::text)))
+            ${copies84 ? sql`and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action = 'mapping_load' and v.target_id = m.question_id
+                                              and v.field_diff -> 'removed_links' @> to_jsonb(l.link_id))` : sql``}) as removed_unaudited,
         (select count(*)::int from cms.cms_reviews where action = 'mapping_merge') as merged,
         (select count(*)::int from cms.cms_mapping_runs where model_name is null) as runs_no_model,
         (select string_agg(run_label || ' ' || coalesce(model_name, '—') || coalesce(' (' || model_name_source || ')', ''), ', ' order by run_id) from cms.cms_mapping_runs) as run_models,
@@ -573,9 +580,11 @@ try {
     const [has84] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_question_mappings' and column_name = 'copied_from'`;
     if (has84!.n) {
       const [c84] = await sql`select
-          (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'cms' and p.proname = 'cms_clone_import'
+          (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'cms' and p.proname in ('cms_clone_import', 'cms_clone_copy_mapping', 'cms_clone_resync', 'cms_clone_sync_plan', 'cms_clone_links_sig')
               and not p.prosecdef and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
-              and not has_function_privilege('cms_reader', p.oid, 'execute') and not has_function_privilege('cms_gen_writer', p.oid, 'execute')
+              and has_function_privilege('cms_reader', p.oid, 'execute') = (p.proname in ('cms_clone_sync_plan', 'cms_clone_links_sig'))
+              and not has_function_privilege('cms_gen_writer', p.oid, 'execute')
               and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE')) as fn_ok,
           (select count(*)::int from cms.cms_question_mappings c join cms.cms_question_mappings s on s.mapping_id = c.copied_from
              join cms.cms_questions q on q.question_id = c.question_id
@@ -583,9 +592,9 @@ try {
           (select count(*)::int from cms.cms_question_mappings where copied_from is not null) as copied,
           (select count(distinct question_id)::int from cms.cms_question_mappings where copied_from is not null) as clone_q,
           (select count(*)::int from cms.cms_levels_contrib c join cms.cms_questions q using (question_id) where q.parent_question_id is not null) as clone_counted`;
-      check('clone import (0084): cms_clone_import is owner only; a copied mapping is in its parent mapping\'s run and belongs to a clone of that parent; clones are not counted in class levels',
-        c84!.fn_ok === 1 && c84!.copy_off === 0 && c84!.clone_counted === 0,
-        `${c84!.copied} copied mappings on ${c84!.clone_q} clones; ${c84!.copy_off} off; ${c84!.clone_counted} clone contributions`);
+      check('clone import (0084): the clone functions run as the caller, owner only (the re-sync plan also for cms_reader); a copied mapping is in its parent mapping\'s run and belongs to a clone of that parent; clones are not counted in class levels',
+        c84!.fn_ok === 5 && c84!.copy_off === 0 && c84!.clone_counted === 0,
+        `${c84!.fn_ok}/5 functions; ${c84!.copied} copied mappings on ${c84!.clone_q} clones; ${c84!.copy_off} off; ${c84!.clone_counted} clone contributions`);
     }
   }
 

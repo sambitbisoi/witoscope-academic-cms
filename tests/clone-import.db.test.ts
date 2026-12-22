@@ -9,9 +9,19 @@ import { assertLocal, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts'
 assertLocal(LOCAL_SUPERUSER_URL);
 const su = postgres(LOCAL_SUPERUSER_URL, { max: 1, onnotice: () => {} });
 let has84 = false;
+let adminId = '';
 beforeAll(async () => {
-  has84 = (await su`select count(*)::int as n from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'cms' and p.proname = 'cms_clone_import'`)[0]!.n === 1;
+  has84 = (await su`select count(*)::int as n from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'cms' and p.proname = 'cms_clone_resync'`)[0]!.n === 1;
+  adminId = (await su`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`)[0]!.id;
 });
+/** run fn as the CMS admin from the browser (role authenticated), then back to the owner */
+async function asAdmin<T>(tx: Tx, fn: () => Promise<T>): Promise<T> {
+  await tx.unsafe('set local role authenticated');
+  await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: adminId, role: 'authenticated' })}, true)`;
+  try { return await fn(); } finally { await tx.unsafe('reset role'); }
+}
+type PlanRow = { clone_id: string; run_label: string | null; change: string; detail: string };
+const plan = async (tx: Tx, ids: string[]) => (await tx`select * from cms.cms_clone_sync_plan(${ids}::text[])`) as unknown as PlanRow[];
 afterAll(async () => { await su.end(); });
 
 class Done extends Error {}
@@ -112,6 +122,61 @@ describe('clone import (0084)', () => {
     const [g] = await su`select has_function_privilege('authenticated', 'cms.cms_clone_import(text, text, text, bigint)', 'execute') as auth,
                                 has_function_privilege('anon', 'cms.cms_clone_import(text, text, text, bigint)', 'execute') as anon`;
     expect(g).toEqual({ auth: false, anon: false });
+  });
+});
+
+describe('clone re-sync (0084)', () => {
+  it('a clone with lineage only gets every parent mapping; a second run finds nothing; the plan is readable by cms_reader', async () => {
+    if (!has84) return;
+    await rolledBack(async (tx, commitNow) => {
+      const parent = await parentWithStaged(tx);
+      await newQuestion(tx, 'MQ999811', parent);
+      await tx`select cms.cms_lineage_clone('MQ999811', ${parent}, 'test')`;
+      const n = (await tx`select count(*)::int as n from cms.cms_question_mappings where question_id = ${parent}`)[0]!.n;
+      const p1 = await plan(tx, ['MQ999811']);
+      expect(p1.filter((r) => r.change === 'add_mapping')).toHaveLength(n);
+      const [g] = await tx`select has_function_privilege('cms_reader', 'cms.cms_clone_sync_plan(text[])', 'execute') as plan,
+                                  has_function_privilege('cms_reader', 'cms.cms_clone_resync(text[], text)', 'execute') as apply`;
+      expect(g).toEqual({ plan: true, apply: false });   // the dry run needs only cms_reader (run as cms_reader in the rehearsal)
+      const r = (await tx`select cms.cms_clone_resync(${['MQ999811']}::text[], 'test') as r`)[0]!.r;
+      expect(r).toMatchObject({ clones_changed: 1, mappings_added: n });
+      await commitNow();
+      expect((await plan(tx, ['MQ999811'])).filter((x) => x.change !== 'kept')).toEqual([]);
+      expect((await tx`select count(*)::int as n from cms.cms_levels_contrib where question_id = 'MQ999811'`)[0]!.n).toBe(0);
+    });
+  });
+
+  it('brings a parent\'s later review and active choice to its clones, but never overwrites a decision made for a clone', async () => {
+    if (!has84) return;
+    await rolledBack(async (tx, commitNow) => {
+      const [p] = await tx`select m.question_id, (select r.run_label from cms.cms_question_mappings x join cms.cms_mapping_runs r on r.run_id = x.run_id
+                                                   where x.question_id = m.question_id and not x.is_active order by x.run_id limit 1) as other,
+                                  (select r.run_label from cms.cms_question_mappings x join cms.cms_mapping_runs r on r.run_id = x.run_id
+                                    where x.question_id = m.question_id and x.is_active) as act
+                             from cms.cms_question_mappings m
+                             join cms.cms_questions q on q.question_id = m.question_id and q.subject = 'math' and q.retired_at is null and q.parent_question_id is null
+                            where m.is_active and m.review_status = 'to_review'
+                              and exists (select 1 from cms.cms_question_mappings x where x.question_id = m.question_id and not x.is_active
+                                           and exists (select 1 from cms.cms_question_mapping_links l where l.mapping_id = x.mapping_id and l.removed_at is null and l.role = 'primary'))
+                            order by m.question_id limit 1`;
+      for (const id of ['MQ999821', 'MQ999822']) { await newQuestion(tx, id, p!.question_id); await tx`select cms.cms_clone_import(${id}, ${p!.question_id}, 'test', null)`; }
+      await commitNow();
+      // decided for clone 2: its current active mapping accepted
+      await asAdmin(tx, () => tx`select cms.cms_mapping_decide(${tx.json([{ question_id: 'MQ999822', action: 'accept', run: p!.act }] as never)}, 'test: decided for the clone')`);
+      // the parent accepts its other run
+      await asAdmin(tx, () => tx`select cms.cms_mapping_decide(${tx.json([{ question_id: p!.question_id, action: 'accept', run: p!.other }] as never)}, 'test: parent')`);
+      await commitNow();
+      const pl = await plan(tx, ['MQ999821', 'MQ999822']);
+      expect(pl.filter((r) => r.clone_id === 'MQ999821').map((r) => r.change).sort()).toEqual(['active', 'mapping_fields']);
+      expect(pl.find((r) => r.clone_id === 'MQ999822' && r.change === 'kept' && r.detail.startsWith('active mapping chosen'))).toBeDefined();
+      await tx`select cms.cms_clone_resync(${['MQ999821', 'MQ999822']}::text[], 'test')`;
+      await commitNow();
+      const act = async (id: string) => (await tx`select r.run_label, m.review_status from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id
+                                                  where m.question_id = ${id} and m.is_active`)[0];
+      expect(await act('MQ999821')).toEqual({ run_label: p!.other, review_status: 'accepted' });
+      expect(await act('MQ999822')).toEqual({ run_label: p!.act, review_status: 'accepted' });   // the clone's own decision stands
+      expect((await plan(tx, ['MQ999821', 'MQ999822'])).filter((x) => x.change !== 'kept')).toEqual([]);
+    });
   });
 });
 
