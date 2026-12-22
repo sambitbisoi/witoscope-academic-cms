@@ -27,7 +27,9 @@ export interface TwinItem { question_id: string; twin_group_id: string; is_extra
 
 /** What each question's twin group and extra flag should be. `runs` (empty = all) limits which runs' notes are read; the
  *  table is always read. A question already in a different group, or named by two groups, is a conflict (left out). */
-export function resolveTwins(rows: TwinRow[], table: Map<string, string>, runs: string[] = []) {
+/** minMembers (build phase 1, 22 Dec 2026): leave out a question whose twin group would have fewer live members than this
+ *  (e.g. 2: a note naming a group with no other live member stays empty instead of making a one-member group). */
+export function resolveTwins(rows: TwinRow[], table: Map<string, string>, runs: string[] = [], minMembers = 1) {
   const conflicts: string[] = [], cloneKeyDiffers: string[] = [];
   const inScope = (r: TwinRow) => !runs.length || (r.run_code !== null && runs.includes(r.run_code));
   const notes = new Map(rows.map((r) => [r.question_id, parseTwinNote(r.author_notes)]));
@@ -60,5 +62,15 @@ export function resolveTwins(rows: TwinRow[], table: Map<string, string>, runs: 
   }
   const known = new Set(rows.map((r) => r.question_id));
   for (const id of table.keys()) if (!known.has(id)) conflicts.push(`${id}: in the table (${table.get(id)}), but not a current English question`);
-  return { items, conflicts, cloneKeyDiffers, perRun };
+  // a group's live members: the questions resolved into it plus those already in it
+  const size = new Map<string, number>();
+  const inGroup = new Set(items.map((i) => i.question_id));
+  for (const i of items) size.set(i.twin_group_id!, (size.get(i.twin_group_id!) ?? 0) + 1);
+  for (const r of rows) if (r.twin_group_id && !inGroup.has(r.question_id)) size.set(r.twin_group_id, (size.get(r.twin_group_id) ?? 0) + 1);
+  const already = new Map(rows.map((r) => [r.question_id, r.twin_group_id]));
+  const tooSmall = items.filter((i) => (size.get(i.twin_group_id!) ?? 0) < minMembers && already.get(i.question_id) !== i.twin_group_id);
+  const small = new Set(tooSmall.map((i) => i.question_id));
+  for (const i of tooSmall) { const r = rows.find((x) => x.question_id === i.question_id)!; const k = r.run_code ?? '(no run)'; perRun[k]!.members--; if (i.is_extra) perRun[k]!.extras--; }
+  return { items: items.filter((i) => !small.has(i.question_id)), conflicts, cloneKeyDiffers, perRun,
+           leftAlone: tooSmall.map((i) => `${i.question_id}: ${i.twin_group_id} has no other live member`) };
 }
