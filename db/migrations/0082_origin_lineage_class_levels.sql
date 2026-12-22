@@ -165,7 +165,9 @@ $$;
 revoke execute on function cms.cms_origin_fill(text[], boolean, text) from public;
 
 -- New question: fill at commit (refs and content rows are in place by then). Never blocks the import.
-create function cms.cms_origin_fill_trg() returns trigger language plpgsql set search_path = ''
+-- SECURITY DEFINER because a deferred trigger fires at COMMIT as the session's role (authenticated, from the browser), which
+-- cannot write cms_questions; it is a trigger function, so nobody can call it directly.
+create function cms.cms_origin_fill_trg() returns trigger language plpgsql security definer set search_path = ''
 as $$
 begin
   if exists (select 1 from cms.cms_questions where question_id = new.question_id and origin is null) then
@@ -437,24 +439,22 @@ as $$
 declare
   n_ins int; n_upd int; n_out int; n_carried int := 0; n_shape int; r record; tgt text;
 begin
-  create temp table if not exists cms_levels_fresh_tmp (like cms.cms_micro_class_levels including defaults) on commit drop;
-  truncate cms_levels_fresh_tmp;
-  insert into cms_levels_fresh_tmp (key, class, kind, micro_id, group_pk, calc_value, n_dav, n_ncert, n_low, via_concept)
-  select f.key, f.class, u.kind, u.micro_id, u.group_pk, f.calc_value, f.n_dav, f.n_ncert, f.n_low, f.via_concept
-    from cms.cms_micro_class_levels_fresh f join cms.cms_micro_level_universe u on u.key = f.key;
-  insert into cms.cms_micro_class_levels (key, class, kind, micro_id, group_pk, calc_value, n_dav, n_ncert, n_low, via_concept, in_scope, calc_at)
-  select key, class, kind, micro_id, group_pk, calc_value, n_dav, n_ncert, n_low, via_concept, true, now() from cms_levels_fresh_tmp t
-   where not exists (select 1 from cms.cms_micro_class_levels s where s.key = t.key and s.class = t.class);
-  get diagnostics n_ins = row_count;
-  update cms.cms_micro_class_levels s set calc_value = t.calc_value, n_dav = t.n_dav, n_ncert = t.n_ncert, n_low = t.n_low, via_concept = t.via_concept,
-         in_scope = true, calc_at = now()
-    from cms_levels_fresh_tmp t
-   where s.key = t.key and s.class = t.class
-     and (s.calc_value, s.n_dav, s.n_ncert, s.n_low, s.via_concept, s.in_scope) is distinct from (t.calc_value, t.n_dav, t.n_ncert, t.n_low, t.via_concept, true);
-  get diagnostics n_upd = row_count;
-  update cms.cms_micro_class_levels s set in_scope = false, calc_at = now()
-   where s.in_scope and not exists (select 1 from cms_levels_fresh_tmp t where t.key = s.key and t.class = s.class);
-  get diagnostics n_out = row_count;
+  -- one pass: new rows, changed rows, rows no longer in scope (kept, with their history and manual value)
+  with m as (
+    merge into cms.cms_micro_class_levels s
+    using (select f.key, f.class, u.kind, u.micro_id, u.group_pk, f.calc_value, f.n_dav, f.n_ncert, f.n_low, f.via_concept
+             from cms.cms_micro_class_levels_fresh f join cms.cms_micro_level_universe u on u.key = f.key) t
+       on s.key = t.key and s.class = t.class
+    when matched and (s.calc_value, s.n_dav, s.n_ncert, s.n_low, s.via_concept, s.in_scope) is distinct from (t.calc_value, t.n_dav, t.n_ncert, t.n_low, t.via_concept, true) then
+      update set calc_value = t.calc_value, n_dav = t.n_dav, n_ncert = t.n_ncert, n_low = t.n_low, via_concept = t.via_concept, in_scope = true, calc_at = now()
+    when not matched by target then
+      insert (key, class, kind, micro_id, group_pk, calc_value, n_dav, n_ncert, n_low, via_concept, in_scope, calc_at)
+      values (t.key, t.class, t.kind, t.micro_id, t.group_pk, t.calc_value, t.n_dav, t.n_ncert, t.n_low, t.via_concept, true, now())
+    when not matched by source and s.in_scope then
+      update set in_scope = false, calc_at = now()
+    returning merge_action() as act, s.in_scope as scope)
+  select count(*) filter (where act = 'INSERT'), count(*) filter (where act = 'UPDATE' and scope), count(*) filter (where act = 'UPDATE' and not scope)
+    into n_ins, n_upd, n_out from m;
   -- a group that became an MCR (accepted, accepted as existing, recorded equal to one): its manual values move to the MCR
   for r in
     select s.*, coalesce(g.result_micro_id, g.existing_match_micro_id) as to_micro
@@ -501,10 +501,13 @@ end;
 $$;
 revoke execute on function cms.cms_levels_mark() from public;
 
-create function cms.cms_levels_recalc_trg() returns trigger language plpgsql set search_path = ''
+-- SECURITY DEFINER: fires at COMMIT as the session's role (authenticated from the browser), which cannot write these tables.
+create function cms.cms_levels_recalc_trg() returns trigger language plpgsql security definer set search_path = ''
 as $$
 begin
   update cms.cms_levels_state set recalc_at = now(), last_result = cms.cms_levels_recalc() where id = 1;
+  -- a later change in the same commit (e.g. the origin fill of a new Math question, also deferred) asks for another recalculation
+  perform set_config('cms.levels_marked', '', true);
   return null;
 end;
 $$;

@@ -93,7 +93,8 @@ try {
     'cms_image_worker_beat', 'cms_image_claim', 'cms_image_record', 'cms_image_job_fail',  // 0078 (images phase 1)
     'cms_image_seed',  // 0080 (geometric pictures by script)
     'cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep',  // 0081 (question → micro-concept mapping; decide/edit/flag_keep: the Mapping tab)
-    'cms_save_clone', 'cms_set_question_origin', 'cms_set_class_level'];  // 0082 (origin and lineage; class levels screen)
+    'cms_save_clone', 'cms_set_question_origin', 'cms_set_class_level',  // 0082 (origin and lineage; class levels screen)
+    'cms_origin_fill_trg', 'cms_levels_recalc_trg'];  // 0082 deferred triggers: they fire at commit as the session's role, so they run as owner (not callable)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
