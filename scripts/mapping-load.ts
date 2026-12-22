@@ -21,6 +21,7 @@
 // Low-confidence questions are stored as "to review" with their tentative links and get no links. Each written unit's
 // counts are compared with the dry-run plan; a difference stops the run (exit 3).
 import { execFileSync } from 'node:child_process';
+import { analyzeTables } from './lib/analyze.ts';
 import { writeFileSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -171,6 +172,7 @@ try {
         console.log(`  ${label}: ${res.got.mappings_new} new, ${res.got.mappings_existing} already loaded, ${res.got.links_new} links (${res.got.staged} staged, ${res.got.resolved} resolved, ${res.got.review} review${res.got.merged ? `, ${res.got.merged} duplicate MCR link(s) merged` : ''})${res.got.flags_new ? `, ${res.got.flags_new} review flag(s)` : ''}`);
       }
       if (total) say(total, 'wrote');
+      await analyzeTables(sql);   // fix 4 (22 Dec 2026): fresh statistics after a bulk load
       await sql`update cms.cms_imports set finished_at = now(), result = 'ok', counts = ${sql.json(db as never)} where import_id = ${importId}`;
       report.result = total; report.db = db; report.import_id = importId;
     } finally { await lease?.release().catch(() => {}); await sql.end(); }

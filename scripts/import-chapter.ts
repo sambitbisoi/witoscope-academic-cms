@@ -13,6 +13,7 @@
 // --force-new-version turns would-be typo fixes into new versions.
 // Questions with errors are skipped (result "partial"); file-level errors fail the import.
 import { execFileSync } from 'node:child_process';
+import { analyzeTables, BULK_TABLES } from './lib/analyze.ts';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -422,6 +423,7 @@ if (import.meta.filename === process.argv[1]) {
       heldOut: { batch: opt('--batch'), proposals: props ? JSON.parse(readFileSync(resolve(props), 'utf8')) as ProposalsLike : undefined,
         proposedBy: props ? basename(props).replace(/\.proposals\.json$/, '') : undefined } });
     printReport(r);
+    if (mode === 'import' && r.importId) await analyzeTables(sql, BULK_TABLES, () => {});   // fix 4 (22 Dec 2026): fresh statistics after an import
     process.exitCode = r.result === 'failed' ? 1 : 0;
   } finally {
     await sql.end();

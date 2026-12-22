@@ -12,6 +12,7 @@
 // Safe to re-run: imported items with the same content are "unchanged"; an item imported earlier with different content
 // is reported as "changed" and never touched (exit 1). A dropped connection retries the open batch once on a fresh one.
 import { execSync } from 'node:child_process';
+import { analyzeTables } from './lib/analyze.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -68,6 +69,7 @@ try {
   lease = await takeLease({ kind: 'gen_import', holder: `gen:import ${pack.run.source_run} (pid ${process.pid})`, note: `${mode}${dryRun ? ' dry run' : ''}` });
   const r = await runPackImport({ packPath, pack, mode, review, dryRun, batchSize, gitCommit, log: (s) => console.log(s),
     runUnit: freshConnections({ log: (s) => console.log(s) }), figures: target === 'local' ? new LocalFigures() : new RealFigures(), dryRunSql: sql, approve });
+  if (!dryRun && pack.run.subject === 'math' && role === 'cms_owner' && Object.values(r.counts).reduce((a, b) => a + Number(b), 0) > 0) await analyzeTables(sql);   // fix 4 (22 Dec 2026)
   if (r.passages.length) {
     // 0066: two blocks, passages then questions (plan §5)
     const by = (f: (x: (typeof r.passages)[number]) => string) => Object.entries(r.passages.reduce((m: Record<string, number>, x) => (m[f(x)] = (m[f(x)] ?? 0) + 1, m), {})).sort().map(([k, v]) => `${v} ${k}`).join(' · ');

@@ -485,9 +485,10 @@ try {
   // Question origin and lineage, same-shape key, micro-concept class levels (0082, Sambit 22 Dec 2026)
   const [has82] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_micro_class_levels'`;
   if (has82!.n) {
+    const [has83pre] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_levels_contrib'`;
     const SCREEN82 = ['cms_save_clone', 'cms_set_question_origin', 'cms_set_class_level'];
     const INTERNAL82 = ['cms_origin_fill', 'cms_origin_fill_trg', 'cms_lineage_clone', 'cms_levels_recalc', 'cms_levels_mark', 'cms_levels_recalc_trg',
-      'cms_levels_touch', 'cms_levels_touch_questions', 'cms_levels_touch_versions', 'cms_levels_touch_concepts'];
+      'cms_levels_touch', 'cms_levels_touch_questions', 'cms_levels_touch_versions', ...(has83pre!.n ? [] : ['cms_levels_touch_concepts'])];   // 0083 replaces touch_concepts
     const f82 = await sql`select p.proname, has_function_privilege('authenticated', p.oid, 'execute') as auth, has_function_privilege('cms_reader', p.oid, 'execute') as reader,
                                  has_function_privilege('anon', p.oid, 'execute') as anon,
                                  has_function_privilege('cms_gen_writer', p.oid, 'execute') as genw,
@@ -544,6 +545,29 @@ try {
       lv!.missing + lv!.extra + lv!.differ + lv!.manual_unaudited + lv!.shape_off === 0,
       `${lv!.micros} micro-concepts; ${lv!.missing} missing, ${lv!.extra} extra, ${lv!.differ} differ, ${lv!.manual_unaudited} hand values unaudited, ${lv!.shape_off} shape keys off; `
       + `Core by class ${lv!.core}, ${lv!.core_none} Core in no class; ${lv!.manual} set by hand (${lv!.differs_manual} differ); ${lv!.dups} possible duplicates; shape keys ${lv!.shape_n} (${lv!.shape_distinct} distinct)`);
+
+    // 0083 (Sambit 22 Dec 2026): incremental recalculation. Its stored contributions must equal a fresh build from the links view.
+    const [has83] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_levels_contrib'`;
+    if (has83!.n) {
+      const INTERNAL83 = ['cms_levels_calc', 'cms_levels_apply', 'cms_levels_contrib_all', 'cms_levels_contrib_for', 'cms_levels_shape', 'cms_levels_recalc_part',
+        'cms_levels_request', 'cms_levels_mark_questions', 'cms_levels_mark_keys', 'cms_levels_touch_links', 'cms_levels_touch_groups', 'cms_levels_touch_micro', 'cms_levels_touch_classes', 'cms_levels_concept_keys'];
+      const f83 = await sql`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                             where n.nspname = 'cms' and p.proname = any (${INTERNAL83})
+                               and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('cms_reader', p.oid, 'execute')
+                                    or has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('cms_gen_writer', p.oid, 'execute') or p.prosecdef
+                                    or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE'))`;
+      const [nf] = await sql`select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'cms' and p.proname = any (${INTERNAL83})`;
+      const [ct] = await sql`with f as (select question_id, key, class, min(origin) as origin, bool_or(strong) as strong, bool_or(not strong) as weak
+                                         from cms.cms_micro_level_links group by 1, 2, 3)
+        select (select count(*)::int from f full join cms.cms_levels_contrib c using (question_id, key, class)
+                 where c.question_id is null or f.question_id is null or (f.origin, f.strong, f.weak) is distinct from (c.origin, c.strong, c.weak)) as off,
+               (select count(*)::int from cms.cms_levels_contrib) as n,
+               (select count(*)::int from cms.cms_levels_dirty) as dirty,
+               (select last_result ->> 'mode' from cms.cms_levels_state) as last_mode`;
+      check('class levels (0083): internal functions run as the caller and are not executable by PUBLIC, anon, authenticated, cms_reader or cms_gen_writer; the stored contributions equal a fresh build from the links; nothing left in the dirty list',
+        nf!.n === INTERNAL83.length && f83.length === 0 && ct!.off === 0 && ct!.dirty === 0,
+        `${nf!.n}/${INTERNAL83.length} functions${f83.length ? `, open: ${f83.map((f) => f.proname).join(', ')}` : ''}; ${ct!.n} contributions, ${ct!.off} off; ${ct!.dirty} dirty; last recalculation ${ct!.last_mode ?? '—'}`);
+    }
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

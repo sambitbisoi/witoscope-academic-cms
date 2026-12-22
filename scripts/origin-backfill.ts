@@ -12,6 +12,7 @@
 // transactions). Idempotent: a re-run fills only what is still empty. Each Math unit recalculates the class levels at commit.
 // At the end: cms_config.origin_backfill = {at, counts} and one audit row (origin_backfill). Report: .local-import/ (IDs only).
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { analyzeTables } from './lib/analyze.ts';
 import { join } from 'node:path';
 import { assertCmsOwner, connect, freshConnections, takeLease, targetUrl, urlRole, type Lease } from './lib/db.ts';
 
@@ -76,8 +77,10 @@ try {
           (await s`select cms.cms_origin_fill(${unit}::text[], ${refresh}, 'origin:backfill') as r`)[0]!.r as { filled: number; changed: number });
         totals.filled += res.filled; totals.changed += res.changed; totals.units++;
         console.log(`  ${subject} ${i + 1}–${i + unit.length}: ${res.filled} filled, ${res.changed} changed (${Date.now() - tu} ms)`);
+        if (totals.units === 1) await analyzeTables(sql);   // fix 4: the new values change the statistics at once (22 Dec: stale stats → 27–99 s units)
       }
     }
+    await analyzeTables(sql);
     const after = (await sql.unsafe(summarySql(true))) as unknown as Row[];
     const [oth] = await sql.unsafe(otherSql);
     if (oth!.set !== 0) throw new Error(`${oth!.set} Science / English questions have an origin field set; the back-fill is Math only. Stop and check.`);
