@@ -213,7 +213,10 @@ describe('Q47 (0061): twin groups, extras and the clone key', () => {
         expect(x.skipped).toEqual([{ question_id: math.question_id, why: 'not an English question' }]);
       }
       await tx.unsafe('reset role');
-      if (math) await expect(tx.savepoint((s) => s`update cms.cms_questions set twin_group_id = 'TG-X' where question_id = ${math.question_id}`)).rejects.toThrow(/cms_questions_twins_english/);
+      // 0082: a Math clone may join a twin group (Math only); "extra" stays English only, and Science stays without groups
+      if (math) await expect(tx.savepoint((s) => s`update cms.cms_questions set twin_group_id = 'TG-X', is_extra = true where question_id = ${math.question_id}`)).rejects.toThrow(/cms_questions_twins_english_math/);
+      const [sci] = await tx`select question_id from cms.cms_questions where subject = 'science' limit 1`;
+      if (sci) await expect(tx.savepoint((s) => s`update cms.cms_questions set twin_group_id = 'TG-X' where question_id = ${sci.question_id}`)).rejects.toThrow(/cms_questions_twins_english_math/);
     });
   });
 });

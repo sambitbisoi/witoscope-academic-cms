@@ -2,6 +2,7 @@
 // only) returns drafts; everything else happens here: the tagging pack, the prompt, cost
 // and the daily cap, the checks, and saving through cms_apply_save ("create").
 import { checkFile, type Catalog } from '../../shared/checks.ts';
+import { saveRoute } from './genSave';
 import { questionFromDb } from '../../shared/fromDb.ts';
 import { agreement, attemptsCost, buildContext, buildPrompt, buildRules, buildTagPrompt, checkAgainst, compareTags, costUsd, fallbackOf, pickCalibration, sumUsage, toQuestion,
   type Agreement, type AiTask, type Attempt, type AttrScore, type CalibrationCase, type Candidate, type GenerateSettings, type Hit, type Price, type RawDraft, type RawTags, type Usage } from '../../shared/generation.ts';
@@ -185,7 +186,7 @@ const api = async (path: string, init?: RequestInit) => {
 export const recordRun = (p: Record<string, unknown>) => rpc('cms_record_run', { p }) as Promise<number>;
 export const saveJob = (p: Record<string, unknown>) => rpc('cms_save_job', { p }) as Promise<number>;
 
-/** Check each draft and save the good ones as new drafts through cms_apply_save. */
+/** Check each draft and save the good ones as new drafts (cms_save_clone for Generate similar, else cms_apply_save). */
 export async function processDrafts(ctx: GenContext, drafts: RawDraft[], runId: number): Promise<DraftOutcome[]> {
   const out: DraftOutcome[] = [];
   for (const [i, d] of drafts.entries()) {
@@ -199,12 +200,13 @@ export async function processDrafts(ctx: GenContext, drafts: RawDraft[], runId: 
     let question_id: string | null = null;
     if (!errors.length) {
       const rows = rowsFor(q, ctx.derived, ctx.classLevel, ctx.conceptClass);
-      const res = await rpc('cms_apply_save', { payload: {
+      const save = saveRoute(ctx);
+      const res = await rpc(save.fn, { ...save.args, payload: {
         mode: 'create', base_version_no: null, content_hash: structureHash(q, q.topic_id), run_id: runId,
         question: { subject: ctx.subject, chapter_id: ctx.chapterId, class: ctx.classLevel, topic_id: q.topic_id, typical_set_id: q.typical_set_id,
           pattern_id: q.pattern_id ?? null, clone_batch_id: q.clone_batch_id, class_override: null, placement_note: null },
         version: rows.version, parts: rows.parts, options: rows.options, wrong_answers: rows.wrong_answers, concepts: rows.concepts,
-        solutions: rows.solutions, hints: rows.hints, source_refs: [], reason: `generated (run ${runId})`,
+        solutions: rows.solutions, hints: rows.hints, source_refs: save.sourceRefs, reason: `generated (run ${runId})`,
         diff: { generated_from: ctx.sourceId, similar_to: hits.slice(0, 3) },
       } }) as { question_id: string };
       question_id = res.question_id;

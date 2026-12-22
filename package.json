@@ -63,7 +63,8 @@
     "images:worker": "tsx scripts/images-worker.ts",
     "images:seed": "tsx scripts/images-seed.ts",
     "mapping:load": "tsx scripts/mapping-load.ts",
-    "mapping:flags": "tsx scripts/mapping-flags.ts"
+    "mapping:flags": "tsx scripts/mapping-flags.ts",
+    "origin:backfill": "tsx scripts/origin-backfill.ts"
   },
   "devDependencies": {
     "@types/node": "22.9.0",

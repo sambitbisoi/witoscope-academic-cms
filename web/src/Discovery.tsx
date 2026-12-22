@@ -37,12 +37,13 @@ const CEILINGS = ['Simple', 'Medium', 'Complex', 'Achiever'];
 const TRAP_FIELDS: [string, string][] = [['scenario', 'Scenario'], ['clue', 'Clue in the question'], ['lengthy_way', 'Lengthy way'], ['quick_way', 'Quick way'],
   ['holds_when', 'When it holds'], ['example', 'Example'], ['rule', 'Rule to teach']];
 
-export function MicroTabs({ on }: { on: 'tree' | 'discovery' | 'mapping' }) {
+export function MicroTabs({ on }: { on: 'tree' | 'discovery' | 'mapping' | 'levels' }) {
   return (
     <div role="tablist" className="tabs">
       <button role="tab" aria-selected={on === 'tree'} className={on === 'tree' ? 'on' : ''} onClick={() => { location.hash = '#/micro-concepts'; }}>Tree</button>
       <button role="tab" aria-selected={on === 'discovery'} className={on === 'discovery' ? 'on' : ''} onClick={() => { location.hash = '#/micro-concepts/discovery'; }}>Discovery</button>
       <button role="tab" aria-selected={on === 'mapping'} className={on === 'mapping' ? 'on' : ''} onClick={() => { location.hash = '#/micro-concepts/mapping'; }}>Mapping</button>
+      <button role="tab" aria-selected={on === 'levels'} className={on === 'levels' ? 'on' : ''} onClick={() => { location.hash = '#/micro-concepts/class-levels'; }}>Class levels</button>
     </div>
   );
 }

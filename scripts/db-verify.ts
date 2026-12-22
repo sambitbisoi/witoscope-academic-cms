@@ -92,7 +92,9 @@ try {
     'cms_image_save_media', 'cms_image_queue', 'cms_image_cancel', 'cms_image_decide', 'cms_image_approve', 'cms_image_reject', 'cms_image_panel', 'cms_image_restore',
     'cms_image_worker_beat', 'cms_image_claim', 'cms_image_record', 'cms_image_job_fail',  // 0078 (images phase 1)
     'cms_image_seed',  // 0080 (geometric pictures by script)
-    'cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep'];  // 0081 (question → micro-concept mapping; decide/edit/flag_keep: the Mapping tab)
+    'cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep',  // 0081 (question → micro-concept mapping; decide/edit/flag_keep: the Mapping tab)
+    'cms_save_clone', 'cms_set_question_origin', 'cms_set_class_level',  // 0082 (origin and lineage; class levels screen)
+    'cms_origin_fill_trg', 'cms_levels_recalc_trg'];  // 0082 deferred triggers: they fire at commit as the session's role, so they run as owner (not callable)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -478,6 +480,70 @@ try {
       + `${mx!.resolved_dead} resolved to a retired MCR, ${mx!.staged_decided} staged on a decided group, ${mx!.key_mismatch} key mismatches, ${mx!.proposal_bad_group} proposal groups, `
       + `${mx!.dup_mcr} MCR twice, ${mx!.removed_unaudited} removed without an audit row; ${mx!.merged} merged so far; model ids: ${mx!.run_models ?? 'no runs'}; `
       + `review flags ${mx!.flags} (${mx!.flags_open} open, ${mx!.flags_look_first} look first; ${mx!.flags_unmapped} on an unmapped question, ${mx!.flags_unaudited} not audited)`);
+  }
+
+  // Question origin and lineage, same-shape key, micro-concept class levels (0082, Sambit 22 Dec 2026)
+  const [has82] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_micro_class_levels'`;
+  if (has82!.n) {
+    const SCREEN82 = ['cms_save_clone', 'cms_set_question_origin', 'cms_set_class_level'];
+    const INTERNAL82 = ['cms_origin_fill', 'cms_origin_fill_trg', 'cms_lineage_clone', 'cms_levels_recalc', 'cms_levels_mark', 'cms_levels_recalc_trg',
+      'cms_levels_touch', 'cms_levels_touch_questions', 'cms_levels_touch_versions', 'cms_levels_touch_concepts'];
+    const f82 = await sql`select p.proname, has_function_privilege('authenticated', p.oid, 'execute') as auth, has_function_privilege('cms_reader', p.oid, 'execute') as reader,
+                                 has_function_privilege('anon', p.oid, 'execute') as anon,
+                                 has_function_privilege('cms_gen_writer', p.oid, 'execute') as genw,
+                                 exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as public_exec
+                            from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'cms' and p.proname = any (${[...SCREEN82, ...INTERNAL82]})`;
+    const bad82 = f82.filter((f) => f.public_exec || f.anon || f.reader || f.genw || f.auth !== SCREEN82.includes(f.proname));
+    check('origin and class-level functions (0082): none for PUBLIC, anon, cms_reader or cms_gen_writer; only the screen actions (save_clone, set_question_origin, set_class_level) for authenticated',
+      f82.length === SCREEN82.length + INTERNAL82.length && bad82.length === 0, bad82.map((f) => f.proname).join(', ') || `${f82.length} functions`);
+    const [bf] = await sql`select value from cms.cms_config where key = 'origin_backfill'`;
+    const [o] = await sql`select
+        (select count(*)::int from cms.cms_questions where subject = 'math' and (origin is null or made_how is null)) as empty,
+        (select count(*)::int from cms.cms_questions where subject <> 'math' and (origin is not null or made_how is not null or book_citations <> '[]' or book_class is not null
+            or book_page is not null or parent_question_id is not null or parent_source_ref is not null or origin_by_hand or shape_key is not null)) as non_math_set,
+        (select count(*)::int from cms.cms_questions q, jsonb_array_elements(q.book_citations) c
+          where jsonb_typeof(c) <> 'object' or exists (select 1 from jsonb_object_keys(c) k where k not in ('publisher', 'source_id', 'class', 'page_from', 'page_to', 'ref_id'))
+             or not exists (select 1 from cms.cms_sources s where s.source_id = c ->> 'source_id' and s.publisher = c ->> 'publisher' and s.class is not distinct from (c ->> 'class')::int)
+             or (c ? 'ref_id' and not exists (select 1 from cms.cms_source_items i where i.ref_id = c ->> 'ref_id' and i.source_id = c ->> 'source_id'))) as bad_cite,
+        (select count(*)::int from cms.cms_questions q where exists (
+           select 1 from jsonb_array_elements(q.book_citations) with ordinality a(c, i) join jsonb_array_elements(q.book_citations) with ordinality b(c, j) on b.j = a.i + 1
+            where (case a.c ->> 'publisher' when 'NCERT' then 1 when 'DAV' then 2 else 3 end) > (case b.c ->> 'publisher' when 'NCERT' then 1 when 'DAV' then 2 else 3 end))) as not_ncert_first,
+        (select count(*)::int from cms.cms_questions q where q.book_class is not null and exists (select 1 from jsonb_array_elements(q.book_citations) c where (c ->> 'class')::int <> q.book_class)) as bad_class,
+        (select count(*)::int from cms.cms_questions q where q.book_page is not null and jsonb_array_length(q.book_citations) <> 1) as bad_page,
+        (select count(*)::int from cms.cms_questions q where q.parent_source_kind = 'book_item' and not exists (select 1 from cms.cms_source_items i where i.ref_id = q.parent_source_ref)) as bad_item,
+        (select count(*)::int from cms.cms_questions c join cms.cms_questions p on p.question_id = c.parent_question_id
+          where c.subject <> p.subject or (c.made_how = 'ai_clone' and not c.origin_by_hand and (c.origin, c.book_citations, c.book_class, c.book_page) is distinct from (p.origin, p.book_citations, p.book_class, p.book_page))) as clone_off,
+        (select count(*)::int from cms.cms_questions c where c.parent_question_id is not null and c.made_how = 'ai_clone'
+            and c.twin_group_id is distinct from (select p.twin_group_id from cms.cms_questions p where p.question_id = c.parent_question_id)) as clone_no_group,
+        (select count(*)::int from (select twin_group_id from cms.cms_questions where twin_group_id is not null and subject <> 'grammar' and retired_at is null group by 1 having count(*) < 2) z) as single_nonenglish,
+        (select count(*)::int from cms.cms_questions q where q.origin_by_hand and not exists (select 1 from cms.cms_reviews v where v.action = 'origin_set' and v.target_id = q.question_id)) as hand_unaudited,
+        (select count(*)::int from cms.cms_questions where parent_question_id is not null) as clones,
+        (select string_agg(x, ', ') from (select subject || ' ' || origin || '/' || made_how || ' ' || count(*) as x from cms.cms_questions
+           where retired_at is null and bank = 'production' and subject = 'math' group by subject, origin, made_how order by subject, count(*) desc) z) as mix`;
+    const ok82 = o!.bad_cite + o!.not_ncert_first + o!.bad_class + o!.bad_page + o!.bad_item + o!.clone_off + o!.clone_no_group + o!.single_nonenglish + o!.hand_unaudited + o!.non_math_set === 0 && (!bf || o!.empty === 0);
+    check('question origin (0082): book citations are citations only (publisher, source, class, pages, book item) and NCERT first; headline class / page agree with them; book items exist; a clone carries its parent\'s origin and twin group; no one-member Math / Science twin group; every hand correction audited; Math only: no origin field on a Science / English question; after the back-fill no Math question without origin',
+      ok82, `${bf ? `back-filled ${String((bf.value as { at: string }).at).slice(0, 10)}` : 'back-fill not run yet'}; ${o!.empty} Math without origin, ${o!.non_math_set} Science / English with origin fields, ${o!.bad_cite} bad citations, ${o!.not_ncert_first} not NCERT first, `
+      + `${o!.bad_class} class / ${o!.bad_page} page off, ${o!.bad_item} missing book items, ${o!.clone_off} clones off their parent, ${o!.clone_no_group} clones outside the parent's group, `
+      + `${o!.single_nonenglish} one-member groups, ${o!.hand_unaudited} unaudited; ${o!.clones} clones. Live: ${o!.mix ?? '—'}`);
+    const [lv] = await sql`with f as (select * from cms.cms_micro_class_levels_fresh), s as (select * from cms.cms_micro_class_levels where in_scope)
+      select (select count(*)::int from f left join s using (key, class) where s.key is null) as missing,
+             (select count(*)::int from s left join f using (key, class) where f.key is null) as extra,
+             (select count(*)::int from f join s using (key, class) where (f.calc_value, f.n_dav, f.n_ncert, f.n_low, f.via_concept) is distinct from (s.calc_value, s.n_dav, s.n_ncert, s.n_low, s.via_concept)) as differ,
+             (select count(*)::int from cms.cms_micro_class_levels l where l.manual_value is not null and coalesce((select v.field_diff -> 'manual_value' ->> 'after' from cms.cms_reviews v
+                 where v.action = 'class_level' and v.target_id = l.key || ' · C' || l.class order by v.review_id desc limit 1), '') <> l.manual_value) as manual_unaudited,
+             (select count(*)::int from cms.cms_questions q left join cms.cms_shape_key_fresh f using (question_id)
+               where q.shape_key is distinct from f.shape_key) as shape_off,
+             (select count(*)::int from cms.cms_questions where shape_key is not null) as shape_n, (select count(distinct shape_key)::int from cms.cms_questions) as shape_distinct,
+             (select string_agg(n::text, '/' order by class) from (select class, count(*) filter (where coalesce(manual_value, calc_value) = 'core') as n from s group by class) z) as core,
+             (select count(*)::int from (select key from s group by key having bool_and(coalesce(manual_value, calc_value) <> 'core')) z) as core_none,
+             (select count(distinct key)::int from s) as micros,
+             (select count(*)::int from s where manual_value is not null) as manual,
+             (select count(*)::int from s where manual_value is not null and manual_value <> calc_value) as differs_manual,
+             (select count(*)::int from cms.cms_micro_level_universe where possible_duplicate) as dups`;
+    check('class levels (0082): the stored values equal a fresh calculation (every Math micro-concept × class 1–6, counts included); every hand value audited; the stored same-shape keys equal a fresh calculation',
+      lv!.missing + lv!.extra + lv!.differ + lv!.manual_unaudited + lv!.shape_off === 0,
+      `${lv!.micros} micro-concepts; ${lv!.missing} missing, ${lv!.extra} extra, ${lv!.differ} differ, ${lv!.manual_unaudited} hand values unaudited, ${lv!.shape_off} shape keys off; `
+      + `Core by class ${lv!.core}, ${lv!.core_none} Core in no class; ${lv!.manual} set by hand (${lv!.differs_manual} differ); ${lv!.dups} possible duplicates; shape keys ${lv!.shape_n} (${lv!.shape_distinct} distinct)`);
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

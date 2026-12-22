@@ -1461,3 +1461,38 @@ main.wide.mapping-main { max-width: 1840px; }
 .mapping .filters select[aria-label="Concept"] { max-width: 280px; }
 /* 0081 checkpoint 3: Tree counts waiting on a Discovery group (staged mapping links) */
 .waiting-text { color: #8a6d1a; }
+
+/* Class levels tab (build phase 1, 22 Dec 2026): ✓ green Core, ● blue Non-core, – grey not associated; a ring = set by hand */
+.lv-summary { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-bottom: 10px; }
+.lv-legend { display: inline-flex; gap: 6px; align-items: center; }
+.lv-table td.lv-c, .lv-table th.lv-c { text-align: center; width: 52px; padding-left: 2px; padding-right: 2px; }
+.lv-table td.num, .lv-table th.num { text-align: right; width: 48px; }
+.lv-cell { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; border-radius: 5px; border: 1px solid transparent;
+  background: none; padding: 0; font-weight: 700; font-size: 0.95rem; cursor: pointer; line-height: 1; }
+span.lv-cell { cursor: default; width: 22px; height: 20px; }
+.lv-cell.core { color: #1d7a3e; background: #e3f4e8; }
+.lv-cell.noncore { color: #2457b5; background: #e6eefb; font-size: 0.8rem; }
+.lv-cell.none { color: #9aa0a6; }
+.lv-cell.manual { box-shadow: 0 0 0 2px #7a5af5 inset; }
+.lv-cell.differs { outline: 2px dashed #c77700; outline-offset: 1px; }
+.lv-cell:hover { filter: brightness(0.95); border-color: var(--line); }
+.lv-name .lv-id { font-size: 0.75rem; }
+.lv-open td { background: var(--chip); }
+.lv-linked { display: grid; gap: 4px; }
+.lv-linked a { margin: 0 1px; }
+.lv-pager { display: flex; gap: 12px; align-items: center; margin-top: 10px; }
+.filters label.check { display: inline-flex; gap: 4px; align-items: center; }
+.levels .filters label { display: inline-flex; gap: 6px; align-items: center; }
+.levels .filters select { max-width: 230px; width: auto; }
+.levels .filters form.inline { display: inline-flex; gap: 6px; align-items: center; }
+.levels .filters form.inline input { width: 170px; }
+.levels .filters form.inline button { width: auto; }
+.lv-table td.lv-c { position: relative; }
+.lv-menu { position: absolute; z-index: 20; top: 30px; left: 50%; transform: translateX(-50%); background: #fff; border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14); padding: 6px; display: grid; gap: 2px; min-width: 230px; text-align: left; }
+.lv-menu button { display: flex; gap: 8px; align-items: center; background: none; border: none; padding: 5px 8px; border-radius: 5px; color: var(--text); font-weight: 500; text-align: left; width: 100%; white-space: nowrap; }
+.lv-menu button:hover, .lv-menu button:focus { background: var(--chip); }
+.lv-menu button.now { font-weight: 700; }
+.lv-menu button.now::after { content: '•'; margin-left: auto; color: var(--muted); }
+.lv-menu button.link { color: var(--muted); font-size: 0.8rem; justify-content: center; }
+.lv-menu .lv-cell { width: 20px; height: 18px; font-size: 0.8rem; }
