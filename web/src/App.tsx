@@ -3,6 +3,7 @@ import { HeldOutScreen } from './HeldOut';
 import { MicroConceptsScreen } from './MicroConcepts';
 import { DiscoveryScreen } from './Discovery';
 import { MappingScreen } from './Mapping';
+import { ClassLevelsScreen } from './ClassLevels';
 import type { Session } from '@supabase/supabase-js';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Home as HomeScreen } from './Home';
@@ -116,6 +117,7 @@ function Home({ email }: { email?: string }) {
         : route.name === 'micro' ? <main className="wide"><MicroConceptsScreen sel={route.sel} /></main>
         : route.name === 'discovery' ? <main className="wide"><DiscoveryScreen route={route} /></main>
         : route.name === 'mapping' ? <main className="wide mapping-main"><MappingScreen route={route} /></main>
+        : route.name === 'levels' ? <main className="wide"><ClassLevelsScreen route={route} /></main>
         : route.name === 'imports' ? <main><ImportsList /></main>
         : route.name === 'import' ? <main><ImportDetail id={route.id} /></main>
         : <main><p>Page not found. <a href="#/">Home</a></p></main>}
