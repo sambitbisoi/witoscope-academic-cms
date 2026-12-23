@@ -68,7 +68,7 @@ afterAll(async () => {
 
 describe('catalog: every table is locked the same way', () => {
   it('has 91 tables, all with RLS enabled', async () => {
-    expect(tables).toHaveLength(91); // 0082 cms_micro_class_levels, cms_levels_state; 0081 the six mapping tables (runs, question mappings, links, proposals, misconception matches, review flags); 0078 cms_image_media, cms_image_jobs, cms_image_checks, cms_image_workers; 0072 the four discovery tables; 0068 the three micro-concept tables; 0066 cms_generation_passages, cms_passage_originality; 0064 cms_passages, cms_passage_versions; 0056 cms_item_types; 0052 cms_key_reservations; 0051 cms_work_lease; 0018 added cms_catalogue_proposals; 0032 the four Science tables; 0035 cms_row_misconceptions; 0038 cms_held_out; 0045 the 7 course tables; 0047 cms_generation_items; 0049 cms_version_images, cms_image_runs, cms_image_run_items
+    expect(tables).toHaveLength(93); // 0083 cms_levels_contrib, cms_levels_dirty; 0082 cms_micro_class_levels, cms_levels_state; 0081 the six mapping tables (runs, question mappings, links, proposals, misconception matches, review flags); 0078 cms_image_media, cms_image_jobs, cms_image_checks, cms_image_workers; 0072 the four discovery tables; 0068 the three micro-concept tables; 0066 cms_generation_passages, cms_passage_originality; 0064 cms_passages, cms_passage_versions; 0056 cms_item_types; 0052 cms_key_reservations; 0051 cms_work_lease; 0018 added cms_catalogue_proposals; 0032 the four Science tables; 0035 cms_row_misconceptions; 0038 cms_held_out; 0045 the 7 course tables; 0047 cms_generation_items; 0049 cms_version_images, cms_image_runs, cms_image_run_items
     const off = await su`select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
                          where n.nspname = 'cms' and c.relkind = 'r' and not c.relrowsecurity`;
     expect(off).toEqual([]);
@@ -130,6 +130,11 @@ describe('catalog: every table is locked the same way', () => {
       // 0050 (Q38 PR 1b): the same with p_by_label (the 2-argument form now calls it)
       { proname: 'cms_approve_questions', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_check_image', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_clone_copy_mapping', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0084 clone import (owner only)
+      { proname: 'cms_clone_import', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_clone_links_sig', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_clone_resync', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_clone_sync_plan', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       // 0052 (Q38 PR 3): key registry, cms_mint (dry runs take no numbers)
       { proname: 'cms_close_keys', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       // 0053 (English E1): topic reservations
@@ -224,11 +229,24 @@ describe('catalog: every table is locked the same way', () => {
       { proname: 'cms_key_reservation_json', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_lease_json', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_lease_state', prosecdef: true, provolatile: 's', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_levels_apply', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
+      { proname: 'cms_levels_calc', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
+      { proname: 'cms_levels_concept_keys', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
+      { proname: 'cms_levels_contrib_all', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""', 'enable_nestloop=off'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
+      { proname: 'cms_levels_contrib_for', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""', 'enable_nestloop=off'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
       { proname: 'cms_levels_mark', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0082
+      { proname: 'cms_levels_mark_keys', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
+      { proname: 'cms_levels_mark_questions', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
       { proname: 'cms_levels_recalc', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0082
+      { proname: 'cms_levels_recalc_part', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
       { proname: 'cms_levels_recalc_trg', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0082
+      { proname: 'cms_levels_request', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
+      { proname: 'cms_levels_shape', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
       { proname: 'cms_levels_touch', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0082
-      { proname: 'cms_levels_touch_concepts', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0082
+      { proname: 'cms_levels_touch_classes', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
+      { proname: 'cms_levels_touch_groups', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
+      { proname: 'cms_levels_touch_links', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
+      { proname: 'cms_levels_touch_micro', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0083
       { proname: 'cms_levels_touch_questions', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0082
       { proname: 'cms_levels_touch_versions', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0082
       { proname: 'cms_lineage_clone', prosecdef: false, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },  // 0082
@@ -398,7 +416,7 @@ describe('an app user gets zero rows', () => {
       return out;
     });
     expect(Object.values(counts).every((n) => n === 0)).toBe(true);
-    expect(Object.keys(counts)).toHaveLength(90); // + cms_micro_class_levels, cms_levels_state (0082) + the six mapping tables (incl. review flags) (0081) + the four image tables (0078) + the four discovery tables (0072) + the three micro-concept tables (0068) + cms_generation_passages, cms_passage_originality (0066) + cms_passages, cms_passage_versions (0064) + cms_item_types (0056) + cms_work_lease (0051), cms_key_reservations (0052) + the four Science tables (0032) + cms_row_misconceptions (0035) + cms_held_out (0038) + 7 course tables (0045) + cms_generation_items (0047) + 3 image tables (0049)
+    expect(Object.keys(counts)).toHaveLength(92); // + cms_levels_contrib, cms_levels_dirty (0083) + cms_micro_class_levels, cms_levels_state (0082) + the six mapping tables (incl. review flags) (0081) + the four image tables (0078) + the four discovery tables (0072) + the three micro-concept tables (0068) + cms_generation_passages, cms_passage_originality (0066) + cms_passages, cms_passage_versions (0064) + cms_item_types (0056) + cms_work_lease (0051), cms_key_reservations (0052) + the four Science tables (0032) + cms_row_misconceptions (0035) + cms_held_out (0038) + 7 course tables (0045) + cms_generation_items (0047) + 3 image tables (0049)
   });
 
   it('SQL: zero rows from every cms view (views are security_invoker)', async () => {

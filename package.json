@@ -18,6 +18,7 @@
     "import:topics": "tsx scripts/import-topics.ts",
     "import:seed": "tsx scripts/import-seed.ts",
     "chapter": "tsx scripts/import-chapter.ts",
+    "clone:resync": "tsx scripts/clone-resync.ts",
     "db:verify": "tsx scripts/db-verify.ts",
     "import:sources": "tsx scripts/import-sources.ts",
     "check:originality": "tsx scripts/check-originality.ts",

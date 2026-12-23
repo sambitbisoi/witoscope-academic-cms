@@ -19,6 +19,8 @@ export interface Catalog {
   stems: Map<string, string>;
   /** file key → question ID already in the CMS */
   keyToQuestionId: Map<string, string>;
+  /** 0084: the bank questions named by clone_of in the file (missing = not in the CMS); left out where clones are not read */
+  cloneParents?: Map<string, { subject: string; bank: string; retired: boolean; parent_question_id: string | null }>;
 }
 
 export const normaliseStem = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').replace(/[\s.?!]+$/, '').trim();
@@ -68,6 +70,18 @@ export function checkFile(file: ChapterFile, cat: Catalog, opts: { gold?: boolea
     const known = opts.gold ? undefined : cat.keyToQuestionId.get(k);
     if (q.question_id && !known && !opts.gold) err(k, `question_id ${q.question_id} given, but this key has never been imported; leave question_id out on first import`);
     if (q.question_id && known && q.question_id !== known) err(k, `question_id ${q.question_id} does not match ${known}, the ID this key already has`);
+
+    // 0084: a clone of a bank question (Math only): the parent must be a live Math production question, not itself or a clone
+    if (q.clone_of && cat.cloneParents) {
+      const p = cat.cloneParents.get(q.clone_of);
+      if (file.subject !== 'math') err(k, `clone_of is Math only (this file is ${file.subject})`);
+      else if (!p) err(k, `clone_of ${q.clone_of} is not in the CMS`);
+      else if (p.subject !== 'math') err(k, `clone_of ${q.clone_of} is a ${p.subject} question; lineage is Math only`);
+      else if (p.bank !== 'production') err(k, `clone_of ${q.clone_of} is a ${p.bank} question; clone production questions only`);
+      else if (p.retired) err(k, `clone_of ${q.clone_of} is retired; restore it or clone another question`);
+      else if (known && q.clone_of === known) err(k, `clone_of ${q.clone_of} is this question itself`);
+      else if (p.parent_question_id) warn(k, `clone_of ${q.clone_of} is itself a clone of ${p.parent_question_id}; this one joins the same twin group`);
+    }
 
     // topic
     const topicId = resolveTopicId(q, file);

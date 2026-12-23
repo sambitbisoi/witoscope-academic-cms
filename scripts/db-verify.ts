@@ -436,6 +436,9 @@ try {
     const badM = mfns.filter((f) => f.public_exec || f.reader || f.genw || f.auth !== ['cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep'].includes(f.proname));
     check('mapping functions (0081): none for PUBLIC, cms_reader or cms_gen_writer; only the screen actions (set_active, decide, edit, flag_keep) for authenticated (loader and internals: cms_owner)',
       mfns.length >= 11 && badM.length === 0, badM.map((f) => f.proname).join(', ') || `${mfns.length} functions`);
+    // 0084: a clone's copied mapping carries its parent's review; it is audited by the clone's import / re-sync row (mapping_load),
+    // and links a re-sync replaced are listed in that row (removed_links)
+    const copies84 = (await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_question_mappings' and column_name = 'copied_from'`)[0]!.n === 1;
     const [mx] = await sql`select
         (select count(*)::int from cms.cms_question_mappings m where not (
            (select count(*) from cms.cms_question_mapping_links l where l.mapping_id = m.mapping_id and l.removed_at is null and l.role = 'primary') = 1
@@ -457,13 +460,17 @@ try {
         (select count(*)::int from cms.cms_question_mappings where flags <> '[]') as flagged,
         (select count(*)::int from cms.cms_question_mapping_links where removed_at is null and resolved_via = 'existing') as via_existing,
         (select count(*)::int from cms.cms_question_mappings m join cms.cms_mapping_runs r on r.run_id = m.run_id where m.review_status <> 'to_review'
-           and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action in ('mapping_review', 'mapping_edit') and v.target_id = r.run_label || ' · ' || m.question_id)) as unaudited,
+           and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action in ('mapping_review', 'mapping_edit') and v.target_id = r.run_label || ' · ' || m.question_id)
+           ${copies84 ? sql`and not (m.copied_from is not null and exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action = 'mapping_load' and v.target_id = m.question_id
+                                    and (v.reason like 'copied from parent %' or v.reason like 'synced from parent %')))` : sql``}) as unaudited,
         (select count(*)::int from (select mapping_id, resolved_micro_id from cms.cms_question_mapping_links where removed_at is null and state = 'resolved'
            group by mapping_id, resolved_micro_id having count(*) > 1) d) as dup_mcr,
         (select count(*)::int from cms.cms_question_mapping_links l join cms.cms_question_mappings m on m.mapping_id = l.mapping_id join cms.cms_mapping_runs r on r.run_id = m.run_id
           where l.removed_at is not null
             and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.target_id = r.run_label || ' · ' || m.question_id
-                              and (v.action = 'mapping_edit' or (v.action = 'mapping_merge' and v.field_diff -> 'dropped' ->> 'link_id' = l.link_id::text)))) as removed_unaudited,
+                              and (v.action = 'mapping_edit' or (v.action = 'mapping_merge' and v.field_diff -> 'dropped' ->> 'link_id' = l.link_id::text)))
+            ${copies84 ? sql`and not exists (select 1 from cms.cms_reviews v where v.target = 'mapping' and v.action = 'mapping_load' and v.target_id = m.question_id
+                                              and v.field_diff -> 'removed_links' @> to_jsonb(l.link_id))` : sql``}) as removed_unaudited,
         (select count(*)::int from cms.cms_reviews where action = 'mapping_merge') as merged,
         (select count(*)::int from cms.cms_mapping_runs where model_name is null) as runs_no_model,
         (select string_agg(run_label || ' ' || coalesce(model_name, '—') || coalesce(' (' || model_name_source || ')', ''), ', ' order by run_id) from cms.cms_mapping_runs) as run_models,
@@ -485,9 +492,10 @@ try {
   // Question origin and lineage, same-shape key, micro-concept class levels (0082, Sambit 22 Dec 2026)
   const [has82] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_micro_class_levels'`;
   if (has82!.n) {
+    const [has83pre] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_levels_contrib'`;
     const SCREEN82 = ['cms_save_clone', 'cms_set_question_origin', 'cms_set_class_level'];
     const INTERNAL82 = ['cms_origin_fill', 'cms_origin_fill_trg', 'cms_lineage_clone', 'cms_levels_recalc', 'cms_levels_mark', 'cms_levels_recalc_trg',
-      'cms_levels_touch', 'cms_levels_touch_questions', 'cms_levels_touch_versions', 'cms_levels_touch_concepts'];
+      'cms_levels_touch', 'cms_levels_touch_questions', 'cms_levels_touch_versions', ...(has83pre!.n ? [] : ['cms_levels_touch_concepts'])];   // 0083 replaces touch_concepts
     const f82 = await sql`select p.proname, has_function_privilege('authenticated', p.oid, 'execute') as auth, has_function_privilege('cms_reader', p.oid, 'execute') as reader,
                                  has_function_privilege('anon', p.oid, 'execute') as anon,
                                  has_function_privilege('cms_gen_writer', p.oid, 'execute') as genw,
@@ -544,6 +552,50 @@ try {
       lv!.missing + lv!.extra + lv!.differ + lv!.manual_unaudited + lv!.shape_off === 0,
       `${lv!.micros} micro-concepts; ${lv!.missing} missing, ${lv!.extra} extra, ${lv!.differ} differ, ${lv!.manual_unaudited} hand values unaudited, ${lv!.shape_off} shape keys off; `
       + `Core by class ${lv!.core}, ${lv!.core_none} Core in no class; ${lv!.manual} set by hand (${lv!.differs_manual} differ); ${lv!.dups} possible duplicates; shape keys ${lv!.shape_n} (${lv!.shape_distinct} distinct)`);
+
+    // 0083 (Sambit 22 Dec 2026): incremental recalculation. Its stored contributions must equal a fresh build from the links view.
+    const [has83] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_levels_contrib'`;
+    if (has83!.n) {
+      const INTERNAL83 = ['cms_levels_calc', 'cms_levels_apply', 'cms_levels_contrib_all', 'cms_levels_contrib_for', 'cms_levels_shape', 'cms_levels_recalc_part',
+        'cms_levels_request', 'cms_levels_mark_questions', 'cms_levels_mark_keys', 'cms_levels_touch_links', 'cms_levels_touch_groups', 'cms_levels_touch_micro', 'cms_levels_touch_classes', 'cms_levels_concept_keys'];
+      const f83 = await sql`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                             where n.nspname = 'cms' and p.proname = any (${INTERNAL83})
+                               and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('cms_reader', p.oid, 'execute')
+                                    or has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('cms_gen_writer', p.oid, 'execute') or p.prosecdef
+                                    or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE'))`;
+      const [nf] = await sql`select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'cms' and p.proname = any (${INTERNAL83})`;
+      const [ct] = await sql`with f as (select question_id, key, class, min(origin) as origin, bool_or(strong) as strong, bool_or(not strong) as weak
+                                         from cms.cms_micro_level_links group by 1, 2, 3)
+        select (select count(*)::int from f full join cms.cms_levels_contrib c using (question_id, key, class)
+                 where c.question_id is null or f.question_id is null or (f.origin, f.strong, f.weak) is distinct from (c.origin, c.strong, c.weak)) as off,
+               (select count(*)::int from cms.cms_levels_contrib) as n,
+               (select count(*)::int from cms.cms_levels_dirty) as dirty,
+               (select last_result ->> 'mode' from cms.cms_levels_state) as last_mode`;
+      check('class levels (0083): internal functions run as the caller and are not executable by PUBLIC, anon, authenticated, cms_reader or cms_gen_writer; the stored contributions equal a fresh build from the links; nothing left in the dirty list',
+        nf!.n === INTERNAL83.length && f83.length === 0 && ct!.off === 0 && ct!.dirty === 0,
+        `${nf!.n}/${INTERNAL83.length} functions${f83.length ? `, open: ${f83.map((f) => f.proname).join(', ')}` : ''}; ${ct!.n} contributions, ${ct!.off} off; ${ct!.dirty} dirty; last recalculation ${ct!.last_mode ?? '—'}`);
+    }
+
+    // 0084 (Sambit 22 Dec 2026): clone import. Owner only; copied mappings belong to clones of the same parent; clones never count in class levels.
+    const [has84] = await sql`select count(*)::int as n from information_schema.columns where table_schema = 'cms' and table_name = 'cms_question_mappings' and column_name = 'copied_from'`;
+    if (has84!.n) {
+      const [c84] = await sql`select
+          (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'cms' and p.proname in ('cms_clone_import', 'cms_clone_copy_mapping', 'cms_clone_resync', 'cms_clone_sync_plan', 'cms_clone_links_sig')
+              and not p.prosecdef and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
+              and has_function_privilege('cms_reader', p.oid, 'execute') = (p.proname in ('cms_clone_sync_plan', 'cms_clone_links_sig'))
+              and not has_function_privilege('cms_gen_writer', p.oid, 'execute')
+              and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE')) as fn_ok,
+          (select count(*)::int from cms.cms_question_mappings c join cms.cms_question_mappings s on s.mapping_id = c.copied_from
+             join cms.cms_questions q on q.question_id = c.question_id
+            where c.run_id <> s.run_id or q.parent_question_id is distinct from s.question_id) as copy_off,
+          (select count(*)::int from cms.cms_question_mappings where copied_from is not null) as copied,
+          (select count(distinct question_id)::int from cms.cms_question_mappings where copied_from is not null) as clone_q,
+          (select count(*)::int from cms.cms_levels_contrib c join cms.cms_questions q using (question_id) where q.parent_question_id is not null) as clone_counted`;
+      check('clone import (0084): the clone functions run as the caller, owner only (the re-sync plan also for cms_reader); a copied mapping is in its parent mapping\'s run and belongs to a clone of that parent; clones are not counted in class levels',
+        c84!.fn_ok === 5 && c84!.copy_off === 0 && c84!.clone_counted === 0,
+        `${c84!.fn_ok}/5 functions; ${c84!.copied} copied mappings on ${c84!.clone_q} clones; ${c84!.copy_off} off; ${c84!.clone_counted} clone contributions`);
+    }
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;
