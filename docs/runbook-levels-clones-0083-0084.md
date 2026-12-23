@@ -7,7 +7,7 @@ Every step was rehearsed on local copies of the 22 Dec real backup with 0082 and
 
 | Step | What happens | Writes real | Sambit's go |
 |---|---|---|---|
-| 1 | Other writers pause → lease → backup → real stands at 0082 → before-snapshot | no | — |
+| 1 | Other writers pause → lease → backup → real stands at 0082 → before-snapshot | the lease row only (`cms_work_lease`); everything else reads | **GO** (lease) |
 | 2 | Migrations 0083 + 0084 in one guarded call → db:verify → snapshot equals step 1 | schema + one full recalculation (no level changes expected) | **GO 1** |
 | 3 | Push + PR, then **merge** (production deploy) → main checkout pulls and runs db:verify → lease released | merge = deploy | **GO 2** push · **GO 3** merge |
 | 4 | Per clone chapter: reserve keys → build files → originality → validate → import → db:verify | new Math draft questions, copied mappings | **GO 4** keys · **GO 5** import (per batch) |
@@ -43,7 +43,7 @@ wsql() { local url; url=$(grep '^CMS_DATABASE_URL=' $E/.env.real | cut -d= -f2-)
 2. Lease:
    ```sh
    npx tsx --env-file=$E/.env.real scripts/lease.ts status      # "free"; held → STOP
-   npx tsx --env-file=$E/.env.real scripts/lease.ts take --holder "$HOLDER" --minutes 40 --note "0083/0084 window"
+   npx tsx --env-file=$E/.env.real scripts/lease.ts take --holder "$HOLDER" --minutes 60 --note "0083/0084 window"
    ```
 3. Backup (as in the 0082 runbook; file `~/WitoScope/CMS-backups/real-cms-$(date +%F)-before-0083.dump`, chmod 400). No backup → no write.
 4. Real stands at 0082, with no clones yet:
@@ -82,7 +82,7 @@ npx tsx --env-file=$E/.env.real scripts/db-verify.ts
 
 ## 3. Push, PR, merge — GO 2 / GO 3
 
-1. GO 2: `git push -u origin levels-perf-clone-import`, open the PR into `main` (two commits: 0083, 0084).
+1. GO 2: `git push -u origin levels-perf-clone-import`, open the PR into `main` (four commits: 0083, 0084, re-sync + rollback scripts, this runbook fix).
 2. GO 3: Sambit merges; wait for the Pages production build.
 3. Main checkout: `git pull` on `main`, `npm run db:verify` against real → all pass.
 4. Release the lease: `npx tsx --env-file=$E/.env.real scripts/lease.ts release --holder "$HOLDER"` → `released`. Science resumes.
