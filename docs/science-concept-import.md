@@ -1,6 +1,6 @@
 # Science concept import (0085)
 
-Session B, 24 Dec 2026. Creates new Science **topics** ("concepts") and **content rows** ("micro-concepts") from a file, with IDs as given. First use: the 245 olympiad rows (`id-map.csv`, "New row id"), 36 new topics, 2 new chapters.
+Session B, 24 Dec 2026. Creates new Science **topics** ("concepts") and **content rows** ("micro-concepts") from a file, with IDs as given. First use: the 245 olympiad rows (`id-map.csv`, "New row id"): 36 new topics, 10 existing topics, 2 new chapters.
 
 In Science the CMS has no separate concept / micro-concept tables: a concept is a topic (`ST####`), a micro-concept is a content row (`C<class>-<code>-<nnn>`).
 
@@ -13,9 +13,11 @@ In Science the CMS has no separate concept / micro-concept tables: a concept is 
 
 **What the script can touch** (one transaction; a fingerprint of every cms table rolls back anything else, exit 3):
 - creates: chapters, topics with their class links, chapter / topic order entries, proposed topic–class links on existing topics, content rows, one ST topic reservation, one `cms_imports` row, audit rows;
-- through the CMS's own functions where they exist: `cms_reserve_keys`, `cms_save_curriculum` (chapters, topics), `cms_save_order`; proposed links and content rows are inserted as cms_owner, as `import:science` does.
+- through the CMS's own functions where they exist: `cms_reserve_keys`, `cms_save_curriculum` (chapters, topics), `cms_save_order`; proposed links and content rows are inserted as cms_owner, as `import:science` does;
+- **re-saves the order lists the new items join**: `cms_save_order` rewrites the whole list of each (class, strand) chapter list and (class, chapter) topic list that gets a new chapter or topic, so the existing entries of those lists are re-saved with their positions unchanged and only `updated_at` changing. In the rehearsal that was 20 existing order rows (17 topic order, 3 chapter order), one audit row ('reorder') per list;
+- the ST reservation it makes is closed as 'used' by `cms_save_curriculum` (one row status change).
 
-**What it cannot touch:** it never updates or deletes an existing row of any table; never edits an existing topic, chapter, content row, question, class link or misconception item; never writes outside schema cms. An existing row or topic that differs from the file stops the run. IDs come from the file and the frozen map; any clash stops the run before writing.
+**What it cannot touch:** apart from the order rows and its own reservation above, it never updates an existing row and never deletes anything; it never edits an existing topic, chapter, content row, question, class link or misconception item; never writes outside schema cms. An existing row or topic that differs from the file stops the run. IDs come from the file and the frozen map; any clash stops the run before writing.
 
 **Rollback:**
 - Before any import: `scripts/sql/rollback-0085.sql` takes 0085 off, back to 0084 exactly (refuses once a `science_concepts` import exists or any row has a core tag).
@@ -28,6 +30,7 @@ In Science the CMS has no separate concept / micro-concept tables: a concept is 
 - `chapter_role` = Extension for all 245 (as in the chapter files); `core` from the consolidated Level (Core = true, Stretch = false), imported as `core_status = 'draft'` for review: 242 true, 3 false.
 - Types: the chapter files' CMS types (the workbook's own tags Safety / Example / Process / Misconception are ignored).
 - Merges: NEWC-C2-02 + NEWC-C3-05 → one topic (Classes 2, 3); NEWC-C1-07 → ST0044; NEWC-C4-06 → ST0197 (missing class links are proposed; on real-shaped data both already have them).
+- Rows go to **10 existing topics** (ST0008, ST0027, ST0039, ST0044, ST0092, ST0096, ST0112, ST0197, ST0230, ST0231; no change to the topics themselves) and 36 new ones.
 - New chapters: Transport and Communication (`science-ENV`), Family and Festivals (`science-HUM`); NEWC-C3-04 goes to Transport and Communication. Strands are kept for now.
 - Originality: not checked (the sweep runs later).
 
