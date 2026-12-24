@@ -8,9 +8,10 @@ export type Cell = string | number | boolean | null;
 export type Rec = Record<string, Cell>;
 export interface BuildIn {
   idMap: Rec[]; concepts: Rec[]; micro: Rec[]; content: { file: string; row: Rec }[]; placement: Rec[]; newChapters: Rec[];
-  /** chapter_role source: the chapter files' "Chapter role", or the consolidated "Level" mapped by levelMap (no default: Sambit decides) */
-  roleFrom: 'chapter-files' | 'consolidated'; levelMap?: Record<string, string>;
+  /** Sambit 24 Dec 2026: chapter_role comes from the chapter files; `core` (a draft tag) from the consolidated Level: Core = true, Stretch = false */
+  coreMap?: Record<string, boolean>;
 }
+export const CORE_MAP: Record<string, boolean> = { Core: true, Stretch: false };
 export interface BuildOut { chapters: string[][]; topics: string[][]; rows: string[][]; stops: string[]; warnings: string[]; summary: Record<string, number> }
 
 const s = (c: Cell | undefined) => (c === null || c === undefined ? '' : String(c).trim());
@@ -19,7 +20,7 @@ export const HEAD = {
   chapters: ['chapter_ref', 'name', 'strand_id'],
   topics: ['topic_key', 'local_ids', 'existing_topic_id', 'name', 'chapter_ref', 'home_class', 'classes', 'notes'],
   rows: ['row_id', 'proposed_id', 'topic_key', 'row_class', 'type', 'chapter_role', 'content', 'why_it_matters', 'diagram_description',
-    'picture_question', 'question_use', 'safety', 'confidence', 'notes', 'misconceptions'],
+    'picture_question', 'question_use', 'safety', 'confidence', 'notes', 'misconceptions', 'core'],
 };
 
 export function build(i: BuildIn): BuildOut {
@@ -55,12 +56,9 @@ export function build(i: BuildIn): BuildOut {
     if (norm(r['Common misconceptions'])) stops.push(`${rid}: has misconceptions (not imported by this tool)`);
     const cls = Number(s(r['Row class']));
     if (String(cls) !== s(w['Class'])) warnings.push(`${pid} (${rid}): class ${s(w['Class'])} in the workbook, row class ${cls} in ${c.file} (row class used)`);
-    let role = s(r['Chapter role']);
-    if (i.roleFrom === 'consolidated') {
-      const lv = s(w['Level']);
-      role = i.levelMap?.[lv] ?? '';
-      if (!role) stops.push(`${pid}: Level "${lv}" has no chapter_role in the level map`);
-    }
+    const role = s(r['Chapter role']);
+    const lv = s(w['Level']), core = (i.coreMap ?? CORE_MAP)[lv];
+    if (core === undefined) stops.push(`${pid}: Level "${lv}" is neither ${Object.keys(i.coreMap ?? CORE_MAP).join(' nor ')} (core can't be set)`);
     const p = place.get(concept);
     let topicKey: string;
     if (/^ST[0-9]{4}$/.test(concept)) topicKey = concept;
@@ -69,7 +67,7 @@ export function build(i: BuildIn): BuildOut {
     const pic = s(r['Picture question possible (Y/N)']).toUpperCase();
     if (!['Y', 'N', ''].includes(pic)) stops.push(`${rid}: picture question "${pic}"`);
     rows.push([rid, pid, topicKey, String(cls), s(r['Type']), role, norm(r['Content']), norm(r['Why it matters / real-life link']), norm(r['Diagram description']),
-      pic === 'Y' ? 'true' : 'false', s(r['Question use']), norm(r['Safety']), s(r['Confidence']).toLowerCase(), norm(r['Notes']), '']);
+      pic === 'Y' ? 'true' : 'false', s(r['Question use']), norm(r['Safety']), s(r['Confidence']).toLowerCase(), norm(r['Notes']), '', core === undefined ? '' : String(core)]);
     rowsOfConcept.set(concept, [...(rowsOfConcept.get(concept) ?? []), { row_id: rid, cls }]);
   }
 
@@ -119,7 +117,8 @@ export function build(i: BuildIn): BuildOut {
   for (const [id, e] of [...exist].sort(([a], [b]) => a.localeCompare(b))) topics.push([id, e.lids.join(';'), id, '', '', '', [...e.classes].sort().join(';'), '']);
   const chapters = i.newChapters.map((c) => [s(c['chapter_ref']), s(c['name']), s(c['strand_id'])]);
   const summary = { rows: rows.length, new_topics: topics.filter((t) => !t[2]).length, existing_topics: topics.filter((t) => t[2]).length, chapters: chapters.length,
-    roles_core: rows.filter((r) => r[5] === 'Core').length, roles_extension: rows.filter((r) => r[5] === 'Extension').length, roles_preview: rows.filter((r) => r[5] === 'Preview').length };
+    chapter_role_extension: rows.filter((r) => r[5] === 'Extension').length, chapter_role_other: rows.filter((r) => r[5] !== 'Extension').length,
+    core_true: rows.filter((r) => r[15] === 'true').length, core_false: rows.filter((r) => r[15] === 'false').length };
   return { chapters, topics, rows, stops, warnings, summary };
 }
 

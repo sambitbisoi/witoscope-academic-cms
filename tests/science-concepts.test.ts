@@ -6,7 +6,7 @@ import { mapToCsv, parseInputs, parseMap } from '../scripts/lib/science-concepts
 
 const csv = (h: string[], rows: string[][]) => toCsv(h, rows);
 const ROW = (o: Partial<Record<string, string>> = {}) => HEAD.rows.map((k) => o[k] ?? ({ row_id: 'C2-DWE-101', proposed_id: 'NEW-1', topic_key: 'NEWC-A', row_class: '2', type: 'Fact',
-  chapter_role: 'Core', content: 'Wind can turn a paper windmill.', picture_question: 'false', question_use: 'OK', confidence: 'high' } as Record<string, string>)[k] ?? '');
+  chapter_role: 'Core', content: 'Wind can turn a paper windmill.', picture_question: 'false', question_use: 'OK', confidence: 'high', core: 'true' } as Record<string, string>)[k] ?? '');
 function files(o: { rows?: string[][]; topics?: string[][]; chapters?: string[][] } = {}) {
   return {
     chapters: csv(HEAD.chapters, o.chapters ?? [['NEWCH-X', 'Travel and Messages', 'science-ENV']]),
@@ -21,6 +21,8 @@ describe('parseInputs', () => {
     expect(r.stops).toEqual([]);
     expect(r.topics[0]!.classes).toEqual([2, 3]);
     expect(r.rows[0]!.picture_question).toBe(false);
+    expect(r.rows[0]!.core).toBe(true);
+    expect(parseInputs(files({ rows: [ROW({ core: '' }), ROW({ row_id: 'C3-05-201', proposed_id: 'NEW-2', row_class: '3', core: 'false' }), ROW({ row_id: 'C1-DWA-050', proposed_id: 'NEW-3', topic_key: 'ST0044', row_class: '1', core: 'yes' })] })).stops.join()).toMatch(/core "yes"/);
   });
   it('stops on a bad or clashing row ID, a class that does not match the ID, unknown topic and bad values', () => {
     const r = parseInputs(files({ rows: [ROW({ row_id: 'NEW-C1-ANI-01' }), ROW({ row_id: 'C3-05-201', proposed_id: 'NEW-2' }), ROW({ row_id: 'C3-05-201', proposed_id: 'NEW-3', row_class: '3' }),
@@ -75,7 +77,7 @@ function input(o: Partial<Parameters<typeof build>[0]> = {}): Parameters<typeof 
     placement: [{ local_id: 'NEWC-C2-02', topic_key: 'NEWC-C2-02', chapter_ref: 'NEWCH-TC', existing_topic_id: '' }, { local_id: 'NEWC-C3-05', topic_key: 'NEWC-C2-02', chapter_ref: 'NEWCH-TC', existing_topic_id: '' },
       { local_id: 'NEWC-C1-07', topic_key: 'ST0044', chapter_ref: '', existing_topic_id: 'ST0044' }],
     newChapters: [{ chapter_ref: 'NEWCH-TC', name: 'Transport and Communication', strand_id: 'science-ENV' }],
-    roleFrom: 'chapter-files', ...o,
+    ...o,
   };
 }
 
@@ -88,12 +90,13 @@ describe('build', () => {
     expect(r.topics.find((t) => t[0] === 'ST0044')!.slice(0, 3)).toEqual(['ST0044', 'ST0044;NEWC-C1-07', 'ST0044']);
     expect(r.topics.find((t) => t[0] === 'ST0044')![6]).toBe('1;2');
     expect(r.topics).toHaveLength(2);
-    expect(r.rows.map((x) => [x[0], x[1], x[2], x[5], x[9]])).toEqual([['C2-DTR-012', 'NEW-1', 'NEWC-C2-02', 'Extension', 'false'], ['C3-05-070', 'NEW-2', 'NEWC-C2-02', 'Extension', 'false'],
-      ['C1-DWA-010', 'NEW-3', 'ST0044', 'Extension', 'true'], ['C2-DWE-020', 'NEW-4', 'ST0044', 'Extension', 'false']]);
+    expect(r.rows.map((x) => [x[0], x[1], x[2], x[5], x[9], x[15]])).toEqual([['C2-DTR-012', 'NEW-1', 'NEWC-C2-02', 'Extension', 'false', 'true'], ['C3-05-070', 'NEW-2', 'NEWC-C2-02', 'Extension', 'false', 'false'],
+      ['C1-DWA-010', 'NEW-3', 'ST0044', 'Extension', 'true', 'true'], ['C2-DWE-020', 'NEW-4', 'ST0044', 'Extension', 'false', 'true']]);
+    expect(r.summary).toMatchObject({ chapter_role_extension: 4, core_true: 3, core_false: 1 });
   });
-  it('takes the chapter role from the consolidated Level only through the level map', () => {
-    expect(build(input({ roleFrom: 'consolidated', levelMap: { Core: 'Core', Stretch: 'Extension' } })).rows.map((x) => x[5])).toEqual(['Core', 'Extension', 'Core', 'Core']);
-    expect(build(input({ roleFrom: 'consolidated', levelMap: { Core: 'Core' } })).stops.join()).toMatch(/Level "Stretch" has no chapter_role/);
+  it('keeps chapter_role from the chapter files and sets core only from Core / Stretch', () => {
+    const bad = input({ micro: [micro('NEW-1', 'NEWC-C2-02', 'C2-DTR-012', { Level: 'Hard' }), ...input().micro.slice(1)] });
+    expect(build(bad).stops.join()).toMatch(/Level "Hard" is neither Core nor Stretch/);
   });
   it('stops when the workbook text differs from the chapter file, a row is missing, or one row differs between two files', () => {
     const r = build(input({ micro: [micro('NEW-1', 'NEWC-C2-02', 'C2-DTR-012', { 'Micro-concept': 'Other words.' }), ...input().micro.slice(1)],
