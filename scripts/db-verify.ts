@@ -159,6 +159,20 @@ try {
     check('rows edited in the CMS: the misconceptions text equals their active items', c!.text_off === 0, `${c!.text_off} rows differ`);
   }
 
+  // 0085 (Sambit 24 Dec 2026): rows and topics from import:science-concepts: Claude-added, a 'create' audit row tied to the import, topic in its chapter, a home-class link
+  if (hasCmsRows) {
+    const [s] = await sql`select
+      (select count(*)::int from cms.cms_content_rows r join cms.cms_imports i on i.import_id = r.import_id and i.kind = 'science_concepts') as n,
+      (select count(*)::int from cms.cms_content_rows r join cms.cms_imports i on i.import_id = r.import_id and i.kind = 'science_concepts'
+        where r.source <> 'Claude-added' or r.chapter_id <> (select t.chapter_id from cms.cms_topics t where t.topic_id = r.topic_id)
+           or not exists (select 1 from cms.cms_reviews v where v.target_table = 'cms_content_rows' and v.target_id = r.row_id and v.action = 'create' and v.import_id = r.import_id)) as bad_rows,
+      (select count(*)::int from cms.cms_topics t where exists (select 1 from cms.cms_reviews v where v.target_table = 'cms_topics' and v.target_id = t.topic_id
+           and v.action = 'create' and v.by_label = 'import:science-concepts')
+        and not exists (select 1 from cms.cms_topic_classes c where c.topic_id = t.topic_id and c.class = t.class)) as bad_topics`;
+    check('rows and topics from import:science-concepts: Claude-added, audited per row with the import, in their topic\'s chapter; topics linked to their home class',
+      s!.bad_rows === 0 && s!.bad_topics === 0, `${s!.n} rows; ${s!.bad_rows} bad rows, ${s!.bad_topics} topics without a home-class link`);
+  }
+
   // Q21 (17 Nov 2026): the Held-out area holds our own content and citations only; never a near-copy
   if ((await sql`select to_regclass('cms.cms_held_out') as t`)[0]!.t !== null) {
     const [h] = await sql`select
