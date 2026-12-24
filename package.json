@@ -52,6 +52,8 @@
     "originality:na": "tsx scripts/originality-na.ts",
     "grammar:concepts": "tsx scripts/grammar-concepts.ts",
     "import:micro-concepts": "tsx scripts/import-micro-concepts.ts",
+    "import:science-concepts": "tsx scripts/import-science-concepts.ts",
+    "science:concepts-build": "tsx scripts/science-concepts-build.ts",
     "discovery:export-concepts": "tsx scripts/discovery-export.ts",
     "discovery:load": "tsx scripts/discovery-load.ts",
     "discovery:export-accepted": "tsx scripts/discovery-export-accepted.ts",
