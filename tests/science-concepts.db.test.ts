@@ -47,7 +47,7 @@ function files(o: { rowIds?: string[]; chapterName?: string } = {}) {
   const c = String(T.class);
   const ids = o.rowIds ?? [id(T.next), id(T.next + 1), id(T.next + 2), id(T.next + 3)];
   const row = (rid: string, pid: string, key: string, text: string) => HEAD.rows.map((k) => ({ row_id: rid, proposed_id: pid, topic_key: key, row_class: c, type: 'Fact', chapter_role: 'Core',
-    content: text, picture_question: 'false', question_use: 'OK', confidence: 'high', notes: `test ${pid}` } as Record<string, string>)[k] ?? '');
+    content: text, picture_question: 'false', question_use: 'OK', confidence: 'high', notes: `test ${pid}`, core: pid === 'NEW-T-02' ? 'false' : pid === 'NEW-T-03' ? '' : 'true' } as Record<string, string>)[k] ?? '');
   return parseInputs({
     chapters: toCsv(HEAD.chapters, [['NEWCH-T', o.chapterName ?? 'Test chapter for the concept import', T.strand_id]]),
     topics: toCsv(HEAD.topics, [['NEWC-T1', 'NEWC-T1;NEWC-T9', '', 'Test topic one', 'NEWCH-T', c, c, 'test'], ['NEWC-T2', 'NEWC-T2', '', 'Test topic two', T.chapter_id, c, c, ''],
@@ -89,10 +89,14 @@ describe('import:science-concepts against the local CMS', () => {
       const [sc, t1, t2] = frozen.map((e) => e.id);
       const topics = await tx`select topic_id, chapter_id, class, name from cms.cms_topics where topic_id = any(${[t1!, t2!]}) order by topic_id`;
       expect(topics.map((t) => [t.topic_id, t.chapter_id, t.class, t.name])).toEqual([[t1, sc, T.class, 'Test topic one'], [t2, T.chapter_id, T.class, 'Test topic two']]);
-      const rows = await tx`select row_id, topic_id, chapter_id, source, originality_result, import_id, content_hash from cms.cms_content_rows where row_id = any(${inp.rows.map((x) => x.row_id)}) order by row_id`;
+      const rows = await tx`select row_id, topic_id, chapter_id, source, originality_result, import_id, content_hash, core, core_status from cms.cms_content_rows where row_id = any(${inp.rows.map((x) => x.row_id)}) order by row_id`;
       expect(rows.map((x) => [x.topic_id, x.chapter_id, x.source, x.originality_result, Number(x.import_id)])).toEqual([[t1, sc, 'Claude-added', null, r.importId], [t1, sc, 'Claude-added', null, r.importId],
         [t2, T.chapter_id, 'Claude-added', null, r.importId], [T.topic_id, T.chapter_id, 'Claude-added', null, r.importId]]);
       expect(rows.every((x) => /^[0-9a-f]{64}$/.test(x.content_hash))).toBe(true);
+      const core = new Map(rows.map((x) => [x.row_id, [x.core, x.core_status]]));
+      expect(inp.rows.map((x) => core.get(x.row_id))).toEqual([[true, 'draft'], [false, 'draft'], [null, null], [true, 'draft']]);
+      const [imp] = await tx`select counts -> 'created' c from cms.cms_imports where import_id = ${r.importId}`;
+      expect(imp!.c).toEqual({ chapters: [sc], topics: [t1, t2], rows: inp.rows.map((x) => x.row_id), proposals: [`${T.topic_id}|${T.unlinked}`] });
       const [a] = await tx`select (select count(*)::int from cms.cms_reviews where import_id = ${r.importId} and target_table = 'cms_content_rows' and action = 'create') rows_audited,
         (select count(*)::int from cms.cms_reviews where by_label = 'import:science-concepts' and target_table = 'cms_topics' and action = 'create' and target_id = any(${[t1!, t2!]})) topics_audited,
         (select count(*)::int from cms.cms_topic_order where topic_id = any(${[t1!, t2!]})) ordered,
@@ -149,6 +153,30 @@ describe('import:science-concepts against the local CMS', () => {
       if (gapId) expect(t).toMatch(new RegExp(`${gapId} \\(highest used`));
       expect(t).toMatch(/QQ9-… has no rows in the CMS/);
       expect(t).toMatch(/chapter names are new/);
+    });
+  });
+
+  it('a new chapter\'s strand can be changed later on the chapter form (cms_save_curriculum update), then ordered in its new strand', async () => {
+    await inRollback(async (tx) => {
+      const inp = files();
+      const frozen = (await checkAgainstDb(S(tx), inp, null)).plan.fresh;
+      const db = await checkAgainstDb(S(tx), inp, frozen);
+      await writeImport(S(tx), inp, db.plan, opts);
+      const sc = frozen[0]!.id;
+      const [other] = await tx`select strand_id from cms.cms_strands where subject = 'science' and strand_id <> ${T.strand_id} order by strand_id limit 1`;
+      // db.plan.admin is set: the import used it; the chapter form saves the same way
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: db.plan.admin, role: 'authenticated' })}, true)`;
+      await tx`select cms.cms_save_curriculum(${tx.json({ kind: 'chapter', action: 'update', id: sc, fields: { strand_id: other!.strand_id }, reason: 'test: move strand' } as never)})`;
+      const [c] = await tx`select strand_id from cms.cms_chapters where chapter_id = ${sc}`;
+      expect(c!.strand_id).toBe(other!.strand_id);
+      const [a] = await tx`select count(*)::int n from cms.cms_reviews where target_table = 'cms_chapters' and target_id = ${sc} and action <> 'create' and field_diff ? 'strand_id'`;
+      expect(a!.n).toBe(1);
+      const old = (await tx`select o.chapter_id from cms.cms_chapter_order o join cms.cms_chapters h on h.chapter_id = o.chapter_id and h.strand_id = o.strand_id
+                             where o.class = ${T.class} and o.strand_id = ${other!.strand_id} order by o.position`).map((x) => x.chapter_id as string);
+      expect(old).not.toContain(sc);   // its old order row points to the old strand: it is unordered in the new strand until reordered
+      await tx`select cms.cms_save_order(${tx.json({ subject: 'science', class: T.class, lists: [{ level: 'chapter', parent_id: other!.strand_id, ids: [...old, sc] }] } as never)})`;
+      const [o] = await tx`select strand_id, position from cms.cms_chapter_order where chapter_id = ${sc} and class = ${T.class}`;
+      expect(o).toEqual({ strand_id: other!.strand_id, position: old.length + 1 });
     });
   });
 });

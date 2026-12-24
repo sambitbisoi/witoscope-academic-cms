@@ -5,7 +5,7 @@
 //                 existing_topic_id set: no topic is made; `classes` not yet linked become PROPOSED links (as import:science)
 //                 existing_topic_id empty: a new topic; its ST ID comes from the frozen map (topic_key → ST####)
 //   rows.csv      row_id, proposed_id, topic_key, row_class, type, chapter_role, content, why_it_matters, diagram_description,
-//                 picture_question, question_use, safety, confidence, notes, misconceptions
+//                 picture_question, question_use, safety, confidence, notes, misconceptions, core (true | false | empty; stored as a DRAFT tag, 0085)
 // The frozen map (topic_key → topic_id, chapter_ref → chapter_id) is written by the first --check and never changes after:
 // a write refuses when any of its IDs is no longer free (or no longer the next block the CMS would reserve).
 // Writes: chapters, topics (+ class links) and order through cms_save_curriculum / cms_save_order as the admin; proposed links
@@ -26,7 +26,7 @@ export const COLS = {
   chapters: ['chapter_ref', 'name', 'strand_id'],
   topics: ['topic_key', 'local_ids', 'existing_topic_id', 'name', 'chapter_ref', 'home_class', 'classes', 'notes'],
   rows: ['row_id', 'proposed_id', 'topic_key', 'row_class', 'type', 'chapter_role', 'content', 'why_it_matters', 'diagram_description',
-    'picture_question', 'question_use', 'safety', 'confidence', 'notes', 'misconceptions'],
+    'picture_question', 'question_use', 'safety', 'confidence', 'notes', 'misconceptions', 'core'],
 };
 export const ROW_TYPES = ['Fact', 'Concept', 'How it works', 'Experiment', 'Scenario-Case', 'Diagram', 'Vocabulary'] as const;
 export const CHAPTER_ROLES = ['Core', 'Extension', 'Preview'] as const;
@@ -39,7 +39,7 @@ export interface TopicIn { line: number; topic_key: string; local_ids: string[];
   home_class: number; classes: number[]; notes: string | null }
 export interface RowIn { line: number; row_id: string; proposed_id: string; topic_key: string; row_class: number; type: string; chapter_role: string;
   content: string; why_it_matters: string | null; diagram_description: string | null; picture_question: boolean; question_use: string;
-  safety: string | null; confidence: string | null; notes: string | null }
+  safety: string | null; confidence: string | null; notes: string | null; core: boolean | null }
 export interface Inputs { chapters: ChapterIn[]; topics: TopicIn[]; rows: RowIn[]; hashes: Record<string, string>; stops: string[]; warnings: string[] }
 export interface Expect { chapters?: number; new_topics?: number; rows?: number }
 
@@ -111,7 +111,9 @@ export function parseInputs(t: { chapters: string; topics: string; rows: string 
     const r: RowIn = { line, row_id: (v.row_id ?? '').trim(), proposed_id: (v.proposed_id ?? '').trim(), topic_key: (v.topic_key ?? '').trim(),
       row_class: Number(v.row_class), type: (v.type ?? '').trim(), chapter_role: (v.chapter_role ?? '').trim(), content: (v.content ?? '').trim(),
       why_it_matters: nul(v.why_it_matters), diagram_description: nul(v.diagram_description), picture_question: v.picture_question === 'true',
-      question_use: (v.question_use ?? '').trim(), safety: nul(v.safety), confidence: nul(v.confidence), notes: nul(v.notes) };
+      question_use: (v.question_use ?? '').trim(), safety: nul(v.safety), confidence: nul(v.confidence), notes: nul(v.notes),
+      core: v.core === 'true' ? true : v.core === 'false' ? false : null };
+    if (!['true', 'false', ''].includes((v.core ?? '').trim())) stops.push(`${at} (${r.row_id}): core "${v.core}" (true / false / empty)`);
     const m = ROW_ID.exec(r.row_id);
     if (!m) stops.push(`${at}: row_id "${r.row_id}" is not C<class>-<code>-<nnn>`);
     else if (Number(m[1]) !== r.row_class) stops.push(`${at} (${r.row_id}): row_class ${v.row_class} does not match the ID's class C${m[1]}`);
@@ -276,13 +278,13 @@ export async function checkAgainstDb(tx: Tx, inp: Inputs, frozen: MapEntry[] | n
 
   // ---- rows
   const rowIds = inp.rows.map((r) => r.row_id);
-  const exRows = new Map((await tx`select row_id, topic_id, row_class, type, chapter_role, content, source from cms.cms_content_rows where row_id = any(${rowIds})`).map((r) => [r.row_id as string, r]));
+  const exRows = new Map((await tx`select row_id, topic_id, row_class, type, chapter_role, content, source, core from cms.cms_content_rows where row_id = any(${rowIds})`).map((r) => [r.row_id as string, r]));
   const topicIdOfKey = (k: string) => { const x = inp.topics.find((t) => t.topic_key === k)!; return x.existing_topic_id ?? idOf.get(`topic|${k}`) ?? null; };
   const skippedRows: string[] = [], rowClash: string[] = [];
   for (const r of inp.rows) {
     const e = exRows.get(r.row_id);
     if (!e) continue;
-    if (e.topic_id === topicIdOfKey(r.topic_key) && Number(e.row_class) === r.row_class && e.type === r.type && e.chapter_role === r.chapter_role && e.content === r.content) skippedRows.push(r.row_id);
+    if (e.topic_id === topicIdOfKey(r.topic_key) && Number(e.row_class) === r.row_class && e.type === r.type && e.chapter_role === r.chapter_role && e.content === r.content && (e.core ?? null) === r.core) skippedRows.push(r.row_id);
     else rowClash.push(`${r.row_id} already exists (${e.topic_id}, "${String(e.content).slice(0, 40)}…")`);
   }
   row('row IDs are free (or already this import\'s, equal)', rowClash, `${inp.rows.length - skippedRows.length} free, ${skippedRows.length} already imported`);
@@ -419,10 +421,10 @@ export async function writeImport(tx: Tx, inp: Inputs, plan: Plan, o: { dryRun: 
     const [ins] = await tx`
       insert into cms.cms_content_rows (row_id, topic_id, chapter_id, row_class, type, chapter_role, content, why_it_matters, misconceptions, diagram_description,
           picture_question, question_use, safety, source, confidence, notes, master_file, book, book_chapter_no, book_chapter_title, sort, in_master, content_hash,
-          also_in_rows, cms_edited_at, import_id)
+          also_in_rows, cms_edited_at, import_id, core, core_status)
       select ${r.row_id}, t.topic_id, t.chapter_id, ${r.row_class}, ${r.type}, ${r.chapter_role}, ${r.content}, ${r.why_it_matters}, null, ${r.diagram_description},
              ${r.picture_question}, ${r.question_use}, ${r.safety}, 'Claude-added', ${r.confidence}, ${r.notes}, null, s.book, s.book_chapter_no, s.book_chapter_title,
-             (select coalesce(max(sort), 0) + 1 from cms.cms_content_rows), true, 'pending', '{}', now(), ${importId}
+             (select coalesce(max(sort), 0) + 1 from cms.cms_content_rows), true, 'pending', '{}', now(), ${importId}, ${r.core}, ${r.core === null ? null : 'draft'}
         from cms.cms_topics t
         left join lateral (select c.book, c.book_chapter_no, c.book_chapter_title from cms.cms_content_rows c
                             where c.row_id like ${prefix + '%'} and ${!/-CMS-$/.test(prefix)} order by c.row_id desc limit 1) s on true
@@ -435,9 +437,13 @@ export async function writeImport(tx: Tx, inp: Inputs, plan: Plan, o: { dryRun: 
     const diff = Object.fromEntries(Object.entries(a!.a as Record<string, unknown>).filter(([, v]) => v !== null && !(Array.isArray(v) && !v.length)).map(([k, v]) => [k, { before: null, after: v }]));
     await tx`insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_label, import_id)
       values ('catalogue', 'cms_content_rows', ${r.row_id}, 'create', ${o.reason},
-              ${tx.json({ ...diff, topic_id: { before: null, after: topic }, proposed_id: r.proposed_id, source: 'Claude-added', originality: 'not checked (sweep later)' } as never)}, ${BY_LABEL}, ${importId})`;
+              ${tx.json({ ...diff, topic_id: { before: null, after: topic }, ...(r.core === null ? {} : { core: { before: null, after: r.core }, core_status: { before: null, after: 'draft' } }), proposed_id: r.proposed_id, source: 'Claude-added', originality: 'not checked (sweep later)' } as never)}, ${BY_LABEL}, ${importId})`;
     result.inserted.rows += 1;
   }
+  // what this import created, on its cms_imports row (scripts/sql/rollback-science-concepts-import.sql reads it)
+  await tx`update cms.cms_imports set counts = counts || ${tx.json({ created: { chapters: newChapters.map((c) => idOf.get(`chapter|${c.chapter_ref}`)!),
+    topics: newTopics.map((x) => idOf.get(`topic|${x.topic_key}`)!), rows: newRows.map((r) => r.row_id),
+    proposals: plan.proposals.map((p) => `${p.topic_id}|${p.class}`) } } as never)} where import_id = ${importId}`;
   // audit rows written by the CMS functions carry by_label = this import (cms_save_order's say 'Sambit'); ours also carry import_id
   result.inserted.reviews = Number((await tx`select count(*)::int n from cms.cms_reviews where review_id > ${reviewsBefore}`)[0]!.n);
   return result;
