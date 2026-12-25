@@ -226,14 +226,27 @@ export function runQuestionToPack(q: RunQuestion, flags: FlagRow[], notes: Quest
 }
 
 /** A workbook sample MCQ (WS-…) as a pack question: the sample of its micro-concept. Attributes are left for review (pending). */
-export function sampleToPack(s: WorkbookSample, topicId: string, cls: number, flags: FlagRow[]): EnglishPackQuestion {
+/** The item type a workbook sample gets (D23, guessed): the most common among the run questions whose primary micro-concept is the
+ *  sample's, else among its concept's central run questions, else IT1 (Choose the correct form). Ties → the lower item type ID. */
+export function sampleItemType(s: WorkbookSample, run: RunInput): { item_type: string; from: string } {
+  const pick = (qs: RunQuestion[]) => { const c = new Map<string, number>(); for (const q of qs) if (q.item_type) c.set(q.item_type, (c.get(q.item_type) ?? 0) + 1);
+    return [...c.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0]?.[0] ?? null; };
+  const live = run.questions.filter((q) => !run.excluded.has(q.id));
+  const byMicro = pick(live.filter((q) => q.micro_concepts?.primary === s.preset_primary));
+  if (byMicro) return { item_type: byMicro, from: `the run questions of ${s.preset_primary}` };
+  const cid = refConcept(s.preset_primary);
+  const byConcept = pick(live.filter((q) => q.concepts.some((c) => c.concept_id === cid && Number(c.involvement) === 1)));
+  if (byConcept) return { item_type: byConcept, from: `the run questions of ${cid}` };
+  return { item_type: 'IT1', from: 'the default (no run question of its micro-concept or concept)' };
+}
+export function sampleToPack(s: WorkbookSample, topicId: string, cls: number, flags: FlagRow[], it?: { item_type: string; from: string }): EnglishPackQuestion {
   const opts = [...s.options].sort((a, b) => a.pos - b.pos);
   const ans = opts.findIndex((o) => o.correct);
   return {
     local_id: s.question_id, subject: 'grammar', topic_id: topicId, class: cls, level: cls,
     format: 'MCQ-4', text: s.stem.trim(), options: opts.map((o) => o.text), answer: LETTERS[ans]!, concepts: s.concepts.map((c) => ({ concept_id: c.concept_id, involvement: Number(c.involvement) })),
-    question_level: s.question_level ?? null, hints: [], solution_1: s.solution.trim(),
-    author_notes: `Workbook sample MCQ of ${s.preset_primary} (English Olympiad review workbook, 24 Dec 2026)`,
+    question_level: s.question_level ?? null, item_type: it?.item_type ?? null, hints: [], solution_1: s.solution.trim(),
+    author_notes: `Workbook sample MCQ of ${s.preset_primary} (English Olympiad review workbook, 24 Dec 2026)${it ? ` · item type ${it.item_type} guessed from ${it.from}` : ''}`,
     passed: true, warnings: flags.filter((f) => f.id === s.question_id).map((f) => ({ kind: f.flag.toLowerCase(), reason: [f.value, f.detail].filter(Boolean).join(': ') })),
     originality: 'not_checked',
   };

@@ -1,6 +1,6 @@
 // English micro-concepts load: the converter's rules (scripts/lib/english-micro-load.ts), on small made-up inputs.
 import { describe, expect, it } from 'vitest';
-import { buildLinks, buildMicro, draftNewConcepts, packParts, refConcept, runQuestionToPack, swapId, swapPackQuestion, toCsv,
+import { buildLinks, buildMicro, draftNewConcepts, packParts, refConcept, runQuestionToPack, sampleItemType, swapId, swapPackQuestion, toCsv,
   type MasterConcept, type QuestionNote, type RunInput, type RunQuestion } from '../scripts/lib/english-micro-load.ts';
 import { packProblems } from '../scripts/lib/gen-pack.ts';
 
@@ -106,5 +106,18 @@ describe('links (9d) and IDs', () => {
     expect(() => swapId('NEW-02', map)).toThrow(/no real ID/);
     expect(refConcept('GT0001-C03-P01')).toBe('GT0001-C03');
     expect(toCsv(['a', 'b'], [{ a: 'x, "y"', b: null }])).toBe('a,b\n"x, ""y""",\n');
+  });
+});
+
+describe('workbook samples (D23)', () => {
+  it('get the most common item type of their micro-concept\'s run questions, else their concept\'s, else IT1', () => {
+    const sample = (ref: string) => ({ question_id: `WS-${ref}`, format: 'MCQ-4', stem: 's', options: [], answer: 'A', solution: 'x', question_level: null, level: null,
+      concepts: [{ concept_id: refConcept(ref), involvement: 1 }], preset_primary: ref });
+    const r = run({ questions: [q('T1', 'GT0001-C01', { item_type: 'IT3' }), q('T2', 'GT0001-C01', { item_type: 'IT3' }), q('T3', 'GT0001-C01', { item_type: 'IT1' }),
+      q('T4', 'GT0001-C01', { item_type: 'IT5', micro_concepts: { primary: 'GT0001-C01-M02', secondary: null, additional: [] } })] });
+    expect(sampleItemType(sample('GT0001-C01-M01'), r)).toEqual({ item_type: 'IT3', from: 'the run questions of GT0001-C01-M01' });
+    expect(sampleItemType(sample('GT0001-C01-M02'), r).item_type).toBe('IT5');
+    expect(sampleItemType(sample('GT0001-C01-M09'), r)).toEqual({ item_type: 'IT3', from: 'the run questions of GT0001-C01' });
+    expect(sampleItemType(sample('GT0002-C01-M01'), r).item_type).toBe('IT1');
   });
 });

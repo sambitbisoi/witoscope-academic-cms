@@ -88,3 +88,10 @@ Each decision says whether it was **given** (in the brief), **found** (in the co
 - D22 (found) Rollbacks: 0086 can be taken off only before any English micro-concept exists (`scripts/sql/rollback-0086.sql`
   refuses after; tested both ways). After that, data steps are undone in reverse: links (`rollback-english-micro.sql what=links`),
   packs (`gen:rollback` per run), micro-concepts (`what=all`, retired never deleted), catalogue (`english:concepts --rollback`).
+- D23 (found + guessed) db:verify's passage rule (`IT12 ⇔ a passage`) counts a question with **no item type** as off the rule, and
+  every existing English question has one. The workbook samples had none, so the first rehearsal failed that check (963). Each
+  sample now gets the most common item type of the run questions whose primary micro-concept is the sample's (else of its
+  concept's central questions, else IT1), noted in `author_notes` and `notes/question_notes.csv` as guessed. All 963 came from
+  their own micro-concept's or concept's questions (IT1 515, IT3 245, IT11 49, IT10 48, …).
+- D24 (found) db:verify gets one English check (0086): 1 primary / ≤ 1 secondary per English question, no cross-subject link,
+  English types only on English concepts, no English class level, passage positions only within the passage's classes.

@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { assertRole, connect } from './lib/db.ts';
-import { buildLinks, buildMicro, CAT_HEAD, draftNewConcepts, isNewConcept, LINK_HEAD, MICRO_HEAD, packParts, readRun, refConcept, runQuestionToPack, sampleToPack,
+import { buildLinks, buildMicro, CAT_HEAD, draftNewConcepts, isNewConcept, LINK_HEAD, MICRO_HEAD, packParts, readRun, refConcept, runQuestionToPack, sampleItemType, sampleToPack,
   swapPackQuestion, toCsv, type QuestionNote, type WorkbookMicroRow } from './lib/english-micro-load.ts';
 import { packProblems, type EnglishPackQuestion } from './lib/gen-pack.ts';
 
@@ -121,7 +121,7 @@ const conceptOf = new Map(run.concepts.map((c) => [c.concept_id, c]));
 const live = run.questions.filter((q) => !run.excluded.has(q.id));
 const pq: EnglishPackQuestion[] = live.map((q) => runQuestionToPack(q, run.flags, notes));
 const samples = run.samples.filter((w) => !run.excluded.has(w.question_id));
-const sq: EnglishPackQuestion[] = samples.map((w) => { const c = conceptOf.get(refConcept(w.preset_primary)) ?? conceptOf.get(w.concepts[0]!.concept_id)!; return sampleToPack(w, c.topic_id, c.class, run.flags); });
+const sq: EnglishPackQuestion[] = samples.map((w) => { const c = conceptOf.get(refConcept(w.preset_primary)) ?? conceptOf.get(w.concepts[0]!.concept_id)!; const it = sampleItemType(w, run); notes.push({ id: w.question_id, note: `item type ${it.item_type} guessed from ${it.from}` }); return sampleToPack(w, c.topic_id, c.class, run.flags, it); });
 const order = (a: EnglishPackQuestion, b: EnglishPackQuestion) => a.concepts[0]!.concept_id.localeCompare(b.concepts[0]!.concept_id) || a.local_id.localeCompare(b.local_id);
 const allQ = [...pq.sort(order), ...sq.sort(order)];
 const packs = packParts(allQ, partSize, prefix, 'v11');
