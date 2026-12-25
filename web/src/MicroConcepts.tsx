@@ -11,7 +11,7 @@ import { STATUS_LABEL } from './logic';
 import { flagQuestion, linksOfQuestion, matchingMicros, microConcepts, microMisconceptions, microOne, microQuestions, microsOf, setMicroStatus,
   type LinkedMisconception, type MicroConceptRow, type MicroQuestion } from './microApi';
 import { anyMicroFilter, BAND_MIN, BANDS, cascadeSummary, gaps, MICRO_STATUS_LABEL, microHash, microMatches, NO_MICRO_FILTERS, shortSkipReason, sortMicros,
-  TOTAL_MAX, TOTAL_MIN, TYPE_LABEL, conceptQuestionText, linkCountText, type CascadeResult, type MicroFilters, type MicroSel, type MicroStats } from './microLogic';
+  TOTAL_MAX, TOTAL_MIN, MICRO_TYPE_LABEL, ROLE_LABEL, conceptQuestionText, linkCountText, type CascadeResult, type MicroFilters, type MicroSel, type MicroStats } from './microLogic';
 
 const go = (s: MicroSel) => { location.hash = microHash(s); };
 
@@ -88,7 +88,7 @@ export function MicroConceptsScreen({ sel }: { sel: MicroSel }) {
         <select aria-label="Concept" value={f.concept} onChange={(e) => set({ concept: e.target.value })}><option value="">All concepts</option>
           {concepts.map((c) => <option key={c.concept_id} value={c.concept_id}>C{c.class} · {c.name}</option>)}</select>
         <select aria-label="Type" value={f.type} onChange={(e) => set({ type: e.target.value })}><option value="">All types</option>
-          {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          {Object.entries(MICRO_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <select aria-label="Status" value={f.status} onChange={(e) => set({ status: e.target.value })}><option value="">All statuses</option>
           {Object.entries(MICRO_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <label className="check" title="No primary question from the hand links or the active mapping run (links waiting on a Discovery group not counted)"><input type="checkbox" checked={f.noQuestions} onChange={(e) => set({ noQuestions: e.target.checked })} /> No primary questions</label>
@@ -172,7 +172,7 @@ function MicroRow({ m, isOpen, selected, onToggle, onSelect, questions, selQ, on
       <div className="micro-row" onClick={(e) => { if (!(e.target as HTMLElement).closest('button.caret-btn')) onSelect(); }}>
         <button className="caret-btn" aria-expanded={isOpen} aria-label={`${isOpen ? 'Hide' : 'Show'} the questions of ${m.micro_id}`} onClick={onToggle}>{isOpen ? '▾' : '▸'}</button>
         <div className="micro-main">
-          <div className="micro-title"><strong>{m.name}</strong> <span className={`tag mtype mt-${m.type}`}>{TYPE_LABEL[m.type] ?? m.type}</span> <StatusTag s={m.status} />
+          <div className="micro-title"><strong>{m.name}</strong> <span className={`tag mtype mt-${m.type}`}>{MICRO_TYPE_LABEL[m.type] ?? m.type}</span> <StatusTag s={m.status} />
             {m.n_cross > 0 && <span className="tag warn-tag" title="A question here has its primary micro-concept under another concept than its main concept">⚠ {m.n_cross} cross-concept</span>}
             {m.n_flagged > 0 && <span className="tag flag-tag" title="Flagged questions are skipped when the micro-concept is approved">⚑ {m.n_flagged} flagged</span>}
             <Id>{m.micro_id}</Id></div>
@@ -194,7 +194,7 @@ function MicroRow({ m, isOpen, selected, onToggle, onSelect, questions, selQ, on
                   <td className="nowrap small">{q.band ?? '—'}</td>
                   <td className="nowrap small col-opt">{q.load ?? '—'}</td>
                   <td className="nowrap small">{q.tier ?? '—'}</td>
-                  <td className="nowrap"><span className={`tag role-${q.role === 'primary' ? 'direct' : 'supporting'}`}>{q.role}</span></td>
+                  <td className="nowrap"><span className={`tag role-${q.role === 'primary' ? 'direct' : 'supporting'}`}>{ROLE_LABEL[q.role] ?? q.role}</span></td>
                   <td className="nowrap small col-opt">{q.confidence ?? '—'}{q.is_sample && <span className="tag" title="A sample question for this micro-concept">sample</span>}</td>
                   <td className="nowrap small">{q.retired_at ? 'Retired' : STATUS_LABEL[q.status] ?? q.status}
                     {q.blockers.length > 0 && <span className="tag blocked" title={q.blockers.join(', ')}>blocked</span>}</td>
@@ -238,7 +238,7 @@ function MicroPane({ id, onDone }: { id: string; onDone: (r: CascadeResult) => v
   const label = action === 'active' ? (m.status === 'active' ? 'Approve questions again' : 'Approve') : action === 'retired' ? (m.status === 'active' ? 'Retire' : 'Reject') : 'Back to proposed';
   return (
     <div className="micro-detail">
-      <div className="kind-line small muted">Micro-concept · {TYPE_LABEL[m.type] ?? m.type} · Class {m.concept_class} · {m.concept_name}</div>
+      <div className="kind-line small muted">Micro-concept · {MICRO_TYPE_LABEL[m.type] ?? m.type} · Class {m.concept_class} · {m.concept_name}</div>
       <h2>{m.name} <Id>{m.micro_id}</Id></h2>
       <p className="micro-statement big">{m.statement ?? <span className="muted">No statement</span>}</p>
       <div><StatusTag s={m.status} />{m.approved_at && m.status === 'active' && <span className="muted small"> since {new Date(m.approved_at).toLocaleDateString()}</span>}</div>
@@ -307,7 +307,7 @@ function QuestionPane({ id, micro, onChanged }: { id: string; micro: string; onC
       {!links && !err && <p className="muted small">Loading…</p>}
       {here && (
         <div className="micro-link-box small">
-          <div><span className={`tag role-${here.role === 'primary' ? 'direct' : 'supporting'}`}>{here.role}</span> confidence {here.confidence ?? '—'} · {here.source === 'ai' ? 'AI-linked' : 'linked by hand'}{here.is_sample ? ' · sample' : ''}
+          <div><span className={`tag role-${here.role === 'primary' ? 'direct' : 'supporting'}`}>{ROLE_LABEL[here.role] ?? here.role}</span> confidence {here.confidence ?? '—'} · {here.source === 'ai' ? 'AI-linked' : 'linked by hand'}{here.is_sample ? ' · sample' : ''}
             {here.cross_concept && <span className="tag warn-tag">⚠ cross-concept</span>}</div>
           {here.note && <div className="muted">{here.note}</div>}
           {here.flagged ? <div className="flag-line">⚑ Flagged: {here.flag_note} <button className="link small" disabled={busy} onClick={() => act(false)}>Clear flag</button></div>

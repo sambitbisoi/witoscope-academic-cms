@@ -42,6 +42,11 @@ export function conceptQuestionText(c: { n_questions: number; n_questions_hand?:
 export const TYPE_LABEL: Record<string, string> = {
   base_skill: 'Base skill', misconception: 'Misconception', hidden_rule: 'Hidden rule', question_pattern: 'Question pattern', shortcut: 'Shortcut', slip: 'Slip',
 };
+/** 0086: every type a micro-concept can have (Math above + English rule / exception / usage), for the Micro-concepts screen.
+ *  TYPE_LABEL stays the Math list: the Discovery and Mapping editors (Math pipelines) choose from it. */
+export const MICRO_TYPE_LABEL: Record<string, string> = { ...TYPE_LABEL, rule: 'Rule', exception: 'Exception', usage: 'Usage' };
+/** 0086: a question's link role (English adds "additional": any number besides 1 primary and at most 1 secondary). */
+export const ROLE_LABEL: Record<string, string> = { primary: 'Primary', secondary: 'Secondary', additional: 'Additional' };
 export const MICRO_STATUS_LABEL: Record<string, string> = { proposed: 'Proposed', draft: 'Draft', active: 'Approved (active)', retired: 'Rejected / retired' };
 
 export function bandCounts(s: Pick<MicroStats, 'n_simple' | 'n_medium' | 'n_complex' | 'n_achiever'>): Record<Band, number> {
@@ -56,7 +61,8 @@ export function gaps(s: Pick<MicroStats, 'n_simple' | 'n_medium' | 'n_complex' |
 }
 
 /** Within a concept: the base skill first, then by type order, then by ID. */
-const TYPE_ORDER = ['base_skill', 'misconception', 'hidden_rule', 'question_pattern', 'shortcut', 'slip'];
+// 0086: the English types (rule, exception, usage) come after the base skill; the Math types keep their order
+const TYPE_ORDER = ['base_skill', 'rule', 'exception', 'usage', 'misconception', 'hidden_rule', 'question_pattern', 'shortcut', 'slip'];
 export function sortMicros<T extends Pick<MicroStats, 'type' | 'micro_id' | 'status'>>(xs: T[]): T[] {
   return [...xs].sort((a, b) => (a.type === 'base_skill' ? 0 : 1) - (b.type === 'base_skill' ? 0 : 1)
     || (a.status === 'retired' ? 1 : 0) - (b.status === 'retired' ? 1 : 0)

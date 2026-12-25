@@ -286,7 +286,9 @@ describe('the Science and English paths are unchanged (0069)', () => {
     for (const name of ['cms_gen_import_batch', 'cms_gen_place_held', 'cms_gen_write_item', 'cms_gen_write_item_english']) {
       const [x] = await sql`select pg_get_functiondef(${`cms.${name}`}::regproc) as d`;
       const live = /AS (\$\w*\$)\n?([^]*?)\1/.exec(x!.d)![2]!.trim();
-      expect(live, name).toBe(name.startsWith('cms_gen_write') ? lastBefore(name, '0069') : bodyIn('0069_math_packs.sql', name));
+      // 0086 re-creates the English writer (exact option text); its body is then the 0086 text
+      const want = name === 'cms_gen_write_item_english' ? bodyIn('0086_english_micro_concepts.sql', name) : name.startsWith('cms_gen_write') ? lastBefore(name, '0069') : bodyIn('0069_math_packs.sql', name);
+      expect(live, name).toBe(want);
     }
   });
 });

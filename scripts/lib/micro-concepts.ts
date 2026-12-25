@@ -12,7 +12,19 @@ import type { Sql } from './db.ts';
 import { parseCsv } from './updates.ts';
 
 type Tx = Sql | postgres.TransactionSql;
-export const MICRO_TYPES = ['base_skill', 'misconception', 'hidden_rule', 'question_pattern', 'shortcut', 'slip'] as const;
+export const MICRO_TYPES = ['base_skill', 'misconception', 'hidden_rule', 'question_pattern', 'shortcut', 'slip', 'rule', 'exception', 'usage'] as const;
+/** 0086: English (subject grammar) adds the types rule / exception / usage, the role "additional" and confidence "low".
+ *  English rule: a question has exactly 1 primary, at most 1 secondary, any number of additional (the database checks it too). */
+export type Subject = 'math' | 'grammar';
+export const SUBJECTS: Subject[] = ['math', 'grammar'];
+const QUESTION_ID: Record<Subject, RegExp> = { math: /^MQ[0-9]{6}$/, grammar: /^GQ[0-9]{6}$/ };
+const SUBJECT_TYPES: Record<Subject, readonly string[]> = {
+  math: ['base_skill', 'misconception', 'hidden_rule', 'question_pattern', 'shortcut', 'slip'],
+  grammar: ['base_skill', 'misconception', 'rule', 'exception', 'usage'],
+};
+const SUBJECT_ROLES: Record<Subject, readonly string[]> = { math: ['primary', 'secondary'], grammar: ['primary', 'secondary', 'additional'] };
+const SUBJECT_CONFIDENCE: Record<Subject, readonly string[]> = { math: ['high', 'medium'], grammar: ['high', 'medium', 'low'] };
+const SUBJECT_NAME: Record<Subject, string> = { math: 'Math', grammar: 'English' };
 export const BY_LABEL = 'import:micro-concepts';
 export const FILES = { micro: 'micro_concepts.csv', links: 'question_links.csv', catalogue: 'catalogue_links.csv' } as const;
 const COLS = {
@@ -27,16 +39,16 @@ export const PILOT_EXPECT: Expect = { micro: 201, base: 41, failure: 160, concep
 
 export interface MicroRow { line: number; local_ref: string; concept_id: string; concept_name: string; name: string; statement: string; type: string;
   failure_description: string | null; origin: string | null; status: string; notes: string | null }
-export interface LinkRow { line: number; question_id: string; local_ref: string; role: 'primary' | 'secondary'; confidence: 'high' | 'medium' | null;
+export interface LinkRow { line: number; question_id: string; local_ref: string; role: 'primary' | 'secondary' | 'additional'; confidence: 'high' | 'medium' | 'low' | null;
   source: 'ai' | 'manual'; is_sample: boolean; note: string | null }
 export interface CatLink { line: number; misconception_id: string; local_ref: string; kind: 'dominant' | 'other' }
 export interface Inputs { micro: MicroRow[]; links: LinkRow[]; catLinks: CatLink[]; catalogueRows: number; columns: Record<keyof typeof FILES, string[]>;
-  hashes: Record<string, string>; stops: string[]; warnings: string[] }
+  hashes: Record<string, string>; stops: string[]; warnings: string[]; subject: Subject }
 
 const nul = (s: string | undefined) => (s && s.trim() !== '' ? s.trim() : null);
 
 /** File-only checks (no database). Anything in `stops` means: do not import. */
-export function parseInputs(t: { micro: string; links: string; catalogue: string }, expect: Expect | null = PILOT_EXPECT): Inputs {
+export function parseInputs(t: { micro: string; links: string; catalogue: string }, expect: Expect | null = PILOT_EXPECT, subject: Subject = 'math'): Inputs {
   const stops: string[] = [], warnings: string[] = [];
   const csv = { micro: parseCsv(t.micro), links: parseCsv(t.links), catalogue: parseCsv(t.catalogue) };
   for (const k of ['micro', 'links', 'catalogue'] as const) {
@@ -45,7 +57,7 @@ export function parseInputs(t: { micro: string; links: string; catalogue: string
   }
   const hashes = Object.fromEntries((['micro', 'links', 'catalogue'] as const).map((k) => [FILES[k], createHash('sha256').update(t[k]).digest('hex')]));
   const columns = { micro: csv.micro.header, links: csv.links.header, catalogue: csv.catalogue.header };
-  if (stops.length) return { micro: [], links: [], catLinks: [], catalogueRows: 0, columns, hashes, stops, warnings };
+  if (stops.length) return { micro: [], links: [], catLinks: [], catalogueRows: 0, columns, hashes, stops, warnings, subject };
 
   // ---- micro_concepts.csv
   const micro: MicroRow[] = csv.micro.rows.map(({ line, values: v }) => ({ line, local_ref: v.local_ref!, concept_id: v.concept_id!, concept_name: v.concept_name!,
@@ -60,7 +72,7 @@ export function parseInputs(t: { micro: string; links: string; catalogue: string
     if (!r.concept_id) stops.push(`${at}: empty concept_id`);
     if (!r.name) stops.push(`${at} (${r.local_ref}): empty name`);
     if (!r.statement) stops.push(`${at} (${r.local_ref}): empty statement`);
-    if (!(MICRO_TYPES as readonly string[]).includes(r.type)) stops.push(`${at} (${r.local_ref}): type "${r.type}" is not one of ${MICRO_TYPES.join(', ')}`);
+    if (!SUBJECT_TYPES[subject].includes(r.type)) stops.push(`${at} (${r.local_ref}): type "${r.type}" is not one of ${SUBJECT_TYPES[subject].join(', ')}`);
     if (r.status !== 'proposed') warnings.push(`${at} (${r.local_ref}): status "${r.status}" in the file; it imports as proposed`);
     const prev = conceptName.get(r.concept_id);
     if (prev !== undefined && prev !== r.concept_name) stops.push(`${at}: concept ${r.concept_id} is named "${r.concept_name}" here and "${prev}" above`);
@@ -78,10 +90,10 @@ export function parseInputs(t: { micro: string; links: string; catalogue: string
     const at = `${FILES.links} line ${line}`;
     const r = { line, question_id: v.cms_id!, local_ref: v.local_ref!, role: v.role as LinkRow['role'], confidence: (nul(v.confidence) as LinkRow['confidence']),
       source: v.source as LinkRow['source'], is_sample: v.is_sample === 'true', note: nul(v.note) };
-    if (!/^MQ[0-9]{6}$/.test(r.question_id)) stops.push(`${at}: cms_id "${r.question_id}" is not a Math question ID`);
+    if (!QUESTION_ID[subject].test(r.question_id)) stops.push(`${at}: cms_id "${r.question_id}" is not a ${SUBJECT_NAME[subject]} question ID`);
     if (!refs.has(r.local_ref)) stops.push(`${at}: local_ref ${r.local_ref} is not in ${FILES.micro}`);
-    if (!['primary', 'secondary'].includes(r.role)) stops.push(`${at}: role "${v.role}"`);
-    if (r.confidence !== null && !['high', 'medium'].includes(r.confidence)) stops.push(`${at}: confidence "${v.confidence}"`);
+    if (!SUBJECT_ROLES[subject].includes(r.role)) stops.push(`${at}: role "${v.role}"`);
+    if (r.confidence !== null && !SUBJECT_CONFIDENCE[subject].includes(r.confidence)) stops.push(`${at}: confidence "${v.confidence}"`);
     if (!['ai', 'manual'].includes(r.source)) stops.push(`${at}: source "${v.source}"`);
     if (!['true', 'false'].includes(v.is_sample ?? '')) stops.push(`${at}: is_sample "${v.is_sample}"`);
     const key = `${r.question_id}|${r.local_ref}`;
@@ -90,9 +102,13 @@ export function parseInputs(t: { micro: string; links: string; catalogue: string
     links.push(r);
   }
   const questions = [...new Set(links.map((l) => l.question_id))];
+  // counted once per question (a 26,000-link English set made the earlier per-question filter quadratic)
+  const perQ = new Map<string, { primary: number; secondary: number }>();
+  for (const l of links) { const c = perQ.get(l.question_id) ?? { primary: 0, secondary: 0 }; if (l.role === 'primary') c.primary++; if (l.role === 'secondary') c.secondary++; perQ.set(l.question_id, c); }
   for (const q of questions) {
-    const n = links.filter((l) => l.question_id === q && l.role === 'primary').length;
+    const n = perQ.get(q)!.primary;
     if (n !== 1) stops.push(`question ${q} has ${n} primary links (exactly 1 needed)`);
+    if (subject === 'grammar' && perQ.get(q)!.secondary > 1) stops.push(`question ${q} has ${perQ.get(q)!.secondary} secondary links (at most 1; use "additional" for the others)`);
   }
 
   // ---- catalogue_links.csv
@@ -119,7 +135,7 @@ export function parseInputs(t: { micro: string; links: string; catalogue: string
     for (const k of Object.keys(expect) as (keyof Expect)[]) if (got[k] !== expect[k]) stops.push(`count ${k}: ${got[k]} in the files, ${expect[k]} expected`);
     if (got.primary !== questions.length) stops.push(`${questions.length} questions but ${got.primary} primary links`);
   }
-  return { micro, links, catLinks, catalogueRows: csv.catalogue.rows.length, columns, hashes, stops, warnings };
+  return { micro, links, catLinks, catalogueRows: csv.catalogue.rows.length, columns, hashes, stops, warnings, subject };
 }
 
 export interface DbCheck { stops: string[]; warnings: string[]; table: { check: string; result: string; ok: boolean }[];
@@ -140,7 +156,7 @@ export async function checkAgainstDb(tx: Tx, inp: Inputs): Promise<DbCheck> {
     return f === db ? [] : [`${c}: file "${f}" ≠ CMS "${db}"`];
   });
   row('concept name equals the CMS', nameDiff, `${concepts.size}/${conceptIds.length} found, all equal`);
-  row('concept subject is math', [...concepts.values()].filter((c) => c.subject !== 'math').map((c) => `${c.concept_id} is ${c.subject}`), 'all math');
+  row(`concept subject is ${inp.subject}`, [...concepts.values()].filter((c) => c.subject !== inp.subject).map((c) => `${c.concept_id} is ${c.subject}`), `all ${inp.subject}`);
   const retiredConcepts = [...concepts.values()].filter((c) => c.status === 'retired').map((c) => c.concept_id as string);
   if (retiredConcepts.length) warnings.push(`retired concepts: ${retiredConcepts.join(', ')}`);
 
@@ -151,7 +167,7 @@ export async function checkAgainstDb(tx: Tx, inp: Inputs): Promise<DbCheck> {
       left join cms.cms_version_concepts vc on vc.version_id = v.version_id
      where q.question_id = any(${qids}) group by q.question_id, q.subject, q.retired_at`).map((q) => [q.question_id as string, q]));
   row('cms_id exists in the CMS', qids.filter((q) => !qs.has(q)), `${qids.length}/${qids.length}`);
-  row('question subject is math', [...qs.values()].filter((q) => q.subject !== 'math').map((q) => `${q.question_id} is ${q.subject}`), 'all math');
+  row(`question subject is ${inp.subject}`, [...qs.values()].filter((q) => q.subject !== inp.subject).map((q) => `${q.question_id} is ${q.subject}`), `all ${inp.subject}`);
   const retiredQ = [...qs.values()].filter((q) => q.retired_at).map((q) => q.question_id as string);
   if (retiredQ.length) warnings.push(`${retiredQ.length} linked question(s) are retired: ${retiredQ.join(', ')}`);
 
@@ -168,7 +184,8 @@ export async function checkAgainstDb(tx: Tx, inp: Inputs): Promise<DbCheck> {
                               and (local_ref is null or not (local_ref = any(${inp.micro.filter((r) => r.type === 'base_skill').map((r) => r.local_ref)})))`;
   row('no other base_skill for these concepts in the CMS', baseClash.map((b) => `${b.concept_id} already has ${b.micro_id}`), 'none');
   const exLinks = await tx`select l.question_id, l.role, k.local_ref, k.micro_id from cms.cms_question_micro_concepts l join cms.cms_micro_concepts k using (micro_id) where l.question_id = any(${qids})`;
-  const primClash = exLinks.filter((e) => e.role === 'primary' && !inp.links.some((l) => l.role === 'primary' && l.question_id === e.question_id && l.local_ref === e.local_ref))
+  const filePrimary = new Set(inp.links.filter((l) => l.role === 'primary').map((l) => `${l.question_id}|${l.local_ref}`));
+  const primClash = exLinks.filter((e) => e.role === 'primary' && !filePrimary.has(`${e.question_id}|${e.local_ref}`))
     .map((e) => `${e.question_id} already has primary ${e.micro_id} (${e.local_ref ?? 'no local_ref'})`);
   row('no question already has another primary link', primClash, 'none');
   const exCat = await tx`select m.misconception_id, k.local_ref from cms.cms_micro_concept_misconceptions m join cms.cms_micro_concepts k using (micro_id) where m.misconception_id = any(${mids})`;
@@ -280,7 +297,8 @@ export function distribution(inp: Inputs) {
   const v = [...per.values()].sort((a, b) => a - b);
   const median = v.length % 2 ? v[(v.length - 1) / 2]! : (v[v.length / 2 - 1]! + v[v.length / 2]!) / 2;
   const zero = inp.micro.filter((r) => per.get(r.local_ref) === 0);
-  const zeroPrimary = inp.micro.filter((r) => !inp.links.some((l) => l.role === 'primary' && l.local_ref === r.local_ref));
+  const withPrimary = new Set(inp.links.filter((l) => l.role === 'primary').map((l) => l.local_ref));
+  const zeroPrimary = inp.micro.filter((r) => !withPrimary.has(r.local_ref));
   const pick = (a: MicroRow[]) => a.map((r) => ({ local_ref: r.local_ref, type: r.type }));
   return { min: v[0] ?? 0, median, max: v[v.length - 1] ?? 0, zero: pick(zero), zeroPrimary: pick(zeroPrimary) };
 }
