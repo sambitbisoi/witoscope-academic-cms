@@ -10,3 +10,11 @@ Problems met during the unattended build of 25–26 Dec 2026, and what was done.
   the same failures plus none new: two tests that pin exact function lists / bodies (`rls.db.test.ts`, `math-pack.db.test.ts`)
   were updated for 0086, and the 7 new tests in `english-micro.db.test.ts` pass. To do before merge: run `npm run test:db` on
   the local dev database once 0086 is applied there.
+- I3 exceljs cannot open the Olympiad review workbook (it fails on the workbook's tables). The converter reads the one sheet it
+  needs (Micro Concepts) with openpyxl from the ContentResearch venv instead (`ENGLISH_BUILD_PYTHON` to override).
+- I4 The newest real backup is still `real-cms-2026-12-25-before-mc15-c5-reimport.dump` (09:01). Real (read-only check, 26 Dec):
+  0085, 48,926 questions, 654 English concepts, 310 micro-concepts, last import 2673 at 25 Dec 03:33 UTC — no change since the
+  dump that matters here (same counts). A fresh backup is the first GO step of the real window anyway.
+- I5 Data facts that a person should look at (not blockers): 77 inhibition-4 and 108 45-second items (D13); 8 Base proposals
+  loaded as Rule (D14); NEW-01's weak drafted misconception item (D15); 922 picture questions arrive as "Image needed" with
+  their briefs (no drawing step in this build).

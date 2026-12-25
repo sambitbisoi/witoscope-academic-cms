@@ -45,3 +45,46 @@ Each decision says whether it was **given** (in the brief), **found** (in the co
   keys / 2,000 questions) on every import commit. The two touch triggers now skip non-Math rows.
 - D11 (found) Re-created bodies follow the 0065/0066 method: previous migration text + listed substitutions
   (`tests/lib/english-micro-rederive.ts`), checked by `tests/english-micro.test.ts`.
+
+## Converter and load tools (26 Dec 2026)
+- D12 (given + guessed) The 963 workbook sample MCQs (WS-…, after the 11 excluded) are loaded **as questions** with the run's
+  questions: `mappings.csv` links them (primary = their micro-concept, marked `is_sample`), and the run's report says a sample
+  becomes a question on upload. Their topic is the concept's topic and their class / level the concept's first-taught class
+  (*guessed*); their attributes (item type, drivers, duration) are left pending for review. Total questions: 12,782 − 0
+  excluded run items in the final file + 963 samples = **13,745** (the 95 excluded run-1 items are not in `new_questions.jsonl`).
+- D13 (found) 77 run-2 questions have inhibition **4**; the CMS scale is 0–3 (DB check and pack schema). Loaded as **3**, each
+  noted in `notes/question_notes.csv`. 108 questions have an expected duration of **45 s**; the CMS allows 30/60/90/120, so
+  they are loaded as **60 s**, noted the same way. 185 notes in all.
+- D14 (given + guessed) Exactly one Base per concept: 8 run proposals typed Base sit on concepts that already have their Base
+  (GT0009-C05-P01, GT0036-C03-P02, GT0038-C01-P01, GT0052-C02-P01, GT0085-C04-P01, GT0090-C01-P01, GT0091-C02-P01,
+  GT0160-C02-P01). They are loaded as **Rule** with a note "decide which is the Base" (`notes/flagged_proposals.csv`).
+  Result: 1,036 micro-concepts on 607 concepts: base_skill 607, rule 308, exception 24, usage 36, misconception 61; all Proposed.
+- D15 (found) New concepts: the rule is the Base micro-concept's plain statement; the misconception item is the Misconception
+  micro-concept where there is one (11 of 16), else the most common wrong option of the concept's central questions. For
+  NEW-01 every wrong option occurs once, so its drafted item is weak ("Chooses …, seen in 1 of its questions"): **flagged for
+  review** in `concepts/new_concepts_review.csv`. `proposed_concepts.csv` is header-only today; the converter stops if it ever
+  has rows (not handled).
+- D16 (found) Topic–class links: recomputed at run time from the new concepts' classes. Result = exactly the 8 the brief lists
+  (GT0003 +1, GT0144 +2/+4, GT0155 +1/+2, GT0177 +6, GT0164 +3/+4). "Recompute for all" is done as a **report**: active English
+  concepts whose classes their topic lacks — 0 today. Existing link rows are kept as they are; new rows say source
+  "English micro-concepts load" and which concept needs them.
+- D17 (found) Concept IDs are given by the CMS (`cms_save_grammar_concept`, next free number per topic, reservations counted),
+  so NEW-xx → real is known only after the catalogue step on real. The load therefore runs in stages: `english:build` (files with
+  placeholders) → `english:concepts` (writes `concept-map-<target>.csv`) → `english:swap --stage concepts` → micro-concepts →
+  packs → `english:swap --stage links` (run IDs → GQ from `cms_generation_items`) → links. Provisional IDs from the read-only check
+  of real today: NEW-01 GT0003-C04 … NEW-16 GT0164-C04 (they match the rehearsal).
+- D18 (found) Links go in a **second pass** (after the packs), in folders of at most 5,000 links (a question's links together),
+  each one `import:micro-concepts` transaction — short enough for the real pooler. No catalogue (micro-concept ↔ misconception)
+  links are loaded: the run produced none (`catalogue_links.csv` header only).
+- D19 (given) GT0029-C02: GQ002987–GQ002991 retired with `cms_retire` (reason logged), GQ001610's 0.5 tag removed through the
+  editor's own save (`cms_save_english_question`, mode edit; the question is In review, so its open version is edited in place,
+  no new version), then the concept retired. GT0128-C04 retired (no question uses it). Both are refused by the CMS if a central
+  question is still open, so the order matters.
+- D20 (found) The micro-concept importer's audit `options` now also records `subject`; the English rollback finds the load's
+  imports by their `--what` label ("English micro-concepts load: …").
+- D21 (given) The UI change is labels only (Rule / Exception / Usage types and the "additional" role on the Micro-concepts
+  screen); no layout change, so no screenshots were taken. Passage extra classes and positions have **no screen** yet (data and
+  import only).
+- D22 (found) Rollbacks: 0086 can be taken off only before any English micro-concept exists (`scripts/sql/rollback-0086.sql`
+  refuses after; tested both ways). After that, data steps are undone in reverse: links (`rollback-english-micro.sql what=links`),
+  packs (`gen:rollback` per run), micro-concepts (`what=all`, retired never deleted), catalogue (`english:concepts --rollback`).
