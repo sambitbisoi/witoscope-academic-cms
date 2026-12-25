@@ -68,7 +68,8 @@
     "mapping:load": "tsx scripts/mapping-load.ts",
     "mapping:flags": "tsx scripts/mapping-flags.ts",
     "origin:backfill": "tsx scripts/origin-backfill.ts",
-    "english:build": "tsx scripts/english-micro-build.ts"
+    "english:build": "tsx scripts/english-micro-build.ts",
+    "english:concepts": "tsx scripts/english-micro-concepts.ts"
   },
   "devDependencies": {
     "@types/node": "22.9.0",
