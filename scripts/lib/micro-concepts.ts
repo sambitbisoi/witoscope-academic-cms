@@ -235,7 +235,7 @@ export async function writeImport(tx: Tx, inp: Inputs, o: { dryRun: boolean; git
   const fileHash = createHash('sha256').update(Object.values(inp.hashes).join('')).digest('hex');
   const [imp] = await tx`insert into cms.cms_imports (kind, file_path, git_commit, file_hash, options, finished_at, result, counts)
     values ('micro_concepts', ${`${FILES.micro} + ${FILES.links} + ${FILES.catalogue}`}, ${o.gitCommit}, ${fileHash},
-            ${tx.json({ dry_run: o.dryRun, what: o.reason } as never)}, now(), 'ok', ${tx.json(counts as never)}) returning import_id`;
+            ${tx.json({ dry_run: o.dryRun, what: o.reason, subject: inp.subject } as never)}, now(), 'ok', ${tx.json(counts as never)}) returning import_id`;
   const importId = Number(imp!.import_id);
   result.importId = importId; result.inserted.imports = 1;
   const regBefore = Number((await tx`select count(*)::int n from cms.cms_key_reservations where kind = 'micro_concept'`)[0]!.n);
