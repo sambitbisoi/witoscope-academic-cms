@@ -47,11 +47,15 @@ if (stage === 'concepts') {
   writeFileSync(join(staged, 'micro/micro_concepts.csv'), toCsv(MICRO_HEAD, micro));   // all rows: the link folders carry it
   writeFileSync(join(staged, 'micro/question_links.csv'), toCsv(LINK_HEAD, []));
   writeFileSync(join(staged, 'micro/catalogue_links.csv'), toCsv(CAT_HEAD, []));
+  // a concept's rows together (the importer needs each concept's Base in the same file): the run's proposals come after all
+  // workbook rows in micro_concepts.csv, so group by concept first (first appearance order, rows in file order within a concept)
+  const firstAt = new Map<string, number>(); micro.forEach((r, i) => { if (!firstAt.has(r.concept_id!)) firstAt.set(r.concept_id!, i); });
+  const grouped = micro.map((r, i) => ({ r, i })).sort((a, b) => firstAt.get(a.r.concept_id!)! - firstAt.get(b.r.concept_id!)! || a.i - b.i).map((x) => x.r);
   const mparts: (typeof micro)[] = [[]];
-  for (let i = 0; i < micro.length;) {
-    let j = i; while (j < micro.length && micro[j]!.concept_id === micro[i]!.concept_id) j++;
+  for (let i = 0; i < grouped.length;) {
+    let j = i; while (j < grouped.length && grouped[j]!.concept_id === grouped[i]!.concept_id) j++;
     if (mparts.at(-1)!.length && mparts.at(-1)!.length + (j - i) > microPerPart) mparts.push([]);
-    mparts.at(-1)!.push(...micro.slice(i, j)); i = j;
+    mparts.at(-1)!.push(...grouped.slice(i, j)); i = j;
   }
   mparts.forEach((p, k) => {
     const d = join(staged, `micro-${String(k + 1).padStart(2, '0')}`); mkdirSync(d, { recursive: true });

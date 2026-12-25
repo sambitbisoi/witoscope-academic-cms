@@ -18,3 +18,9 @@ Problems met during the unattended build of 25–26 Dec 2026, and what was done.
 - I5 Data facts that a person should look at (not blockers): 77 inhibition-4 and 108 45-second items (D13); 8 Base proposals
   loaded as Rule (D14); NEW-01's weak drafted misconception item (D15); 922 picture questions arrive as "Image needed" with
   their briefs (no drawing step in this build).
+- I6 Each import:micro-concepts run is one transaction, and the importer mints one statement per micro-concept; 1,036 in one
+  transaction is the many-round-trip pattern the real pooler dropped before. So micro-concepts now go in folders of ≤ 200 and
+  links in folders of ≤ 2,500 (each link folder is one bulk insert, ~7 s of it the importer's own table fingerprint, locally).
+  Rehearsal 3 caught a mistake in the first split: the run's proposals sit after all workbook rows in the file, so two folders
+  held proposals without their concept's Base and the importer stopped them (exit 2, nothing written). Fixed by grouping the
+  rows by concept before splitting; rehearsal 4 repeats the whole load.
