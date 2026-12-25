@@ -10,9 +10,9 @@ Every step was rehearsed on local copies of the latest real backup (`real-cms-20
 | 1 | Science pauses → lease → backup → checks | no | — |
 | 2 | Migration 0086 → db:verify | schema only (new types/role/confidence, English link rule, passage columns, 8 bodies re-created) | **GO 1** |
 | 3 | Catalogue: 16 new concepts, 8 topic–class links, GT0128-C04 + GT0029-C02 retired, GQ002987–91 retired, GQ001610 tag removed | yes (audited) | **GO 2** (data) |
-| 4 | 1,036 English micro-concepts (all Proposed) | yes | (GO 2) |
+| 4 | 1,036 English micro-concepts (all Proposed) in 6 folders | yes | (GO 2) |
 | 5 | 13,745 English questions in 28 packs (Needs review; 922 "Image needed" with briefs) | yes | (GO 2) |
-| 6 | 26,272 question ↔ micro-concept links in 6 folders | yes | (GO 2) |
+| 6 | 26,272 question ↔ micro-concept links in 11 folders | yes | (GO 2) |
 | 7 | Push + PR → **merge** (production deploy: Micro-concepts screen labels) | merge = deploy | **GO 3** |
 
 - **One window or two.** `main`'s db:verify passes on a 0086 database, empty and loaded (checked on the rehearsal copies), and the load runs from this worktree, so the merge (GO 3) need not be in the same window. Science can resume after step 6 without pulling. The old screens show the new types by their raw names (`rule`, `usage`, …) until the merge.
@@ -121,10 +121,13 @@ Expected last line: `grammar concepts active 668 · grammar concepts retired 2 �
 ```sh
 npx tsx scripts/english-micro-swap.ts --stage concepts --target real
 $R scripts/import-micro-concepts.ts --subject grammar --dir $L/staged-real/micro --expect none --check > /tmp/en-m-check.txt 2>&1; tail -25 /tmp/en-m-check.txt
-$R scripts/import-micro-concepts.ts --subject grammar --dir $L/staged-real/micro --expect none --confirm-real --what "English micro-concepts load: micro-concepts" > /tmp/en-m.txt 2>&1; tail -12 /tmp/en-m.txt
+for d in $L/staged-real/micro-*; do      # in order: the MCR numbers follow the file
+  $R scripts/import-micro-concepts.ts --subject grammar --dir $d --expect none --confirm-real --what "English micro-concepts load: micro-concepts $(basename $d)" > /tmp/en-$(basename $d).txt 2>&1
+  echo "$(basename $d): $(grep -E 'inserted|IDs|other tables|STOP' /tmp/en-$(basename $d).txt | tr '\n' ' ')"
+done
 $R scripts/db-verify.ts > /tmp/en-verify-4.txt 2>&1; tail -2 /tmp/en-verify-4.txt
 ```
-Expected: `inserted: 1036 micro-concepts` and `other tables changed: none`. The ID map is written to `$L/staged-real/micro/MCR-ID-MAP.csv`.
+Expected: 6 folders of at most 200 micro-concepts (1,036 in all, MCR numbers consecutive), each `other tables changed: none`. Why folders: the importer mints one statement per micro-concept inside its transaction, and a transaction with ~1,000 round trips is not reliable through the real pooler (the 201-row import of 16 Dec went through). A stopped folder is run again (one transaction: all or nothing; done folders skip). Each folder writes its ID map (`MCR-ID-MAP.csv`) in the folder.
 
 **5. Question packs** (one pack at a time; a pack is ~50 batches of 10, each its own transaction):
 ```sh
@@ -150,7 +153,7 @@ for d in $L/staged-real/links-*; do
 done
 $R scripts/db-verify.ts > /tmp/en-verify-6.txt 2>&1; tail -2 /tmp/en-verify-6.txt
 ```
-Expected: links-01 … links-05 `5000 question links`, links-06 `1272`, each `other tables changed: none`. A stopped folder is simply run again (it is one transaction: all or nothing; done folders skip everything).
+Expected: 11 folders (links-01 … links-10 about 2,500 links each, a question's links kept together; 26,272 in all), each `other tables changed: none`. A stopped folder is simply run again (it is one transaction: all or nothing; done folders skip everything).
 
 **After step 6:** counts as in the table above; release the lease (`$R scripts/lease.ts release --holder "$HOLDER"`); Science may resume.
 

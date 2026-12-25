@@ -1,7 +1,8 @@
 // npm run english:swap — the English micro-concepts load: placeholders → real IDs, between the load steps. Writes files only.
 //   --stage concepts   after english:concepts: NEW-xx → the real concept IDs (concepts/concept-map-<target>.csv) in
 //                      micro/micro_concepts.csv (concept_id, local_ref NEW-xx-Mnn → GTxxxx-Cnn-Mnn, placeholder kept in notes)
-//                      and every pack → <load>/staged-<target>/micro/ and staged-<target>/packs/
+//                      and every pack → <load>/staged-<target>/micro/ (all rows), micro-NN/ (≤ --micro-per-part rows each, to import
+//                      in order) and staged-<target>/packs/
 //   --stage links      after the packs (reads the CMS, read-only): the run IDs of the imported questions → GQxxxxxx
 //                      (cms_generation_items of the runs <prefix>-Pnn), NEW-xx refs → real, in links/links.csv; split into
 //                      staged-<target>/links-NN/ folders for import:micro-concepts (micro_concepts.csv in full — its rows
@@ -22,7 +23,10 @@ const stage = opt('--stage');
 const u = new URL(targetUrl());
 const target = opt('--target') ?? (u.hostname === '127.0.0.1' || u.hostname === 'localhost' ? `local-${u.pathname.slice(1)}` : 'real');
 const prefix = opt('--run-prefix') ?? 'EN-MICRO';
-const perPart = Number(opt('--links-per-part') ?? 5000);
+const perPart = Number(opt('--links-per-part') ?? 2500);
+// real pooler: one transaction with ~1,000 round trips is not reliable; the importer mints one statement per micro-concept,
+// so micro-concepts go in folders of at most --micro-per-part rows (a concept's rows together, file order kept)
+const microPerPart = Number(opt('--micro-per-part') ?? 200);
 if (stage !== 'concepts' && stage !== 'links') { console.error('usage: npm run english:swap -- --load <dir> --stage concepts|links [--target …]'); process.exit(1); }
 const staged = join(load, `staged-${target}`);
 const rows = (p: string) => parseCsv(readFileSync(p, 'utf8')).rows.map((r) => r.values as Record<string, string>);
@@ -40,9 +44,22 @@ if (stage === 'concepts') {
     const id = swapId(r.concept_id!, cmap);
     return { ...r, concept_id: id, concept_name: cname.get(id) ?? r.concept_name, local_ref: swapId(r.local_ref!, cmap), notes: [r.notes, `placeholder ${r.local_ref}`].filter(Boolean).join(' · ') };
   });
-  writeFileSync(join(staged, 'micro/micro_concepts.csv'), toCsv(MICRO_HEAD, micro));
+  writeFileSync(join(staged, 'micro/micro_concepts.csv'), toCsv(MICRO_HEAD, micro));   // all rows: the link folders carry it
   writeFileSync(join(staged, 'micro/question_links.csv'), toCsv(LINK_HEAD, []));
   writeFileSync(join(staged, 'micro/catalogue_links.csv'), toCsv(CAT_HEAD, []));
+  const mparts: (typeof micro)[] = [[]];
+  for (let i = 0; i < micro.length;) {
+    let j = i; while (j < micro.length && micro[j]!.concept_id === micro[i]!.concept_id) j++;
+    if (mparts.at(-1)!.length && mparts.at(-1)!.length + (j - i) > microPerPart) mparts.push([]);
+    mparts.at(-1)!.push(...micro.slice(i, j)); i = j;
+  }
+  mparts.forEach((p, k) => {
+    const d = join(staged, `micro-${String(k + 1).padStart(2, '0')}`); mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'micro_concepts.csv'), toCsv(MICRO_HEAD, p));
+    writeFileSync(join(d, 'question_links.csv'), toCsv(LINK_HEAD, []));
+    writeFileSync(join(d, 'catalogue_links.csv'), toCsv(CAT_HEAD, []));
+  });
+  console.log(`micro-concepts in ${mparts.length} folders (micro-01 … micro-${String(mparts.length).padStart(2, '0')}): ${mparts.map((p) => p.length).join(', ')}`);
   let nq = 0;
   for (const f of readdirSync(join(load, 'packs')).filter((x) => x.endsWith('.json')).sort()) {
     const p = JSON.parse(readFileSync(join(load, 'packs', f), 'utf8')) as Pack;
