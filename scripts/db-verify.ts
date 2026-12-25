@@ -440,6 +440,26 @@ try {
     }
   }
 
+  // English micro-concepts (0086): English links keep 1 primary and at most 1 secondary; English types stay on English concepts;
+  // English micro-concepts never get a class level; passage positions sit on passage questions of the passage's classes
+  if ((await sql`select to_regprocedure('cms.cms_class_set(smallint[])') as f`)[0]!.f !== null) {
+    const [e86] = await sql`select
+        (select count(*)::int from (select l.question_id from cms.cms_question_micro_concepts l join cms.cms_questions q on q.question_id = l.question_id
+           where q.subject = 'grammar' group by l.question_id
+           having count(*) filter (where l.role = 'primary') <> 1 or count(*) filter (where l.role = 'secondary') > 1) x) as bad_links,
+        (select count(*)::int from cms.cms_question_micro_concepts l join cms.cms_micro_concepts m on m.micro_id = l.micro_id join cms.cms_concepts c on c.concept_id = m.concept_id
+           join cms.cms_questions q on q.question_id = l.question_id where c.subject <> q.subject) as cross_subject,
+        (select count(*)::int from cms.cms_micro_concepts m join cms.cms_concepts c on c.concept_id = m.concept_id
+           where (m.type in ('rule', 'exception', 'usage') and c.subject <> 'grammar') or (c.subject = 'grammar' and m.type not in ('base_skill', 'rule', 'exception', 'usage', 'misconception'))) as bad_types,
+        (select count(*)::int from cms.cms_micro_class_levels l join cms.cms_micro_concepts m on m.micro_id = l.micro_id join cms.cms_concepts c on c.concept_id = m.concept_id
+           where c.subject <> 'math') as english_levels,
+        (select count(*)::int from cms.cms_questions q left join cms.cms_passages p on p.passage_id = q.passage_id
+           where q.passage_position is not null and (p.passage_id is null or not (q.level = p.class or q.level = any (p.extra_classes)))) as bad_positions`;
+    check('English micro-concepts (0086): English questions keep 1 primary and at most 1 secondary link; links stay within a subject; English types only on English concepts; no English class levels; passage positions in the passage\'s classes',
+      e86!.bad_links === 0 && e86!.cross_subject === 0 && e86!.bad_types === 0 && e86!.english_levels === 0 && e86!.bad_positions === 0,
+      `${e86!.bad_links} English questions off the link rule, ${e86!.cross_subject} cross-subject links, ${e86!.bad_types} wrong types, ${e86!.english_levels} non-Math class levels, ${e86!.bad_positions} positions off`);
+  }
+
   // Question → micro-concept mapping (0081, Sambit 20 Dec 2026)
   const [has81] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_question_mapping_links'`;
   if (has81!.n) {

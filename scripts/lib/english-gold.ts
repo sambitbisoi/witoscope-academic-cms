@@ -103,7 +103,7 @@ export function mapGold(set: GoldSet): { records: GoldRecord[]; problems: string
     if (optionFormat && opts.length !== need) problems.push(`${id}: ${g.format} needs ${need} options, it has ${opts.length}`);
     if (!optionFormat && opts.length) problems.push(`${id}: a ${g.format} question has no options`);
     if (optionFormat && opts.filter((o) => o.correct).length !== 1) problems.push(`${id}: exactly one option must be correct`);
-    if (new Set(opts.map((o) => o.text.trim().toLowerCase())).size !== opts.length) problems.push(`${id}: two options are the same`);
+    if (new Set(opts.map((o) => o.text.trim())).size !== opts.length) problems.push(`${id}: two options are the same`);   // 0086: exact text (case and punctuation count)
     const options = opts.map((o, i) => ({ position: i + 1, text: o.text.trim(), is_correct: !!o.correct }));
     const correct = optionFormat ? (opts.find((o) => o.correct)?.text.trim() ?? '') : (g.answer ?? '').trim();
     if (!correct) problems.push(`${id}: the correct answer is missing`);
