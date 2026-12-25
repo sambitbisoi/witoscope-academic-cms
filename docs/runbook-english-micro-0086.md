@@ -35,16 +35,17 @@ Provisional new concept IDs (read-only check of real, 26 Dec): NEW-01 GT0003-C04
 
 ### Times (local rehearsal; real goes through the pooler, allow 10–20×)
 
-| Step | Local |
+| Step | Local (rehearsal 4, 26 Dec) |
 |---|---|
 | Backup (pg_dump, ~32 MB) | 3 s |
-| Migration 0086 (guarded) | 13 s; db:verify ~12 s |
-| Catalogue (dry run + run) | ~3 s |
-| Micro-concepts (check + import, one transaction) | ~13 s |
-| 28 packs (gen:import, batches of 10) | ~230 s (≈ 8 s a pack) |
-| Links (6 folders of ≤ 5,000, one transaction each) | see report |
+| Migration 0086 (guarded) | 12 s; db:verify 12–26 s (longer once loaded) |
+| Catalogue (dry run + run) | 2 s |
+| Micro-concepts (6 folders) | 71 s in all (~12 s a folder, most of it the importer's table fingerprint) |
+| 28 packs (gen:import, batches of 10) | 184 s (6–9 s a pack) |
+| Links (11 folders of ≤ 2,500) | ~150 s in all (≤ 14 s a folder) |
+| Whole load, steps 1–6 with db:verify after each | 526 s ≈ 9 min |
 
-Lease held on real: roughly 45–90 min (packs dominate). Each pack and each link folder is its own short unit, so a dropped connection loses at most one batch / one folder.
+Lease held on real: roughly 1–2 h at 10–20× (packs and link folders dominate). Each pack and each link folder is its own short unit, so a dropped connection loses at most one batch / one folder.
 
 ## Rules
 
