@@ -106,5 +106,17 @@ Each decision says whether it was **given** (in the brief), **found** (in the co
 - D28 (guessed) A question that fails the blind re-solve after its fix is dropped (the run's R2-23): 2 dropped.
 - D29 (guessed) 33 samples the first solver passed had the same clipped stem as flagged ones ("Choose punctuation."); reworded and re-solved too.
 - D30 (found) 30 samples have options that differ only in capital letters. The run's validator refused these; the brief asks for "distinct by exact text"
-  and 0086 allows them, so they stay. IDs: `enrich-samples/caps_only_ids.txt`.
+  and 0086 allows them, so they stay. IDs: `enrich-samples/caps_only_ids.txt`. Settled by D32.
 - D31 (guessed) Drivers were re-set by hand on 16 fixed questions whose text or main trap changed.
+
+## Before the real window: capitals, originality, second rehearsal (26 Dec 2026)
+- D32 (given) A capitals-only sample stays only if capitalisation is the skill its micro-concept tests. Checked one by one against the 30 micro-concept
+  statements: all 30 are about capitals (or about when *not* to use one: seasons, directions, job words, "my mum", "she said"), so all 30 stay,
+  unchanged; nothing was rewritten, re-solved or dropped. No other question of the load has options that differ only in capitals.
+  List with reasons: `enrich-samples/caps_only_result.csv`.
+- D33 (found) English originality was already loaded as "not applicable": `gen:import` calls `cms_originality_not_applicable` (0063) for every English
+  pack. `not_checked` in the pack files is only the format's value (it has no "not applicable"). The samples report of 26 Dec said they load as
+  "not checked"; that was wrong. Added: a `db:verify` check that no question of a finished English run waits for originality, and a line in the build report.
+- D34 (guessed) The new `db:verify` check leaves out hand-added English questions: they do wait for a check by design (0056, 0063).
+- D35 (found) Rehearsal 5 uses `real-cms-2026-12-26-davc12-base.dump` (26 Dec, 09:28), the newest real backup. Real has had a DAV Math load since; its
+  English counts are the same (read-only check, 26 Dec 17:04). The rehearsal scripts and logs are in `~/WitoScope/english-load-2026-12-26/rehearsal/`.

@@ -1,7 +1,7 @@
 # Runbook: English micro-concepts + passage support (0086) and the English load, on real
 
 Branch `english-micro-0086` (worktree `~/WitoScope/witoscope-cms-english-micro`). Written 26 Dec 2026. **Nothing in this file has been run on real.**
-Every step was rehearsed on local copies of the latest real backup (`real-cms-2026-12-25-before-mc15-c5-reimport.dump`, real at 0085). Results are under each step and in the table below. Decisions: `docs/decisions.md` (D1–D22). Issues: `docs/issues.md`.
+Every step was rehearsed on local copies of the latest real backup (last: rehearsal 5, `real-cms-2026-12-26-davc12-base.dump`, real at 0085, with the final load files). Results are under each step and in the table below. Decisions: `docs/decisions.md` (D1–D35). Issues: `docs/issues.md`.
 
 ## What changes on real
 
@@ -29,21 +29,22 @@ Every step was rehearsed on local copies of the latest real backup (`real-cms-20
 | Micro-concepts (all subjects) | 310 | 1,346 (MCR-0311 … MCR-1346) |
 | Question ↔ micro-concept links | 1,483 (Math) | 27,785 (+26,302 English: primary 25,026 · secondary 1,153 · additional 123) |
 | Topic–class links added | — | 8 (GT0003 +1 · GT0144 +2, +4 · GT0155 +1, +2 · GT0177 +6 · GT0164 +3, +4) |
-| Generation runs | — | 28 (one per pack; local codes were GR0282 … GR0309) |
+| Generation runs | — | 28 (one per pack; local codes were GR0282 … GR0309; real has used GR0282–0287 since, so real codes start later) |
 
 Provisional new concept IDs (read-only check of real, 26 Dec): NEW-01 GT0003-C04 · NEW-02 GT0144-C05 · NEW-03 GT0144-C06 · NEW-04 GT0145-C04 · NEW-05 GT0145-C05 · NEW-06 GT0155-C02 · NEW-07 GT0057-C07 · NEW-08 GT0053-C04 · NEW-09 GT0070-C04 · NEW-10 GT0023-C05 · NEW-11 GT0023-C06 · NEW-12 GT0177-C08 · NEW-13 GT0009-C07 · NEW-14 GT0155-C03 · NEW-15 GT0147-C03 · NEW-16 GT0164-C04. The real ones are whatever step 3 writes to `concept-map-real.csv`.
 
 ### Times (local rehearsal; real goes through the pooler, allow 10–20×)
 
-| Step | Local (rehearsal 4, 26 Dec) |
-|---|---|
-| Backup (pg_dump, ~32 MB) | 3 s |
-| Migration 0086 (guarded) | 12 s; db:verify 12–26 s (longer once loaded) |
-| Catalogue (dry run + run) | 2 s |
-| Micro-concepts (6 folders) | 71 s in all (~12 s a folder, most of it the importer's table fingerprint) |
-| 28 packs (gen:import, batches of 10) | 184 s (6–9 s a pack) |
-| Links (11 folders of ≤ 2,500) | ~150 s in all (≤ 14 s a folder) |
-| Whole load, steps 1–6 with db:verify after each | 526 s ≈ 9 min |
+| Step | Rehearsal 4 (quiet machine) | Rehearsal 5 (final files; busy machine) |
+|---|---|---|
+| Backup (pg_dump, ~32 MB) | 3 s | 6 s |
+| Migration 0086 (guarded) | 12 s | 46 s |
+| Catalogue (dry run + run) | 2 s | 10 s |
+| Micro-concepts (6 folders) | 71 s | 92 s |
+| 28 packs (gen:import, batches of 10) | 184 s (6–9 s a pack) | ~9 min (7–35 s a pack) |
+| Links (11 folders of ≤ 2,500) | ~150 s | ~7.5 min (25–58 s a folder) |
+| db:verify, each time | 12–26 s | 14–84 s |
+| Whole load, steps 1–6 with db:verify after each | 526 s ≈ 9 min | 1,389 s ≈ 23 min |
 
 Lease held on real: roughly 1–2 h at 10–20× (packs and link folders dominate). Each pack and each link folder is its own short unit, so a dropped connection loses at most one batch / one folder.
 
@@ -52,7 +53,7 @@ Lease held on real: roughly 1–2 h at 10–20× (packs and link folders dominat
 - Nothing runs while a Science import holds the work lease. **GO** needs Sambit's explicit go.
 - Keys never appear in the terminal; commands read them from the git-ignored env files in the main checkout.
 - Run from the worktree, branch `english-micro-0086`, clean tree. Never switch or edit the main checkout.
-- No book text: the load files hold only our own questions, names and micro-concept statements; English originality is "not applicable" (no source text) and is recorded by gen:import.
+- No book text: the load files hold only our own questions, names and micro-concept statements; English originality is "not applicable" (no source text): `gen:import` records it for every question of an English pack, run questions and samples alike (0063). The pack files say `not_checked` because the pack format has no other value; that is expected.
 - Never pipe a writing script into `head` / `tail` (it can die before releasing the lease). Redirect to a file.
 
 ```sh
@@ -134,11 +135,17 @@ Expected: 6 folders of at most 200 micro-concepts (1,036 in all, MCR numbers con
 ```sh
 for p in $L/staged-real/packs/EN-MICRO-P*.json; do
   $R scripts/gen-import.ts --pack $p --mode steady --confirm-real > /tmp/en-p-$(basename $p .json).txt 2>&1
-  echo "$(basename $p): $(grep -E 'questions .* imported|failed|Refused' /tmp/en-p-$(basename $p .json).txt | tr '\n' ' ')"
+  echo "$(basename $p): $(grep -E 'questions .* imported|originality:|failed|Refused' /tmp/en-p-$(basename $p .json).txt | tr '\n' ' ')"
 done
 $R scripts/db-verify.ts > /tmp/en-verify-5.txt 2>&1; tail -2 /tmp/en-verify-5.txt
 ```
-Expected per pack: `questions 500 imported` (P28: 245), `run status imported`. A first real pack may be run with `--dry-run` instead of `--confirm-real` to time it.
+Expected per pack: `questions 500 imported` (P28: 243), `originality: 500 recorded as not applicable` (P28: 243), `run status imported`. A first real pack may be run with `--dry-run` instead of `--confirm-real` to time it.
+
+**Originality check** (after the last pack; also a line of db:verify, "English originality (0063)"):
+```sh
+rsql -t -c "select coalesce((select c.result from cms.cms_originality_checks c where c.version_id = v.version_id order by c.check_id desc limit 1), 'none') as originality, v.originality_pending, count(*) from cms.cms_generation_runs g join cms.cms_generation_items i using (run_id) join cms.cms_questions q on q.question_id = i.question_id join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version where g.source_run like 'EN-MICRO-P%' group by 1, 2"
+```
+Expected: one line, `not_applicable|f|13743`. Questions still pending = a pack stopped before its last step: run that pack again (it marks them), or `$R scripts/originality-na.ts --run <GRxxxx> --confirm-real`.
 
 **Resume a stopped pack import.** Run the same command again for the pack that stopped and the ones after it. Imported items with the same content come back "unchanged"; the open batch is imported again. An item reported "changed" (exit 1) means the pack file differs from what was imported: STOP and compare (never edit a pack between attempts). To see where it stands:
 ```sh
@@ -172,4 +179,4 @@ The branch is pushed and the PR is open as a preview. Merging is the production 
 | 3 catalogue | `$R scripts/english-micro-concepts.ts --rollback --confirm-real` | restores the 2 concepts and 5 questions, GQ001610's tag, the topic links as before; retires the 16 new concepts (refused while open questions use them: undo 5 first) |
 | 2 migration | `docker exec -i $C psql "<cms_owner url>" -f - < scripts/sql/rollback-0086.sql` | only before step 4 (refuses once any English micro-concept exists); back to the 0085 schema exactly |
 
-Rehearsed: rollback-0086 on a migrated copy gave the 0085 schema byte for byte (pg_dump --schema-only) and refused on a loaded copy; `english:concepts --rollback` gave back every fingerprint exactly; the link/micro rollback and gen:rollback results are in the build report.
+Rehearsed: rollback-0086 on a migrated copy gave the 0085 schema byte for byte (pg_dump --schema-only) and refused on a loaded copy; `english:concepts --rollback` gave back every fingerprint exactly; in rehearsal 5 the full reverse rollback (links, 28 packs, micro-concepts, catalogue) gave back the live counts and all 15 fingerprints. Scripts and logs: `~/WitoScope/english-load-2026-12-26/rehearsal/`.

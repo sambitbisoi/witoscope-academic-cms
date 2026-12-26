@@ -460,6 +460,18 @@ try {
       `${e86!.bad_links} English questions off the link rule, ${e86!.cross_subject} cross-subject links, ${e86!.bad_types} wrong types, ${e86!.english_levels} non-Math class levels, ${e86!.bad_positions} positions off`);
   }
 
+  // English originality (0063, Sambit 30 Nov 2026): no source text, so gen:import records "not applicable" for every English question it
+  // imports. A question of a finished English run that still waits for the check could never be approved. Hand-added ones do wait (not here).
+  if ((await sql`select to_regprocedure('cms.cms_originality_not_applicable(jsonb)') as f`)[0]!.f !== null) {
+    const [na] = await sql`select count(distinct q.question_id)::int as n, count(distinct q.question_id) filter (where v.originality_pending)::int as pending
+        from cms.cms_generation_items gi join cms.cms_generation_runs g on g.run_id = gi.run_id
+        join cms.cms_questions q on q.question_id = gi.question_id
+        join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
+       where g.subject = 'grammar' and g.status = 'imported' and gi.status = 'imported' and q.subject = 'grammar' and q.retired_at is null`;
+    check('English originality (0063): no question of a finished English run waits for an originality check (it would block approval)',
+      na!.pending === 0, `${na!.pending} of ${na!.n} pending${na!.pending ? ' (npm run originality:na)' : ''}`);
+  }
+
   // Question → micro-concept mapping (0081, Sambit 20 Dec 2026)
   const [has81] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_question_mapping_links'`;
   if (has81!.n) {

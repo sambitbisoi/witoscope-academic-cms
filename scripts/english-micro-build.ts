@@ -218,6 +218,8 @@ const report = [`# English micro-concepts load files (${counts.built_at.slice(0,
   '| What | Count |', '|---|---|',
   ...Object.entries(counts).filter(([, v]) => typeof v === 'number').map(([k, v]) => `| ${k} | ${(v as number).toLocaleString('en')} |`),
   `| micro by type | ${JSON.stringify(counts.micro_by_type)} |`, `| micro by source | ${JSON.stringify(counts.micro_by_source)} |`, `| links by role | ${JSON.stringify(counts.links_by_role)} |`,
+  '', 'Originality: "not applicable (no source text)" for every English question, run questions and samples alike. The pack format has no such value, so the files say',
+  '`not_checked`; `gen:import` records "not applicable" for the whole pack in the same run (0063), and `db:verify` fails if one is left waiting.',
   '', '## Checks', '', '| | Check | Result |', '|---|---|---|', ...checks.map((c) => `| ${c.ok ? '✓' : '✗'} | ${c.check} | ${c.result.replace(/\|/g, '/')} |`),
   '', `## Topic–class links the new concepts need (${topicLinks.length})`, '', ...topicLinks.map((t) => `- ${t.topic_id} + class ${t.class} (for ${t.for})`),
   '', `## Problems (${problems.length})`, '', ...problems.slice(0, 200).map((p) => `- ${p}`)].join('\n') + '\n';
