@@ -1,6 +1,9 @@
 // npm run import:micro-concepts — the add-only import of a micro-concept set (build step 3, Sambit 16 Dec 2026; scripts/lib/micro-concepts.ts).
 //   npx tsx [--env-file=.env.real] scripts/import-micro-concepts.ts [--dir <folder>] (--check | --dry-run [--with-migration <0070 file>] | --confirm-real)
-//        [--id-map <csv>] [--report <json>] [--expect none] [--what "<audit reason>"]
+//        [--id-map <csv>] [--report <json>] [--expect none] [--what "<audit reason>"] [--subject math|grammar]
+//   --subject grammar  English (0086): concepts and questions must be English (GQ…); types base_skill / rule / exception / usage /
+//                      misconception; roles primary / secondary / additional (1 primary, at most 1 secondary); confidence also low.
+//                      Needs --dir and --expect none (the Fractions pilot counts are Math).
 //   --check            read-only: the file checks and the checks against the CMS; prints the table; writes nothing
 //   --dry-run          everything in ONE transaction that is rolled back (cms.dry_run on: the mint records nothing).
 //                      --with-migration applies the given migration file inside that transaction first (when the statement column is missing)
@@ -14,10 +17,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { assertCmsOwner, connect, freshConnections, type Lease, takeLease, targetUrl } from './lib/db.ts';
 import { diffFingerprints, fingerprint, maxId } from './lib/fingerprint.ts';
-import { checkAgainstDb, distribution, FILES, type ImportResult, parseInputs, PILOT_EXPECT, writeImport } from './lib/micro-concepts.ts';
+import { checkAgainstDb, distribution, FILES, type ImportResult, parseInputs, PILOT_EXPECT, type Subject, SUBJECTS, writeImport } from './lib/micro-concepts.ts';
 
 const args = process.argv.slice(2);
 const opt = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] ?? null : null);
+const subject = (opt('--subject') ?? 'math') as Subject;
+if (!SUBJECTS.includes(subject)) { console.error(`--subject is ${SUBJECTS.join(' or ')}`); process.exit(1); }
+if (subject !== 'math' && (!opt('--dir') || opt('--expect') !== 'none')) { console.error('--subject grammar needs --dir <folder> and --expect none.'); process.exit(1); }
 const dir = opt('--dir') ?? join(homedir(), 'WitoScope/ContentResearch/Math/micro-concepts');
 const check = args.includes('--check'), dryRun = args.includes('--dry-run'), confirmReal = args.includes('--confirm-real');
 const withMigration = opt('--with-migration');
@@ -31,15 +37,15 @@ const idMapPath = opt('--id-map') ?? (local ? null : join(dir, 'MCR-ID-MAP.csv')
 const tables = ['cms_micro_concepts', 'cms_question_micro_concepts', 'cms_micro_concept_misconceptions'];
 
 const inp = parseInputs({ micro: readFileSync(join(dir, FILES.micro), 'utf8'), links: readFileSync(join(dir, FILES.links), 'utf8'),
-  catalogue: readFileSync(join(dir, FILES.catalogue), 'utf8') }, opt('--expect') === 'none' ? null : PILOT_EXPECT);
-console.log(`micro-concepts import → ${target} (${check ? 'check only' : dryRun ? 'DRY RUN, rolled back' : 'WRITE'}) from ${dir}`);
+  catalogue: readFileSync(join(dir, FILES.catalogue), 'utf8') }, opt('--expect') === 'none' ? null : PILOT_EXPECT, subject);
+console.log(`micro-concepts import (${subject}) → ${target} (${check ? 'check only' : dryRun ? 'DRY RUN, rolled back' : 'WRITE'}) from ${dir}`);
 console.log(`columns: ${FILES.catalogue}: ${inp.columns.catalogue.join(', ')}`);
 console.log(`files: ${inp.micro.length} micro-concepts (${inp.micro.filter((r) => r.type === 'base_skill').length} base skills), ${new Set(inp.micro.map((r) => r.concept_id)).size} concepts, `
   + `${inp.links.length} question links (${inp.links.filter((l) => l.role === 'primary').length} primary), ${inp.catalogueRows} catalogue rows → ${inp.catLinks.length} misconception links`);
 for (const w of inp.warnings) console.log(`  warning: ${w}`);
 if (inp.stops.length) { console.log(`STOP: the files fail ${inp.stops.length} check(s):`); for (const s of inp.stops) console.log(`  ✗ ${s}`); process.exit(2); }
 
-const report: Record<string, unknown> = { target, mode: check ? 'check' : dryRun ? 'dry_run' : 'write', dir, files: inp.hashes, at: new Date().toISOString() };
+const report: Record<string, unknown> = { subject, target, mode: check ? 'check' : dryRun ? 'dry_run' : 'write', dir, files: inp.hashes, at: new Date().toISOString() };
 const saveReport = () => { const p = opt('--report'); if (p) writeFileSync(p, JSON.stringify(report, null, 1)); };
 class Rollback extends Error { constructor(public r: unknown) { super('rolled back'); } }
 const sql = connect();
@@ -52,7 +58,8 @@ try {
   console.log('\ncheck | result'); for (const t of db.table) console.log(`${t.ok ? '✓' : '✗'} ${t.check} | ${t.result}`);
   for (const w of db.warnings) console.log(`  warning: ${w}`);
   console.log(`cross-concept primary links (primary micro-concept not of the question's main concept; warning only): ${db.crossConcept.length}, of which ${db.crossConcept.filter((c) => c.outside_all).length} outside all its concepts`);
-  for (const c of db.crossConcept) console.log(`  ${c.question_id} → ${c.local_ref} (concept ${c.micro_concept_concept}; main ${c.main_concepts.join(', ') || 'none'}; all ${c.question_concepts.join(', ')})${c.outside_all ? ' [outside all]' : ''}`);
+  if (db.crossConcept.length > 40) console.log(`  (first 40 of ${db.crossConcept.length}; all in --report)`);
+  for (const c of db.crossConcept.slice(0, 40)) console.log(`  ${c.question_id} → ${c.local_ref} (concept ${c.micro_concept_concept}; main ${c.main_concepts.join(', ') || 'none'}; all ${c.question_concepts.join(', ')})${c.outside_all ? ' [outside all]' : ''}`);
   const dist = distribution(inp);
   const zp = dist.zeroPrimary;
   console.log(`zero PRIMARY questions: ${zp.length} (${zp.filter((z) => z.type === 'base_skill').length} base skills, ${zp.filter((z) => z.type !== 'base_skill').length} others)`);
@@ -83,7 +90,7 @@ try {
           (select count(*)::int from cms.cms_question_micro_concepts) links, (select count(*)::int from cms.cms_question_micro_concepts where reviewed) reviewed,
           (select count(*)::int from cms.cms_micro_concept_misconceptions) cat_links`;
         const samples = await tx`select micro_id, local_ref, type, statement from cms.cms_micro_concepts where local_ref = any(${
-          ['misconception', 'hidden_rule', 'question_pattern', 'shortcut', 'base_skill'].map((t) => inp.micro.find((m) => m.type === t)?.local_ref).filter(Boolean) as string[]}) order by micro_id`;
+          ['misconception', 'hidden_rule', 'question_pattern', 'shortcut', 'base_skill', 'rule', 'exception', 'usage'].map((t) => inp.micro.find((m) => m.type === t)?.local_ref).filter(Boolean) as string[]}) order by micro_id`;
         const out = { ...r, counts: c, samples, changed, migrated };
         if (dryRun || changed.length) throw new Rollback(out);
         return out;

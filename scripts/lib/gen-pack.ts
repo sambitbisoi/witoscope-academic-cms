@@ -57,7 +57,9 @@ export interface EnglishPackQuestion {
   twin_group?: string | null; extra_of?: string | null; clone_key?: string | null;
   /** Passage model (0066): a passage's local_id in this pack, or an existing PSG-…; then item type IT12 and a comprehension level */
   passage?: string | null; comprehension_level?: 'literal' | 'inferential' | 'evaluative' | null;
-  /** never in an English pack (no figures yet); here so the shared code can read it */ figure?: undefined; figure_brief?: undefined;
+  /** 0086: the structured picture brief (shared/image-brief.ts); needs figure_needed; gen:import attaches it (cms_gen_set_briefs) */
+  figure_brief?: ImageBrief | null;
+  /** never in an English pack (no drawn figure files); here so the shared code can read it */ figure?: undefined;
   passed: boolean; warnings?: { kind: string; reason: string }[]; warning_reason?: string | null; checks?: Record<string, unknown>;
   originality: 'not_checked' | PackOriginalityResult; review?: { decision?: Decision; comment?: string | null } | null;
 }
@@ -77,6 +79,8 @@ export interface PassageOriginality { result: 'clear' | 'flagged' | 'near_copy' 
   closest_ref?: string | null; checked?: string[]; missing?: string[]; tool: string; thresholds?: Record<string, unknown>; checked_at?: string | null }
 export interface PackPassage {
   local_id: string; class: number; locale?: 'IN' | 'US'; passage_type: string; title: string; text: string;
+  /** 0086: the other classes the passage serves; each class has its own questions (a question's level is one of the passage's classes) */
+  extra_classes?: number[];
   data_blocks?: { kind: string; title?: string | null; columns: string[]; rows: unknown[][]; unit?: string | null; caption?: string | null }[];
   reading_level: number; setting?: { setting_id: string } | { new: string } | null; topic_note?: string | null; familiarity: string;
   picture_needed?: boolean; figure_brief?: Record<string, unknown> | null; author_notes?: string | null;
@@ -244,6 +248,9 @@ export function passageProblems(p: Pack): string[] {
     if (p.run.route === 'B' && x.originality === 'not_checked') out.push(`passage ${x.local_id}: route B checks passage originality on the Mac before the import (npm run check:originality -- --passage-pack)`);
     if (x.setting && 'new' in x.setting && !(p.catalogue_new?.settings ?? []).some((s) => s.local_id === (x.setting as { new: string }).new)) out.push(`passage ${x.local_id}: new setting "${x.setting.new}" is not in catalogue_new.settings`);
     if (!p.questions.some((q) => (q as EnglishPackQuestion).passage === x.local_id)) out.push(`passage ${x.local_id}: no question uses it`);
+    const extra = x.extra_classes ?? [];
+    if (extra.includes(x.class)) out.push(`passage ${x.local_id}: extra_classes repeats its own class ${x.class}`);
+    if (new Set(extra).size !== extra.length) out.push(`passage ${x.local_id}: a class is listed twice in extra_classes`);
   }
   for (const q of p.questions) {
     if (q.subject !== 'grammar') continue;
@@ -252,12 +259,18 @@ export function passageProblems(p: Pack): string[] {
     if (!e.passage) continue;
     const x = byId.get(e.passage);
     if (!x && !PASSAGE_ID.test(e.passage)) out.push(`${at}: passage "${e.passage}" is not a passage of this pack or a PSG-… ID`);
-    if (x && e.class !== x.class) out.push(`${at}: Class ${e.class}, but its passage ${x.local_id} is Class ${x.class}`);
-    if (x && (e.level ?? e.class) !== x.class) out.push(`${at}: level ${e.level}, but a passage question's level is its passage's class (${x.class})`);
+    // 0086: a passage may serve more classes; the question's class (its level) picks its class's set
+    const classes = x ? passageClasses(x) : [];
+    if (x && !classes.includes(e.class)) out.push(`${at}: Class ${e.class}, but its passage ${x.local_id} is ${classes.length > 1 ? 'for ' : ''}Class ${classes.join(', ')}`);
+    if (x && !classes.includes(e.level ?? e.class)) out.push(classes.length > 1 ? `${at}: level ${e.level}, but a passage question's level is one of its passage's classes (${classes.join(', ')})`
+      : `${at}: level ${e.level}, but a passage question's level is its passage's class (${x.class})`);
     if (x && e.drivers?.reading != null && e.drivers.reading < x.reading_level) out.push(`${at}: Reading ${e.drivers.reading} is below its passage's reading level ${x.reading_level}`);
   }
   return out;
 }
+
+/** 0086: every class a passage serves: its own class first, then its extra classes in order. */
+export const passageClasses = (x: Pick<PackPassage, 'class' | 'extra_classes'>) => [x.class, ...[...new Set(x.extra_classes ?? [])].filter((c) => c !== x.class).sort((a, b) => a - b)];
 
 /** English E5: cross-field problems of one English question (the schema already checked the shape). */
 export function englishProblems(q: EnglishPackQuestion, newSettings: Set<string> = new Set()): string[] {
@@ -267,6 +280,8 @@ export function englishProblems(q: EnglishPackQuestion, newSettings: Set<string>
   if (optionFormat) {
     const need = q.format === 'MCQ-4' ? 4 : q.format === 'MCQ-3' ? 3 : 2;
     if (opts.length !== need) out.push(`${at}: ${q.format} needs ${need} options, it has ${opts.length}`);
+    // 0086: English options are compared by their exact text (case and punctuation count), as the database does
+    if (new Set(opts.map((o) => o.trim())).size !== opts.length) out.push(`${at}: two options are the same`);
     if (!q.answer || 'ABCD'.indexOf(q.answer) >= opts.length) out.push(`${at}: answer ${q.answer ?? '(none)'} is not one of its options`);
     if (q.correct) out.push(`${at}: an option format takes "answer" (A–D), not "correct"`);
     if (q.wrong_answers?.length) out.push(`${at}: an option format tags its options (wrong_option_tags), not wrong_answers`);
@@ -295,6 +310,12 @@ export function englishProblems(q: EnglishPackQuestion, newSettings: Set<string>
     if (t.tag === 'concept_error' && t.target_concept_id && !tested.has(t.target_concept_id)) out.push(`${at}: ${where} concept error names ${t.target_concept_id}, not a tested concept`);
   }
   if (q.setting && 'new' in q.setting && !newSettings.has(q.setting.new)) out.push(`${at}: new setting "${q.setting.new}" is not in catalogue_new.settings`);
+  // 0086: picture questions: the brief's shape, and a brief means the picture is needed (it imports as Image needed)
+  if (q.figure_brief) {
+    const bp = briefProblem(q.figure_brief);
+    if (bp) out.push(`${at}: figure_brief: ${bp}`);
+    if (!q.figure_needed) out.push(`${at}: a figure_brief needs figure_needed: true`);
+  }
   return out;
 }
 
@@ -371,6 +392,8 @@ export function planItems(pack: Pack, mode: Mode, review: ReviewDecisions | null
 // ---------------------------------------------------------------- passage sets (0066)
 export interface PassageSet {
   key: string; passage: PackPassage | null; passage_id: string | null; hash: string; cls: number; min: number;
+  /** 0086: a new passage's minimum per class it serves (passage_question_counts); sent as min_by_class */
+  minByClass: Record<number, number>;
   questions: Planned[]; dropped: Planned[]; drop: { reason: string } | null; review: { decision?: Decision; comment?: string | null } | null; warnings: string[];
 }
 /** The passage sets of a pack: each passage with its questions. A passage dropped (near-copy, review, failed checks, pilot not
@@ -399,6 +422,15 @@ export function planPassageSets(pack: Pack, planned: Planned[], mode: Mode, revi
     const min = x ? range?.[0] ?? 1 : 0;
     const live = qs.filter((pl) => !pl.drop);
     if (!drop && x && live.length < min) drop = `${live.length} question${live.length === 1 ? '' : 's'} left; Class ${cls} needs at least ${min}`;
+    // 0086: a passage serving several classes needs each class's minimum (a question's class = its level)
+    const minByClass: Record<number, number> = {};
+    if (x && x.extra_classes?.length) {
+      for (const c of passageClasses(x)) {
+        minByClass[c] = questionRange(settings.passage_question_counts, locale, c)?.[0] ?? 1;
+        const n = live.filter((pl) => ((pl.q as EnglishPackQuestion).level ?? pl.q.class) === c).length;
+        if (!drop && n < minByClass[c]!) drop = `${n} question${n === 1 ? '' : 's'} left for Class ${c}; it needs at least ${minByClass[c]}`;
+      }
+    }
     const dropQ = (pl: Planned): Planned => pl.drop ? pl : { ...pl, drop: { status, reason: `passage set ${key} dropped: ${drop}` } };
     const questions = drop ? [] : live;
     const dropped = drop ? qs.map(dropQ) : qs.filter((pl) => pl.drop);
@@ -410,7 +442,7 @@ export function planPassageSets(pack: Pack, planned: Planned[], mode: Mode, revi
       if (x.originality !== 'not_checked' && x.originality.result === 'flagged') warnings.push(`originality flagged (longest run ${x.originality.longest_run}, closest ${x.originality.closest_ref ?? '?'})`);
     }
     if (!drop) warnings.push(...mixWarnings(questions.map((pl) => ({ comprehension_level: (pl.q as EnglishPackQuestion).comprehension_level, topic_id: pl.q.topic_id })), x ? range : null, settings.passage_mix_topics));
-    out.push({ key, passage: x, passage_id: x ? null : key, hash: x ? passageHash(x) : sha256(key), cls, min, questions, dropped, drop: drop ? { reason: drop } : null, review: rv, warnings });
+    out.push({ key, passage: x, passage_id: x ? null : key, hash: x ? passageHash(x) : sha256(key), cls, min, minByClass, questions, dropped, drop: drop ? { reason: drop } : null, review: rv, warnings });
   }
   return out;
 }
@@ -582,7 +614,7 @@ export async function runPackImport(o: ImportOptions): Promise<ImportResult> {
         };
         const payload = { run_code: run.run_code, import_id: run.import_id, batch_no: batchNo, set: {
           local_id: st.key, content_hash: st.hash, ...(st.passage ? { passage: dbPassage(st.passage) } : { passage_id: st.passage_id }),
-          min_questions: st.min, warnings: st.warnings.map((w) => ({ kind: 'passage', reason: w })), review: st.review, ...(st.drop ? { drop: st.drop } : {}),
+          min_questions: st.min, ...(Object.keys(st.minByClass).length ? { min_by_class: st.minByClass } : {}), warnings: st.warnings.map((w) => ({ kind: 'passage', reason: w })), review: st.review, ...(st.drop ? { drop: st.drop } : {}),
           questions: st.questions.map(qItem),
           dropped: st.dropped.map((pl) => ({ local_id: pl.q.local_id, content_hash: pl.hash, drop: pl.drop, item: { warnings: pl.q.warnings ?? [], warning_reason: pl.q.warning_reason ?? null, checks: pl.q.checks ?? {}, review: pl.q.review ?? null } })) } };
         const [r] = await unit(`passage ${st.key}`, (sql) => sql<{ r: { local_id: string; status: string; passage_id?: string; created?: boolean; error?: string; reason?: string; questions: ItemResult[] } }[]>`

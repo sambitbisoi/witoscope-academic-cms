@@ -350,10 +350,11 @@ describe('re-created bodies (0065)', () => {
          + readFileSync(join(MIGRATIONS, '0060_english_gold_ids.sql'), 'utf8') : '');
     for (const [file, name] of REDERIVED) expect(new RegExp(`create (or replace )?(function|view) cms\\.${name}\\b`).test(later(file)), name).toBe(false);
   });
-  it('the live functions equal the 0065 text (as applied)', async () => {
+  it('the live functions equal the 0065 text (as applied; 0086 re-creates cms_save_english_question)', async () => {
     for (const [, name] of REDERIVED.filter(([, n]) => n !== 'cms_english_derived')) {
       const [r] = await su`select prosrc from pg_proc where proname = ${name} and pronamespace = 'cms'::regnamespace`;
-      const body = /\bas \$\$([^]*?)\n\$\$;/.exec(objectText('0065_passage_questions.sql', name))![1]!;
+      const from = name === 'cms_save_english_question' ? '0086_english_micro_concepts.sql' : '0065_passage_questions.sql';
+      const body = /\bas \$\$([^]*?)\n\$\$;/.exec(objectText(from, name))![1]!;
       expect(r!.prosrc.trim(), name).toBe(body.trim());
     }
   });

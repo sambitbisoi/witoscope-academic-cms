@@ -1224,6 +1224,85 @@
             "null"
           ]
         },
+        "figure_brief": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "shown"
+          ],
+          "description": "0086: the structured picture brief of an English picture question (needs figure_needed: true); it imports as Image needed and gen:import attaches the brief through cms_gen_set_briefs. Labels A-D mark option pictures as panels (row4 / grid2x2).",
+          "properties": {
+            "shown": {
+              "type": "string",
+              "minLength": 1
+            },
+            "style": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "must_not_show": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layout": {
+              "enum": [
+                "row4",
+                "grid2x2",
+                "single",
+                null
+              ]
+            },
+            "labels": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "label",
+                  "points_to"
+                ],
+                "properties": {
+                  "label": {
+                    "enum": [
+                      "A",
+                      "B",
+                      "C",
+                      "D"
+                    ]
+                  },
+                  "points_to": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "x": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
         "author_notes": {
           "type": [
             "string",
@@ -2183,6 +2262,16 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 6
+        },
+        "extra_classes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6
+          },
+          "uniqueItems": true,
+          "description": "0086: the other classes this passage serves (not its own class). Each class has its own questions: a question's class (its level) must be the passage's class or one of these."
         },
         "locale": {
           "enum": [
