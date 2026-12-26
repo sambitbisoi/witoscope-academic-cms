@@ -1,6 +1,6 @@
 // English micro-concepts load: the converter's rules (scripts/lib/english-micro-load.ts), on small made-up inputs.
 import { describe, expect, it } from 'vitest';
-import { buildLinks, buildMicro, draftNewConcepts, packParts, refConcept, runQuestionToPack, sampleItemType, swapId, swapPackQuestion, toCsv,
+import { applyEnrichedSamples, buildLinks, buildMicro, draftNewConcepts, enrichedSampleToPack, packParts, refConcept, runQuestionToPack, sampleItemType, swapId, swapPackQuestion, toCsv,
   type MasterConcept, type QuestionNote, type RunInput, type RunQuestion } from '../scripts/lib/english-micro-load.ts';
 import { packProblems } from '../scripts/lib/gen-pack.ts';
 
@@ -119,5 +119,27 @@ describe('workbook samples (D23)', () => {
     expect(sampleItemType(sample('GT0001-C01-M02'), r).item_type).toBe('IT5');
     expect(sampleItemType(sample('GT0001-C01-M09'), r)).toEqual({ item_type: 'IT3', from: 'the run questions of GT0001-C01' });
     expect(sampleItemType(sample('GT0002-C01-M01'), r).item_type).toBe('IT1');
+  });
+});
+
+describe('enriched workbook samples (26 Dec 2026)', () => {
+  const sample = (ref: string) => ({ question_id: `WS-${ref}`, format: 'MCQ-4', stem: 's', options: [], answer: 'A', solution: 'x', question_level: 2, level: 3,
+    concepts: [{ concept_id: refConcept(ref), involvement: 1 }], preset_primary: ref });
+  const m = (ref: string) => ({ question_id: `WS-${ref}`, micro_local_ref: ref, role: 'primary', confidence: 'high', source: 'workbook sample', flag: '' });
+  const [a, b] = ['GT0001-C01-M01', 'GT0001-C01-M02'] as const;
+  const base = run({ samples: [sample(a), sample(b)], mappings: [m(a), m(b)] });
+  const e = (ref: string, x = {}) => ({ ...q(`WS-${ref}`, 'GT0001-C01'), source: 'workbook sample', micro_concepts: { primary: ref, secondary: null as string | null, additional: [] as string[] }, ...x });
+  it('adds links and flags, drops dropped ones with their links, converts like a run question', () => {
+    const out = applyEnrichedSamples(base, [e(a, { micro_concepts: { primary: a, secondary: b, additional: [] }, review: [{ flag: 'LEVEL_REVIEW', value: 'L2->L4', detail: 'd' }] }), { ...e(b), status: 'dropped' as const, drop_reason: 'two answers' }]);
+    expect(out.problems).toEqual([]);
+    expect(buildLinks(out.run).links.map((l) => [l.question_id, l.local_ref, l.role, l.is_sample])).toEqual([[`WS-${a}`, a, 'primary', true], [`WS-${a}`, b, 'secondary', false]]);
+    const notes: QuestionNote[] = [], p = enrichedSampleToPack(out.live.get(`WS-${a}`)!, out.run.flags, notes);
+    expect(p).toMatchObject({ item_type: 'IT1', duration_s: 30, drivers: { reading: 1, inhibition: 1 }, warnings: [{ kind: 'level_review' }] });
+    expect(p.author_notes).toMatch(/^Workbook sample MCQ/);
+    expect(base.excluded.size).toBe(0);
+  });
+  it('a missing sample, an unknown one and a changed primary are problems', () => {
+    const out = applyEnrichedSamples(base, [e(a, { micro_concepts: { primary: b, secondary: null, additional: [] } }), e('GT0009-C01-M01')]);
+    expect(out.problems).toHaveLength(3);
   });
 });

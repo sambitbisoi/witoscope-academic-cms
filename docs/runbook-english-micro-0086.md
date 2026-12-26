@@ -11,8 +11,8 @@ Every step was rehearsed on local copies of the latest real backup (`real-cms-20
 | 2 | Migration 0086 → db:verify | schema only (new types/role/confidence, English link rule, passage columns, 8 bodies re-created) | **GO 1** |
 | 3 | Catalogue: 16 new concepts, 8 topic–class links, GT0128-C04 + GT0029-C02 retired, GQ002987–91 retired, GQ001610 tag removed | yes (audited) | **GO 2** (data) |
 | 4 | 1,036 English micro-concepts (all Proposed) in 6 folders | yes | (GO 2) |
-| 5 | 13,745 English questions in 28 packs (Needs review; 922 "Image needed" with briefs) | yes | (GO 2) |
-| 6 | 26,272 question ↔ micro-concept links in 11 folders | yes | (GO 2) |
+| 5 | 13,743 English questions in 28 packs (Needs review; 922 "Image needed" with briefs) | yes | (GO 2) |
+| 6 | 26,302 question ↔ micro-concept links in 11 folders | yes | (GO 2) |
 | 7 | Push + PR → **merge** (production deploy: Micro-concepts screen labels) | merge = deploy | **GO 3** |
 
 - **One window or two.** `main`'s db:verify passes on a 0086 database, empty and loaded (checked on the rehearsal copies), and the load runs from this worktree, so the merge (GO 3) need not be in the same window. Science can resume after step 6 without pulling. The old screens show the new types by their raw names (`rule`, `usage`, …) until the merge.
@@ -24,10 +24,10 @@ Every step was rehearsed on local copies of the latest real backup (`real-cms-20
 |---|---|---|
 | Migration | 0085 | 0086 |
 | English concepts active / retired | 654 / 0 | 668 / 2 |
-| English questions (all) / retired | 11,431 / 95 | 25,176 / 100 |
+| English questions (all) / retired | 11,431 / 95 | 25,174 / 100 |
 | English questions "Image needed" | 0 | 922 |
 | Micro-concepts (all subjects) | 310 | 1,346 (MCR-0311 … MCR-1346) |
-| Question ↔ micro-concept links | 1,483 (Math) | 27,755 (+26,272 English: primary 25,028 · secondary 1,121 · additional 123) |
+| Question ↔ micro-concept links | 1,483 (Math) | 27,785 (+26,302 English: primary 25,026 · secondary 1,153 · additional 123) |
 | Topic–class links added | — | 8 (GT0003 +1 · GT0144 +2, +4 · GT0155 +1, +2 · GT0177 +6 · GT0164 +3, +4) |
 | Generation runs | — | 28 (one per pack; local codes were GR0282 … GR0309) |
 
@@ -70,7 +70,7 @@ rsql() { local url; url=$(grep '^CMS_DATABASE_URL=' $E/.env.real.reader | cut -d
 
 1. Rebuild the load files and check them against real, read-only (2–3 s):
    ```sh
-   npx tsx --env-file=$E/.env.real.reader scripts/english-micro-build.ts --check > /tmp/en-build.txt 2>&1; tail -25 /tmp/en-build.txt
+   npx tsx --env-file=$E/.env.real.reader scripts/english-micro-build.ts --samples ~/WitoScope/english-load-2026-12-26/enrich-samples/samples_enriched.jsonl --check > /tmp/en-build.txt 2>&1; tail -25 /tmp/en-build.txt
    ```
    Every line ✓ and "ok"; `$L/report.md` has the counts. Any ✗ → STOP. (It refuses to touch anything; it only writes `$L`.)
 2. Sambit looks at `$L/concepts/new_concepts_review.csv` (16 drafted concepts; NEW-01's misconception item is weak, D15) and `$L/notes/flagged_proposals.csv` (8 Base proposals loaded as Rule, D14). Edits go into the run files, then step 0.1 again.
@@ -154,7 +154,7 @@ for d in $L/staged-real/links-*; do
 done
 $R scripts/db-verify.ts > /tmp/en-verify-6.txt 2>&1; tail -2 /tmp/en-verify-6.txt
 ```
-Expected: 11 folders (links-01 … links-10 about 2,500 links each, a question's links kept together; 26,272 in all), each `other tables changed: none`. A stopped folder is simply run again (it is one transaction: all or nothing; done folders skip everything).
+Expected: 11 folders (links-01 … links-10 about 2,500 links each, a question's links kept together; 26,302 in all), each `other tables changed: none`. A stopped folder is simply run again (it is one transaction: all or nothing; done folders skip everything).
 
 **After step 6:** counts as in the table above; release the lease (`$R scripts/lease.ts release --holder "$HOLDER"`); Science may resume.
 

@@ -252,6 +252,38 @@ export function sampleToPack(s: WorkbookSample, topicId: string, cls: number, fl
   };
 }
 
+/** An enriched workbook sample (26 Dec 2026): the run's question shape, id WS-…; dropped ones carry status + drop_reason.
+ *  review = flags for the pack warnings (LEVEL_REVIEW, FIXED …). */
+export interface EnrichedSample extends RunQuestion { status?: 'dropped'; drop_reason?: string; review?: { flag: string; value: string; detail: string }[] }
+/** Put the enriched samples into the run: dropped ones are excluded (question and links), secondary / additional micro-concept links
+ *  and flags are added. The primary link stays the one of mappings.csv (its own micro-concept). */
+export function applyEnrichedSamples(run: RunInput, rows: EnrichedSample[]): { run: RunInput; live: Map<string, EnrichedSample>; problems: string[] } {
+  const problems: string[] = [];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  if (byId.size !== rows.length) problems.push('enriched samples: an id is listed twice');
+  const wanted = new Map(run.samples.filter((w) => !run.excluded.has(w.question_id)).map((w) => [w.question_id, w]));
+  for (const id of wanted.keys()) if (!byId.has(id)) problems.push(`${id}: workbook sample is not in the enriched file`);
+  for (const id of byId.keys()) if (!wanted.has(id)) problems.push(`${id}: enriched, but not a workbook sample of the load`);
+  const live = new Map<string, EnrichedSample>(), excluded = new Map(run.excluded), mappings = [...run.mappings], flags = [...run.flags];
+  for (const r of rows) {
+    const w = wanted.get(r.id);
+    if (!w) continue;
+    if (r.status === 'dropped') { excluded.set(r.id, `workbook sample dropped: ${r.drop_reason ?? ''}`); continue; }
+    if (r.micro_concepts.primary !== w.preset_primary) problems.push(`${r.id}: primary ${r.micro_concepts.primary} is not its own micro-concept ${w.preset_primary}`);
+    live.set(r.id, r);
+    const link = (ref: string, role: string) => mappings.push({ question_id: r.id, micro_local_ref: ref, role, confidence: '', source: 'workbook sample', flag: '' });
+    if (r.micro_concepts.secondary) link(r.micro_concepts.secondary, 'secondary');
+    for (const a of r.micro_concepts.additional ?? []) link(a, 'additional');
+    for (const f of r.review ?? []) flags.push({ flag: f.flag, id: r.id, concept_id: r.concepts[0]!.concept_id, value: f.value, detail: f.detail });
+  }
+  return { run: { ...run, excluded, mappings, flags }, live, problems };
+}
+/** An enriched sample as a pack question: the same conversion as a run question, with the sample's own author note. */
+export function enrichedSampleToPack(r: EnrichedSample, flags: FlagRow[], notes: QuestionNote[]): EnglishPackQuestion {
+  return { ...runQuestionToPack(r, flags, notes),
+    author_notes: [`Workbook sample MCQ of ${r.micro_concepts.primary} (English Olympiad review workbook, 24 Dec 2026), attributes added 26 Dec 2026, id ${r.id}`, r.format_kind && `format ${r.format_kind}`, r.ux_note].filter(Boolean).join(' · ') };
+}
+
 /** Split into packs of at most `size` questions, keeping each concept's questions together where possible (sorted by id). */
 export function packParts(qs: EnglishPackQuestion[], size: number, runPrefix: string, ruleVersion: string): Pack[] {
   const parts: Pack[] = [];

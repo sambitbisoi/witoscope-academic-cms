@@ -95,3 +95,16 @@ Each decision says whether it was **given** (in the brief), **found** (in the co
   their own micro-concept's or concept's questions (IT1 515, IT3 245, IT11 49, IT10 48, …).
 - D24 (found) db:verify gets one English check (0086): 1 primary / ≤ 1 secondary per English question, no cross-subject link,
   English types only on English concepts, no English class level, passage positions only within the passage's classes.
+
+## Workbook samples enriched (26 Dec 2026, before the real window)
+- D25 (given) The workbook samples get the run's full attribute set (`english:build --samples <samples_enriched.jsonl>`); D12's "attributes
+  pending" and D23's guessed item type no longer apply. Work folder: `~/WitoScope/english-load-2026-12-26/enrich-samples/` (its `before/` holds the
+  previous load files). **The build must be given `--samples`**; without it the old, unenriched samples come back. New counts: 13,743 questions,
+  26,302 links. The rehearsal of 26 Dec used the old counts and was not repeated.
+- D26 (found) No level field has a comment in the database. `level` = class written for (0020, D1/D3), `question_level` = 1–5 (0056).
+- D27 (given) Level rule R2-21 with the workbook level as the base; a rating 2+ away wins and the question carries a `level_review` warning.
+- D28 (guessed) A question that fails the blind re-solve after its fix is dropped (the run's R2-23): 2 dropped.
+- D29 (guessed) 33 samples the first solver passed had the same clipped stem as flagged ones ("Choose punctuation."); reworded and re-solved too.
+- D30 (found) 30 samples have options that differ only in capital letters. The run's validator refused these; the brief asks for "distinct by exact text"
+  and 0086 allows them, so they stay. IDs: `enrich-samples/caps_only_ids.txt`.
+- D31 (guessed) Drivers were re-set by hand on 16 fixed questions whose text or main trap changed.

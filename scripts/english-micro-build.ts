@@ -1,7 +1,8 @@
 // npm run english:build — the English micro-concepts load, step 9 (Mac only; our own content only): the offline English run →
 // load-ready files (scripts/lib/english-micro-load.ts). Writes nothing to any database.
 //   npm run english:build -- --run ~/WitoScope/english-gen-2026-12-25-topup --workbook ~/WitoScope/CMS-reports/english-bank-2026-12-24-Olympiad-review.xlsx
-//        --out ~/WitoScope/english-load-2026-12-26 [--part-size 500] [--run-prefix EN-MICRO] [--check]
+//        --out ~/WitoScope/english-load-2026-12-26 [--part-size 500] [--run-prefix EN-MICRO] [--samples <samples_enriched.jsonl>] [--check]
+//   --samples the 963 workbook samples with the full attribute set (26 Dec 2026); dropped ones leave the load. Without it a sample gets a guessed item type only.
 //   --check   read-only checks against the CMS named by CMS_DATABASE_URL (use .env.real.reader: cms_reader, read-only transaction):
 //             concept names / status, topics and their classes, provisional IDs of the new concepts, existing questions, misconception
 //             items and item types, local refs already loaded, the two concepts to retire.
@@ -14,8 +15,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { assertRole, connect } from './lib/db.ts';
-import { buildLinks, buildMicro, CAT_HEAD, draftNewConcepts, isNewConcept, LINK_HEAD, MICRO_HEAD, packParts, readRun, refConcept, runQuestionToPack, sampleItemType, sampleToPack,
-  swapPackQuestion, toCsv, type QuestionNote, type WorkbookMicroRow } from './lib/english-micro-load.ts';
+import { applyEnrichedSamples, buildLinks, buildMicro, CAT_HEAD, draftNewConcepts, enrichedSampleToPack, isNewConcept, LINK_HEAD, MICRO_HEAD, packParts, readRun, refConcept, runQuestionToPack, sampleItemType, sampleToPack,
+  swapPackQuestion, toCsv, type EnrichedSample, type QuestionNote, type WorkbookMicroRow } from './lib/english-micro-load.ts';
 import { packProblems, type EnglishPackQuestion } from './lib/gen-pack.ts';
 
 const args = process.argv.slice(2);
@@ -29,8 +30,16 @@ const prefix = opt('--run-prefix') ?? 'EN-MICRO';
 const doCheck = args.includes('--check');
 const t0 = Date.now();
 
-const run = readRun(runDir);
+const samplesFile = opt('--samples') ? home(opt('--samples')!) : null;
+let run = readRun(runDir);
 const problems: string[] = [];
+let enriched: Map<string, EnrichedSample> | null = null, samplesDropped = 0;
+if (samplesFile) {
+  const text = readFileSync(samplesFile, 'utf8'), rows = text.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as EnrichedSample);
+  const e = applyEnrichedSamples(run, rows);
+  run = e.run; enriched = e.live; samplesDropped = rows.length - e.live.size; problems.push(...e.problems);
+  run.hashes['samples_enriched.jsonl'] = createHash('sha256').update(text).digest('hex');
+}
 const say = (s: string) => console.log(s);
 say(`english:build ${runDir.replace(homedir(), '~')} → ${out.replace(homedir(), '~')}`);
 say(`run: ${run.concepts.length} concepts (${run.concepts.filter((c) => isNewConcept(c.concept_id)).length} new), ${run.micro.length} micro-concepts, ${run.proposals.length} proposals, `
@@ -84,7 +93,7 @@ if (doCheck) {
                                from unnest(${newTopics}::text[]) t(topic_id)`;
       const gqIds = [...new Set(run.mappings.map((m) => m.question_id).filter((q) => /^GQ\d{6}$/.test(q)))];
       const gq = await tx`select question_id, subject, retired_at is not null as retired from cms.cms_questions where question_id = any(${gqIds})`;
-      const itemIds = [...new Set(run.questions.flatMap((q) => [q.misconception_targeted, ...q.options.map((o) => o.tag?.item)]).filter((x): x is string => !!x && !x.startsWith('NEW-')))];
+      const itemIds = [...new Set([...run.questions, ...(enriched?.values() ?? [])].flatMap((q) => [q.misconception_targeted, ...q.options.map((o) => o.tag?.item)]).filter((x): x is string => !!x && !x.startsWith('NEW-')))];
       const items = await tx`select misconception_id from cms.cms_misconceptions where misconception_id = any(${itemIds}) and status <> 'retired'`;
       const its = await tx`select item_type_id from cms.cms_item_types where status = 'active'`;
       const allRefs = [...run.micro.map((m) => m.local_ref), ...run.proposals.map((p) => p.local_ref)];
@@ -121,7 +130,7 @@ const conceptOf = new Map(run.concepts.map((c) => [c.concept_id, c]));
 const live = run.questions.filter((q) => !run.excluded.has(q.id));
 const pq: EnglishPackQuestion[] = live.map((q) => runQuestionToPack(q, run.flags, notes));
 const samples = run.samples.filter((w) => !run.excluded.has(w.question_id));
-const sq: EnglishPackQuestion[] = samples.map((w) => { const c = conceptOf.get(refConcept(w.preset_primary)) ?? conceptOf.get(w.concepts[0]!.concept_id)!; const it = sampleItemType(w, run); notes.push({ id: w.question_id, note: `item type ${it.item_type} guessed from ${it.from}` }); return sampleToPack(w, c.topic_id, c.class, run.flags, it); });
+const sq: EnglishPackQuestion[] = samples.map((w) => { const en = enriched?.get(w.question_id); if (en) return enrichedSampleToPack(en, run.flags, notes); const c = conceptOf.get(refConcept(w.preset_primary)) ?? conceptOf.get(w.concepts[0]!.concept_id)!; const it = sampleItemType(w, run); notes.push({ id: w.question_id, note: `item type ${it.item_type} guessed from ${it.from}` }); return sampleToPack(w, c.topic_id, c.class, run.flags, it); });
 const order = (a: EnglishPackQuestion, b: EnglishPackQuestion) => a.concepts[0]!.concept_id.localeCompare(b.concepts[0]!.concept_id) || a.local_id.localeCompare(b.local_id);
 const allQ = [...pq.sort(order), ...sq.sort(order)];
 const packs = packParts(allQ, partSize, prefix, 'v11');
@@ -198,7 +207,7 @@ const counts = {
   micro_by_type: Object.fromEntries(['base_skill', 'rule', 'exception', 'usage', 'misconception'].map((t) => [t, byType(t)])), micro_concepts: new Set(mb.rows.map((r) => r.concept_id)).size,
   proposals_base_loaded_as_rule: mb.flagged.length,
   questions: allQ.length, questions_run: pq.length, questions_run1: live.filter((q) => q.source === 'run1').length, questions_run2: live.filter((q) => q.source === 'run2').length,
-  questions_samples: sq.length, questions_excluded: run.excluded.size, picture_questions: allQ.filter((q) => q.figure_needed).length, packs: packs.length,
+  questions_samples: sq.length, questions_samples_enriched: enriched?.size ?? 0, questions_samples_dropped: samplesDropped, questions_excluded: run.excluded.size, picture_questions: allQ.filter((q) => q.figure_needed).length, packs: packs.length,
   links: lb.links.length, links_by_role: Object.fromEntries(['primary', 'secondary', 'additional'].map((r) => [r, lb.links.filter((l) => l.role === r).length])),
   links_existing_questions: lb.links.filter((l) => /^GQ/.test(l.question_id)).length, links_new_questions: lb.links.filter((l) => !/^GQ/.test(l.question_id)).length,
   links_samples: lb.links.filter((l) => l.is_sample).length, conversion_notes: notes.length, problems: problems.length, checked_against_cms: !!db, seconds: Math.round((Date.now() - t0) / 1000),
