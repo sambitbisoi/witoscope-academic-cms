@@ -169,6 +169,48 @@ describe('work lease', () => {
     await owner`delete from cms.cms_reviews where target = 'lease' and by_label in ('zz heartbeat test', 'Sambit') and at > now() - interval '1 minute'`;
   });
 
+  it('0087: a renewal by the holder (take or heartbeat) extends the lease but never shortens it; a new lease or take-over uses its own minutes', async () => {
+    const mins = async (tx: postgres.TransactionSql) =>
+      Number((await tx`select extract(epoch from expires_at - now()) / 60 as m from cms.cms_work_lease`)[0]!.m);
+    await inRollback(owner, async (tx) => {
+      await take(tx, 'A', { minutes: 120 });
+      expect(await mins(tx)).toBeGreaterThan(119);
+      expect((await take(tx, 'A', { minutes: 15 })).taken).toBe('renewed');
+      expect(await mins(tx)).toBeGreaterThan(119);                     // a script re-taking with 15 min: still 120
+      await tx`select cms.cms_heartbeat_lease('A', 15)`;
+      expect(await mins(tx)).toBeGreaterThan(119);                     // a 15-min heartbeat: still 120
+      await tx`select cms.cms_heartbeat_lease('A', 200)`;
+      expect(await mins(tx)).toBeGreaterThan(199);                     // a longer renewal extends it
+      await tx`update cms.cms_work_lease set expires_at = now() + interval '2 minutes'`;
+      await tx`select cms.cms_heartbeat_lease('A')`;
+      expect(await mins(tx)).toBeGreaterThan(14);                      // a nearly-expired lease is renewed to 15
+      await tx`update cms.cms_work_lease set expires_at = now() - interval '1 minute'`;
+      expect((await take(tx, 'B', { minutes: 10 })).taken).toBe('takeover');
+      expect(await mins(tx)).toBeLessThan(10.1);                       // a take-over starts afresh
+    });
+  });
+  it('takeLease under CMS_LEASE_HOLDER: the script keeps the session\'s longer lease, renews it while running and leaves it held', async () => {
+    const holder = 'zz session test';
+    await owner`select cms.cms_take_lease(${owner.json({ holder, kind: 'cms_session', minutes: 120 } as never)})`;
+    const before = new Date((await owner`select expires_at from cms.cms_work_lease`)[0]!.expires_at).getTime();
+    process.env.CMS_LEASE_HOLDER = holder;
+    try {
+      const lease = await takeLease({ kind: 'script', holder: 'zz script', minutes: 1, beatMs: 300, url: LOCAL_CMS_OWNER_URL, log: () => {} });
+      await new Promise((r) => setTimeout(r, 1000));                    // a few heartbeats
+      const [b] = await owner`select holder, expires_at, heartbeat_at, taken_at from cms.cms_work_lease`;
+      expect(b!.holder).toBe(holder);
+      expect(new Date(b!.expires_at).getTime()).toBeGreaterThanOrEqual(before);
+      expect(new Date(b!.heartbeat_at).getTime()).toBeGreaterThan(new Date(b!.taken_at).getTime());
+      expect(lease.lost).toBe(false);
+      await lease.release();
+      expect((await owner`select cms.cms_lease_state() as r`)[0]!.r.holder).toBe(holder);   // still the session's
+    } finally {
+      delete process.env.CMS_LEASE_HOLDER;
+      await owner`select cms.cms_release_lease(${holder}, false)`;
+      await owner`delete from cms.cms_reviews where target = 'lease' and by_label = ${holder} and at > now() - interval '1 minute'`;
+    }
+  });
+
   it('bad input is refused', async () => {
     await inRollback(owner, async (tx) => {
       await expect(fails(tx, (sp) => sp`select cms.cms_take_lease('{"kind":"gen_import"}'::jsonb)`)).rejects.toThrow(/holder/);

@@ -1,7 +1,7 @@
 // Q38 PR 2: the CMS work lease ("one CMS writer at a time", plan §10) by hand.
 //   npm run lease -- status
 //   npm run lease -- take --holder "CMS session 28 Nov (Claude)" [--minutes 120] [--note "PR 3 key reservations"]
-//   npm run lease -- renew --holder "…" [--minutes 120]
+//   npm run lease -- renew --holder "…" [--minutes 120]           (extends to at least N min from now; never shortens, 0087)
 //   npm run lease -- release --holder "…" [--force]           (--force: cms_owner only; audited as forced)
 // Real project: npx tsx --env-file=.env.real scripts/lease.ts …
 // While a session holds the lease, run its scripts with CMS_LEASE_HOLDER="<the same holder>" so gen:import / gen:rollback

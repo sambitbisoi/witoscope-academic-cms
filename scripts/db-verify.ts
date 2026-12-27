@@ -192,8 +192,11 @@ try {
       (select count(*)::int from cms.cms_generation_items i where i.status = 'imported' and not exists (
          select 1 from cms.cms_question_versions v join cms.cms_questions q using (question_id)
           where v.version_id = i.version_id and q.question_id = i.question_id and v.run_id = i.run_id and v.created_from = 'generation' and q.bank = 'production')) as bad_item,
+      -- "no item with this version, nor one for this question in this run": two NOT EXISTS (same meaning as one NOT EXISTS over an OR),
+      -- so the planner can hash anti-join; the OR form was a nested loop that ran past real's 2-minute limit (27 Dec 2026)
       (select count(*)::int from cms.cms_question_versions v join cms.cms_generation_runs r using (run_id) where r.kind = 'pack' and v.version_no = 1
-         and not exists (select 1 from cms.cms_generation_items i where i.version_id = v.version_id or (i.question_id = v.question_id and i.run_id = r.run_id))) as no_item,
+         and not exists (select 1 from cms.cms_generation_items i where i.version_id = v.version_id)
+         and not exists (select 1 from cms.cms_generation_items i where i.question_id = v.question_id and i.run_id = r.run_id)) as no_item,
       (select count(*)::int from cms.cms_originality_checks o join cms.cms_question_versions v using (version_id) join cms.cms_generation_runs r on r.run_id = v.run_id
          where r.kind = 'pack' and o.import_id in (select i.import_id from cms.cms_imports i where i.kind = 'generation_pack') and o.result = 'near_copy') as near,
       (select count(*)::int from cms.cms_generation_items where checks ?| array['book_text', 'item_text', 'source_text', 'page_text']) as book_text`;

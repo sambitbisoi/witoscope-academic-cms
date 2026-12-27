@@ -92,7 +92,9 @@ export interface Lease { holder: string; taken: 'new' | 'renewed' | 'takeover'; 
 /** Take the work lease for the length of a script, on a connection of its own, kept alive by a heartbeat
  *  (default: lasts 15 min, renewed every 5 min on that connection, so a long batch on another connection never lets it lapse;
  *  a script that dies without releasing it blocks other writers for at most 15 min). Refuses (throws) while another holder's lease is live. With CMS_LEASE_HOLDER set
- *  (a CMS session that took the lease with `npm run lease -- take`), the script runs under that lease and leaves it held. */
+ *  (a CMS session that took the lease with `npm run lease -- take`), the script runs under that lease and leaves it held.
+ *  Renewals never shorten a lease (0087): a session's 120-min lease stays at least that long while its scripts take it and
+ *  heart-beat it with their 15 min, and the heartbeat keeps it renewed while the script runs. */
 export async function takeLease(o: { kind: 'gen_import' | 'cms_session' | 'route_a_collect' | 'script'; holder: string; note?: string | null; minutes?: number; url?: string; log?: (s: string) => void; /** tests: heartbeat interval */ beatMs?: number }): Promise<Lease> {
   const log = o.log ?? ((s: string) => console.log(s));
   const outer = process.env.CMS_LEASE_HOLDER?.trim() || null;
