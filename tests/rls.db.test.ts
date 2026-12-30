@@ -4,12 +4,15 @@
 //   missing or malformed claims mean deny · cms_current_uid() = auth.uid().
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { assertLocal, LOCAL_CMS_OWNER_URL, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
+import { assertLocal, LOCAL_CMS_DB, LOCAL_CMS_OWNER_URL, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
 import { connect } from '../scripts/lib/db.ts';
 import { unexpectedGrants, WRITE_GRANTS } from '../scripts/lib/grants.ts';
 import { localApi, rest, signInOrUp, type Api, type Session } from '../scripts/lib/supabase-session.ts';
 import { compareLocally, LOCAL_ADMIN } from '../scripts/verify-uid.ts';
 
+// Local REST (PostgREST) serves only the database `postgres`. On a test copy (LOCAL_CMS_DB=cms_test_…, npm run test:db:copy)
+// a REST call would read another database, so the REST checks run only on `postgres`; the SQL checks run everywhere.
+const ON_REST_DB = LOCAL_CMS_DB === 'postgres';
 const APP_USER = { email: 'app-user@cms.local.test', password: 'local-test-pw-2' };
 
 assertLocal(LOCAL_SUPERUSER_URL);
@@ -403,7 +406,7 @@ describe('anon gets nothing', () => {
     await expect(as({ role: 'anon' }, (tx) => tx`select cms.cms_current_uid()`)).rejects.toThrow(/permission denied for schema cms/);
   });
 
-  it('REST with the anon key: refused', async () => {
+  it.skipIf(!ON_REST_DB)('REST with the anon key: refused', async () => {
     const r = await rest(api, null, 'cms_strands?select=strand_id');
     expect(r.status).toBeGreaterThanOrEqual(400);
     expect(r.json?.code).toBe('42501');
@@ -444,7 +447,7 @@ describe('an app user gets zero rows', () => {
       tx`insert into cms.cms_strands (strand_id, subject, code, name, sort) values ('math-YY', 'math', 'YY', 'x', 1)`)).rejects.toThrow(/permission denied/);
   });
 
-  it('REST with a real app-user session: empty results, including cms_config', async () => {
+  it.skipIf(!ON_REST_DB)('REST with a real app-user session: empty results, including cms_config', async () => {
     for (const path of ['cms_strands?select=strand_id', 'cms_topics?select=topic_id', 'cms_config?select=key', 'cms_home_stats?select=subject', 'cms_question_list?select=question_id']) {
       const r = await rest(api, app, path);
       expect(r.status, path).toBe(200);
@@ -481,13 +484,13 @@ describe('the admin sees rows', () => {
     expect(r).toEqual({ strand: 1, topic: 1, config: 1 });
   });
 
-  it('REST with the real admin session: rows returned', async () => {
+  it.skipIf(!ON_REST_DB)('REST with the real admin session: rows returned', async () => {
     const r = await rest(api, admin, 'cms_topics?select=topic_id,chapter_id&topic_id=eq.MT9999');
     expect(r.status).toBe(200);
     expect(r.json).toEqual([{ topic_id: 'MT9999', chapter_id: 'MC99' }]);
   });
 
-  it('REST: a tampered token is rejected', async () => {
+  it.skipIf(!ON_REST_DB)('REST: a tampered token is rejected', async () => {
     const forged = { ...admin, accessToken: admin.accessToken.slice(0, -4) + 'AAAA' };
     const r = await rest(api, forged, 'cms_strands?select=strand_id');
     expect(r.status).toBe(401);

@@ -25,8 +25,14 @@ const sql = connect(LOCAL_CMS_OWNER_URL);
 afterAll(async () => { await sql.end(); });
 type Tx = postgres.TransactionSql;
 class Done extends Error {}
+/** The fixture's own base skill (MCR-9901) needs its concept free of a live base skill (one per concept, 0068); the
+ *  database's own (e.g. real's since the 16 Dec import) is retired inside the rolled-back transaction. */
+const FIXTURE_CONCEPTS = ['G4-FRC-C1', 'G4-FRC-C702'];
 async function inRollback(fn: (tx: Tx) => Promise<void>) {
-  await sql.begin(async (tx) => { await fn(tx); throw new Done(); }).catch((e) => { if (!(e instanceof Done)) throw e; });
+  await sql.begin(async (tx) => {
+    await tx`update cms.cms_micro_concepts set status = 'retired' where type = 'base_skill' and status <> 'retired' and concept_id in ${tx(FIXTURE_CONCEPTS)}`;
+    await fn(tx); throw new Done();
+  }).catch((e) => { if (!(e instanceof Done)) throw e; });
 }
 const asAdmin = async (tx: Tx) => {
   const [a] = await tx`select value #>> '{}' as v from cms.cms_config where key = 'admin_user_id'`;

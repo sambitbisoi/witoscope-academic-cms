@@ -4,7 +4,7 @@
 import type postgres from 'postgres';
 import { afterAll, describe, expect, it } from 'vitest';
 import { connect } from '../scripts/lib/db.ts';
-import { assertLocal, LOCAL_CMS_OWNER_URL } from '../scripts/local-bootstrap.ts';
+import { assertLocal, LOCAL_CMS_DB, LOCAL_CMS_OWNER_URL } from '../scripts/local-bootstrap.ts';
 import { runScience, type ScienceOptions } from '../scripts/lib/science-import.ts';
 import { rowHash, type Master, type MasterQuestion, type MasterRow } from '../scripts/lib/science-master.ts';
 import { SCIENCE_REPORT_SCHEMA, type ScienceReport } from '../scripts/lib/science-originality.ts';
@@ -52,7 +52,10 @@ const run = (tx: postgres.TransactionSql, m: Master, o: Partial<ScienceOptions> 
 describe('import:science (local, rolled back)', () => {
   it('imports rows, citations, proposed links and questions; a re-run changes nothing; edits are audited; nothing is deleted', async () => {
     await inRollback(async (tx) => {
-      const [before] = await tx`select count(*)::int as n from cms.cms_content_rows`;
+      // rows the CMS owns (source 'CMS' or edited in the CMS: real has them since 0085) are never flagged "not in master"
+      const [before] = await tx`select count(*)::int as n,
+        count(*) filter (where in_master and not (source = 'CMS' or cms_edited_at is not null))::int as live_master,
+        count(*) filter (where in_master and (source = 'CMS' or cms_edited_at is not null))::int as live_cms from cms.cms_content_rows`;
       const m1 = master([R1, R2, R3, R4], [Q1, Q2]);
       const a = await run(tx, m1, { near: ['C6-ZZ-004'] });
       expect(a.rows.inserted).toBe(4);
@@ -63,8 +66,8 @@ describe('import:science (local, rolled back)', () => {
       // real rows already in the CMS that this synthetic master lacks are flagged, never deleted
       const [after] = await tx`select count(*)::int as n, count(*) filter (where in_master)::int as live from cms.cms_content_rows`;
       expect(after!.n).toBe(before!.n + 4);
-      expect(after!.live).toBe(4);
-      expect(a.rows.flagged_missing).toBe(before!.n);
+      expect(after!.live).toBe(4 + before!.live_cms);
+      expect(a.rows.flagged_missing).toBe(before!.live_master);
 
       // the class-1 row proposes a topic–class link; nothing becomes active
       const p = a.proposals.find((x) => x.topic_id === 'ST0325' && x.row_class === 1)!;
@@ -217,7 +220,8 @@ describe('import:science (local, rolled back)', () => {
     await expect(runScience(sql, m, null, { dryRun: true, target: 'local' })).rejects.toThrow(/no originality report/);
   });
 
-  it('the local Science import is in place: 2,407 rows, 134 questions, 12 proposed links, row hashes current', async () => {
+  // a snapshot of the shared dev database's own Science import: meaningless on a copy of real (LOCAL_CMS_DB=cms_test_…)
+  it.skipIf(LOCAL_CMS_DB !== 'postgres')('the local Science import is in place: 2,407 rows, 134 questions, 12 proposed links, row hashes current', async () => {
     const [x] = await sql`select (select count(*)::int from cms.cms_content_rows where in_master) as rows,
       (select count(*)::int from cms.cms_questions where subject = 'science' and source_qid like 'C6-04-Q%') as qs,
       (select count(*)::int from cms.cms_topic_class_proposals where source = 'Science master') as props,

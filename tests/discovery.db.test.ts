@@ -25,6 +25,9 @@ type Tx = postgres.TransactionSql;
 type H = { as: (uid?: string) => Promise<void>; owner: () => Promise<void> };
 async function rolledBack(fn: (tx: Tx, h: H) => Promise<void>) {
   await su.begin(async (tx) => {
+    // the fixture's own base skills (MCR-9801 of EQ, MCR-9811 of CU) need those concepts free of a live base skill
+    // (one per concept, 0068): the database's own (e.g. real's since the 16 Dec import) are retired here, rolled back
+    await tx`update cms.cms_micro_concepts set status = 'retired' where type = 'base_skill' and status <> 'retired' and concept_id in (${EQ}, ${CU})`;
     const as = async (uid = adminId) => { await tx.unsafe('set local role authenticated'); await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: uid, role: 'authenticated' })}, true)`; };
     const owner = async () => { await tx.unsafe('reset role'); };
     await fn(tx, { as, owner });
@@ -91,6 +94,9 @@ describe('discovery loader', () => {
 describe('batch info (step 9, read-only)', () => {
   it('lists each math chapter with its concepts and class range, and the runs that are not superseded', async () => {
     await rolledBack(async (tx) => {
+      // the database's own runs on EQ (real has DR-2026-12-16-FRACTIONS), read before the fixture is loaded
+      const byId = (r: { run_id: string }[]) => [...r].sort((a, b) => a.run_id.localeCompare(b.run_id));
+      const own = (await batchInfo(tx, 'math')).chapters.flatMap((c) => c.concepts).find((c) => c.concept_id === EQ)?.runs ?? [];
       await setup(tx);
       const info = await batchInfo(tx, 'math');
       expect(info.chapters.every((c) => c.chapter_id.startsWith('MC'))).toBe(true);
@@ -100,12 +106,12 @@ describe('batch info (step 9, read-only)', () => {
       expect(ch.n_concepts).toBe(n);
       expect(ch.class_low).toBe(Math.min(...ch.concepts.map((c) => c.class_low)));
       const eq = ch.concepts.find((c) => c.concept_id === EQ)!;
-      expect(eq.runs).toEqual([{ run_id: 'FIXTURE-DR-1', status: 'loaded' }]);
+      expect(byId(eq.runs)).toEqual(byId([...own, { run_id: 'FIXTURE-DR-1', status: 'loaded' }]));
       expect(ch.runs.map((r) => r.run_id)).toContain('FIXTURE-DR-1');
       await tx`insert into cms.cms_discovery_runs (run_id, subject, scope, models, prompt_versions) values ('OTHER-RUN', 'math', '{"chapters": [], "concepts": []}', '{}', '{}')`;
       await tx`update cms.cms_discovery_runs set status = 'superseded', superseded_by = 'OTHER-RUN', superseded_at = now() where run_id = 'FIXTURE-DR-1'`;
       const after = await batchInfo(tx, 'math');
-      expect(after.chapters.find((c) => c.chapter_id === ch.chapter_id)!.concepts.find((c) => c.concept_id === EQ)!.runs).toEqual([]);
+      expect(byId(after.chapters.find((c) => c.chapter_id === ch.chapter_id)!.concepts.find((c) => c.concept_id === EQ)!.runs)).toEqual(byId(own));   // the superseded fixture run is gone
     });
   });
 });

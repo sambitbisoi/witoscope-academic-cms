@@ -19,7 +19,7 @@ describe('Q20 tier (local, rolled back)', () => {
     const cfg = Object.fromEntries((await sql`select key, value from cms.cms_config where key in ('multistep_bands', 'difficulty_points', 'load_thresholds')`).map((r) => [r.key, r.value])) as unknown as DerivedConfig;
     const cc = new Map((await sql`select concept_id, class from cms.cms_concepts`).map((r) => [r.concept_id as string, Number(r.class)]));
     const vs = await sql`select v.version_id, q.question_id, q.level, q.class_override, q.class from cms.cms_question_versions v join cms.cms_questions q on q.question_id = v.question_id
-      where v.tier is not null order by (q.level is null), v.version_id desc limit 300`;
+      where v.tier is not null and q.subject = 'math' order by (q.level is null), v.version_id desc limit 300`;   // Math only, like tierChanges(): a Science tier comes from its question type (0042), an English one from its level (0056)
     const off = new Map((await tierChanges(sql)).map((c) => [c.version_id, c.after]));
     const [stored] = [new Map((await sql`select version_id, tier from cms.cms_question_versions where version_id in ${sql(vs.map((v) => v.version_id))}`).map((r) => [Number(r.version_id), r.tier as string]))];
     let checked = 0;

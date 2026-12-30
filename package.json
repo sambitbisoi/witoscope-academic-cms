@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "db:local:bootstrap": "tsx scripts/local-bootstrap.ts",
     "test:db": "node node_modules/vitest/vitest.mjs run --config vitest.db.config.ts",
+    "test:db:copy": "tsx scripts/test-db-copy.ts",
     "verify:uid": "tsx scripts/verify-uid.ts",
     "db:set-admin": "tsx scripts/set-admin.ts",
     "import:topics": "tsx scripts/import-topics.ts",
