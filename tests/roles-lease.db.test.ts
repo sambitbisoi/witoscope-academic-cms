@@ -47,10 +47,14 @@ describe('roles', () => {
     expect(p).toEqual({ rolbypassrls: true, rolsuper: false, rolcreaterole: false });
   });
 
-  it('EXECUTE: no cms function is usable by PUBLIC or cms_reader; cms_gen_writer has exactly the import + lease functions; new functions start closed', async () => {
+  it('EXECUTE: no cms function is usable by PUBLIC; cms_reader has only the two read-only clone plan functions (0084); cms_gen_writer has exactly the import + lease functions; new functions start closed', async () => {
     const execBy = async (role: string) => (await owner`select p.oid::regprocedure::text as f from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'cms' and has_function_privilege(${role}, p.oid, 'execute') order by 1`).map((r) => r.f as string);
-    expect(await execBy('cms_reader')).toEqual([]);
+    // 0084 grants these two to cms_reader on purpose (db:verify checks the same): both stable, not security definer
+    expect(await execBy('cms_reader')).toEqual(['cms.cms_clone_links_sig(bigint)', 'cms.cms_clone_sync_plan(text[])']);
+    expect(await owner`select p.proname, p.provolatile, p.prosecdef from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'cms' and p.proname in ('cms_clone_links_sig', 'cms_clone_sync_plan') order by 1`).toEqual([
+      { proname: 'cms_clone_links_sig', provolatile: 's', prosecdef: false }, { proname: 'cms_clone_sync_plan', provolatile: 's', prosecdef: false }]);
     expect((await owner`select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'cms' and (p.proacl is null or p.proacl::text ~ '(^|,|\\{)=X')`)[0]!.n).toBe(0);
     expect(await execBy('cms_gen_writer')).toEqual(['cms.cms_close_keys(jsonb)', 'cms.cms_gen_close_run(jsonb)', 'cms.cms_gen_config()', 'cms.cms_gen_import_batch(jsonb)', 'cms.cms_gen_import_passage(jsonb)', 'cms.cms_gen_open_run(jsonb)',

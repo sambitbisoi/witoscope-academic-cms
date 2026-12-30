@@ -64,7 +64,7 @@ async function cleanup() {
     await sql`delete from cms.cms_questions where question_id in ${sql(qids)}`;
   }
   await sql`delete from cms.cms_imports where chapter_id = 'MC98' or file_path like ${'%cms-chapter-test-%'}`;
-  await sql`delete from cms.cms_patterns where pattern_id like 'MP99%'`;
+  await sql`delete from cms.cms_patterns where pattern_id = 'MP9998'`;   // the test's own pattern only (real has MP99xx patterns of its own)
   await sql`delete from cms.cms_typical_sets where typical_set_id = 'TS-G6-ZZ-TEST'`;
   await sql`delete from cms.cms_misconceptions where misconception_id = 'G6-M-ZZZ1'`;
   await sql`delete from cms.cms_concepts where concept_id like 'G6-ZZZ-%'`;

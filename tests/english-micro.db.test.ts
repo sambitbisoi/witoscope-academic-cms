@@ -9,6 +9,7 @@ import { type Sql } from '../scripts/lib/db.ts';
 import { assertLocal, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts';
 import { packProblems, planItems, planPassageSets, runPackImport, type EnglishPackQuestion, type FigureStore, type Pack, type PackPassage } from '../scripts/lib/gen-pack.ts';
 import { parseInputs, writeImport } from '../scripts/lib/micro-concepts.ts';
+import { passageTestSettings } from './passage-settings.ts';
 
 assertLocal(LOCAL_SUPERUSER_URL);
 const su = postgres(LOCAL_SUPERUSER_URL, { max: 1, onnotice: () => {} });
@@ -24,6 +25,7 @@ const concept = (id: string) => ({ concept_id: id, topic_id: id.slice(0, 6), nam
   regional_flag: false, regional_note: null, regional_item_rule: null, regional_other_forms: [], misconceptions: ['First belief'], content_hash: `h-${id}` });
 async function inRollback(fn: (tx: Tx) => Promise<void>) {
   await su.begin(async (tx) => {
+    await passageTestSettings(tx);
     await asAdmin(tx);
     await tx`select cms.cms_import_grammar_concepts(${tx.json({ by_label: 'test', concepts: [concept('GT0049-C92')] } as never)})`;
     await asOwner(tx);

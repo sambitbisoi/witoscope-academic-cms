@@ -111,7 +111,7 @@ describe('import:science-concepts against the local CMS', () => {
       const r2 = await writeImport(S(tx), inp, again.plan, opts);
       expect(r2.inserted).toMatchObject({ chapters: 0, topics: 0, rows: 0, imports: 0, reviews: 0 });
     });
-  });
+  }, 180_000);   // fingerprints of every cms table before and after: ~40 s on a copy of real
 
   it('refuses when a frozen topic ID is taken or no longer the next block', async () => {
     await inRollback(async (tx) => {

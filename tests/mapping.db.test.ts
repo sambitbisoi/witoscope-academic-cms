@@ -185,7 +185,7 @@ describe('resolution when a discovery group is decided (never silent)', () => {
     await rolledBack(async (tx, h) => {
       const pk = await groups(tx);
       await load(tx, pk);
-      const [p] = await tx`select group_pk from cms.cms_mapping_proposals where proposal_id = 'G1-P01'`;
+      const [p] = await tx`select p.group_pk from cms.cms_mapping_proposals p join cms.cms_mapping_runs r using (run_id) where p.proposal_id = 'G1-P01' and r.run_label = ${RUN.label}`;   // this run's (real has its own G1-P01)
       await h.as();
       const a = (await tx`select cms.cms_accept_discovery_group(${p!.group_pk}, null) as r`)[0]!.r;
       await h.owner();
@@ -424,8 +424,8 @@ describe('the same MCR twice in one mapping is merged (Sambit 20 Dec 2026)', () 
   it('MQ005781 / MCR-0312 (the scratch case): G5 accepted, then G3 accepted as existing that MCR → each run keeps its primary and drops the duplicate secondary', async () => {
     const dir = join(homedir(), 'WitoScope/CMS-updates/2026-12-20-mapping-full');
     const [mapped] = await su`select count(*)::int n from cms.cms_question_mappings where question_id = 'MQ005781'`;
-    const [grp] = await su`select count(*)::int n from cms.cms_discovery_groups where group_pk in (1340, 1342) and concept_id = 'G5-DEC-C10404'`;
-    if (mapped!.n > 0) {
+    const [grp] = await su`select count(*)::int n, count(*) filter (where status <> 'pending')::int as decided from cms.cms_discovery_groups where group_pk in (1340, 1342) and concept_id = 'G5-DEC-C10404'`;
+    if (mapped!.n > 0 && grp!.decided === 2) {
       // a copy that already holds the case (cms_mapping_scratch after rebuild-scratch.sh): the merge happened and is audited
       const rows = await su`select r.model, l.role, l.group_pk::int as g from cms.cms_question_mapping_links l join cms.cms_question_mappings m using (mapping_id) join cms.cms_mapping_runs r using (run_id)
         where m.question_id = 'MQ005781' and l.removed_at is null and l.resolved_micro_id is not null order by 1, l.position`;
@@ -434,9 +434,11 @@ describe('the same MCR twice in one mapping is merged (Sambit 20 Dec 2026)', () 
       expect(a.map((x) => x.t)).toEqual(['G5-DEC-C10404/G3', 'G5-DEC-C10404/G5']);
       return;
     }
-    if (!existsSync(join(dir, 'loader/links-claude.json')) || grp!.n !== 2) return;   // the mapping files (on the Mac) or the groups are not here
+    // real since 21 Dec: MQ005781 is mapped and both groups are still pending, so the case is played on its own links;
+    // otherwise its mappings are loaded from the mapping files on the Mac first
+    if (grp!.n !== 2 || (mapped!.n === 0 && !existsSync(join(dir, 'loader/links-claude.json')))) return;   // the groups or the files are not here
     await rolledBack(async (tx, h) => {
-      for (const model of ['claude', 'gemini']) {
+      for (const model of mapped!.n > 0 ? [] : ['claude', 'gemini']) {
         const inp = readInput(dir, model, { modelName: model === 'claude' ? 'claude-sonnet-5-5' : 'gemini-3.8-flash' });
         const full = buildPlan(inp);
         const one = { questions: full.questions.filter((q) => q.question_id === 'MQ005781'), proposals: [] };
@@ -576,13 +578,15 @@ describe('review flags: cross-group re-map, primary changed (Sambit 21 Dec 2026)
 
   it('the loader stores flags keyed by question (add-only, audited); they show on the overview for the question, whichever run; nothing else changes', async () => {
     await rolledBack(async (tx) => {
+      // the database's own flags, mappings and audit rows (real has them since 21 Dec) are left out: only this test's are read
+      const ids = qs.map((q) => q.question_id), m0 = Number((await tx`select coalesce(max(review_id), 0)::bigint as m from cms.cms_reviews`)[0]!.m);
       const pk = await groups(tx);
       const [q0, q1] = qs.map((q) => q.question_id);
       const r = await loadFlags(tx, pk, [flag(q0!, 'both', ['claude']), flag(q1!, 'gemini')]);
       expect(r).toMatchObject({ flags_new: 2, flags_existing: 0, mappings_new: 4 });
       const r2 = await loadFlags(tx, pk, [flag(q0!, 'both', ['claude']), flag(q1!, 'gemini')], GEM, 'gemini', false);
       expect(r2).toMatchObject({ flags_new: 0, flags_existing: 2, mappings_new: 4 });
-      const f = await tx`select question_id, status, changed_by, look_first, look_first_models, source ->> 'file' as file from cms.cms_mapping_review_flags order by question_id`;
+      const f = await tx`select question_id, status, changed_by, look_first, look_first_models, source ->> 'file' as file from cms.cms_mapping_review_flags where question_id = any (${ids}) order by question_id`;
       expect(f.map((x) => `${x.question_id} ${x.status} ${x.changed_by} ${x.look_first} ${x.look_first_models.join('+')} ${x.file}`))
         .toEqual([`${q0} open both true claude flags.json`, `${q1} open gemini false  flags.json`]);
       const ov = await tx`select question_id, flag_status, flag_reason_text, flag_look_first, flag_changed_by, flag_detail -> 'claude' ->> 'r1_primary' as r1, review_status, c_run, g_run
@@ -590,15 +594,16 @@ describe('review flags: cross-group re-map, primary changed (Sambit 21 Dec 2026)
       expect(ov[0]).toMatchObject({ flag_status: 'open', flag_reason_text: 'cross-group re-map: primary changed', flag_look_first: true, flag_changed_by: 'both', r1: 'OLD-1',
         review_status: 'to_review', c_run: RUN.label, g_run: GEM });
       expect(ov[1]).toMatchObject({ flag_status: 'open', flag_look_first: false });
-      expect((await tx`select count(*)::int as n from cms.cms_reviews where action = 'mapping_flag' and target_table = 'cms_mapping_review_flags'`)[0]!.n).toBe(2);
+      expect((await tx`select count(*)::int as n from cms.cms_reviews where review_id > ${m0} and action = 'mapping_flag' and target_table = 'cms_mapping_review_flags'`)[0]!.n).toBe(2);
       // a flag never changes a mapping: the loaded mappings are the plain to_review rows
-      expect((await tx`select count(*)::int as n from cms.cms_question_mappings where review_status <> 'to_review'`)[0]!.n).toBe(0);
+      expect((await tx`select count(*)::int as n from cms.cms_question_mappings where question_id = any (${ids}) and review_status <> 'to_review'`)[0]!.n).toBe(0);
       await fails(tx, (sp) => sp`insert into cms.cms_mapping_review_flags (question_id, reason, reason_text, changed_by, detail) values (${q0!}, 'other', 'x', 'claude', '{}')`, /check/);
     });
   });
 
   it('resolved (audited) when Sambit decides: accept Claude / Gemini, edit, or "Looks fine, keep" (mappings unchanged); "needs another look" leaves it open; admin only', async () => {
     await rolledBack(async (tx, h) => {
+      const ids = qs.map((q) => q.question_id), m0 = Number((await tx`select coalesce(max(review_id), 0)::bigint as m from cms.cms_reviews`)[0]!.m);   // this test's rows only
       const pk = await groups(tx);
       const [q0, q1, q2, q3] = qs.map((q) => q.question_id);
       await loadFlags(tx, pk, [flag(q0!, 'claude'), flag(q1!, 'both'), flag(q2!, 'gemini'), flag(q3!, 'claude', ['claude'])]);
@@ -618,19 +623,19 @@ describe('review flags: cross-group re-map, primary changed (Sambit 21 Dec 2026)
       expect(await tx`select mapping_id, is_active, review_status from cms.cms_question_mappings where question_id = ${q2!} order by mapping_id`).toEqual(before);
       await fails(tx, (sp) => sp`select cms.cms_mapping_decide(${sp.json([{ question_id: q3, action: 'accept', run: RUN.label }] as never)}, null)`, /no primary micro-concept/);
       await h.owner();
-      const f = await tx`select question_id, status, resolved_how, resolved_run, resolved_note, resolved_by::text as by from cms.cms_mapping_review_flags order by question_id`;
+      const f = await tx`select question_id, status, resolved_how, resolved_run, resolved_note, resolved_by::text as by from cms.cms_mapping_review_flags where question_id = any (${ids}) order by question_id`;
       expect(f.map((x) => `${x.question_id} ${x.status} ${x.resolved_how ?? '-'} ${x.resolved_run ?? '-'}`)).toEqual([
         `${q0} resolved accept_gemini ${GEM}`, `${q1} resolved edit ${RUN.label}`, `${q2} resolved keep ${RUN.label}`, `${q3} open - -`]);
       expect(f[0]!.resolved_note).toBe('gemini fits');
       expect(f[0]!.by).toBe(adminId);
-      const audit = await tx`select target_id, field_diff from cms.cms_reviews where action = 'mapping_flag' and field_diff ? 'how' order by review_id`;
+      const audit = await tx`select target_id, field_diff from cms.cms_reviews where review_id > ${m0} and action = 'mapping_flag' and field_diff ? 'how' order by review_id`;
       expect(audit.map((a) => `${a.target_id} ${a.field_diff.how} ${a.field_diff.status.before}→${a.field_diff.status.after}`)).toEqual([
         `${q0} accept_gemini open→resolved`, `${q1} edit open→resolved`, `${q2} keep open→resolved`]);
       // deciding again resolves nothing more (no second audit row)
       await h.as();
       await tx`select cms.cms_mapping_decide(${tx.json([{ question_id: q0, action: 'accept', run: GEM }] as never)}, null)`;
       await h.owner();
-      expect((await tx`select count(*)::int as n from cms.cms_reviews where action = 'mapping_flag' and field_diff ? 'how'`)[0]!.n).toBe(3);
+      expect((await tx`select count(*)::int as n from cms.cms_reviews where review_id > ${m0} and action = 'mapping_flag' and field_diff ? 'how'`)[0]!.n).toBe(3);
       const ov = await tx`select question_id, flag_status, flag_resolved_how from cms.cms_mapping_overview where question_id = any (${[q0!, q3!]}) order by question_id`;
       expect(ov.map((x) => `${x.flag_status} ${x.flag_resolved_how ?? '-'}`)).toEqual(['resolved accept_gemini', 'open -']);
     });

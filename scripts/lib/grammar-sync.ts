@@ -126,6 +126,8 @@ export interface PlanOpts {
   recheckThroughRow?: number;
   /** E1b: chapters the sync may create (from the Chapters tab), in the sheet's strands */
   chapters?: SheetChapter[];
+  /** codes for strands the sheet names but the CMS does not have yet (default NEW_STRAND_CODES; tests pass their own) */
+  strandCodes?: Record<string, string>;
 }
 
 const sourceFor = (t: SheetTopic, cls: number, rev: string) => {
@@ -155,7 +157,7 @@ export function planSync(sheet: SheetTopic[], db: DbState, mapping: Map<string, 
     if (!c.name || !c.strand) problems.push(`Chapters tab row ${c.row}: ${chId} needs a name and a strand`);
     for (const t of sheet.filter((x) => x.chapter_id === chId)) if (t.strand !== c.strand) problems.push(`row ${t.row}: ${t.sheet_id} is in strand "${t.strand}", its chapter ${chId} in "${c.strand}"`);
     if (!strandId(c.strand)) {
-      const code = NEW_STRAND_CODES[c.strand];
+      const code = (opts.strandCodes ?? NEW_STRAND_CODES)[c.strand];
       if (!code) problems.push(`strand "${c.strand}" (${chId}) is new and has no code in NEW_STRAND_CODES`);
       else strands.push({ strand_id: `grammar-${code}`, code, name: c.strand, sort: strandSort++ });
     }

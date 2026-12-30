@@ -215,6 +215,8 @@ describe('gen:import (local, rolled back)', () => {
       // bypassing the pack checks: the database refuses a tag on the correct option, and a misconception from another row
       const p = pack([q('T-01', { wrong_option_tags: [{ option: 'C', tag: 'partial' }] }),
                       q('T-02', { wrong_option_tags: [{ option: 'A', tag: 'misconception', row_id: 'C2-ZQ-777', item_no: 1 }] }), q('T-03')]);
+      // steady state off for this test's classes (rolled back), whatever the database has switched on
+      await tx`update cms.cms_config set value = '{"math": {}, "science": {}}' where key = 'gen_steady_state'`;
       const r = await tx.savepoint((sp) => run(sp, p, 'steady', null)).catch((e) => e as Error);
       expect((r as Error).message).toMatch(/Steady state is not enabled/);
       const ok = await run(tx, p, 'pilot', review({ 'T-01': 'approve', 'T-02': 'approve', 'T-03': 'approve' }));

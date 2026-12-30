@@ -9,6 +9,7 @@ import { assertLocal, LOCAL_SUPERUSER_URL } from '../scripts/local-bootstrap.ts'
 import { wordCount } from '../shared/passage.ts';
 import { MIGRATIONS, objectText, REDERIVED, rederive } from './lib/passage-rederive.ts';
 import { WORD_CASES } from './lib/word-cases.ts';
+import { passageTestSettings } from './passage-settings.ts';
 
 assertLocal(LOCAL_SUPERUSER_URL);
 const su = postgres(LOCAL_SUPERUSER_URL, { max: 1, onnotice: () => {} });
@@ -21,7 +22,7 @@ class Done extends Error {}
 const asAdmin = async (tx: Tx) => { await tx.unsafe('set local role authenticated'); await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: adminId, role: 'authenticated' })}, true)`; };
 const asOwner = async (tx: Tx) => { await tx.unsafe('reset role'); };
 async function inRollback(fn: (tx: Tx) => Promise<void>) {
-  await su.begin(async (tx) => { await asAdmin(tx); await fn(tx); throw new Done(); }).catch((e) => { if (!(e instanceof Done)) throw e; });
+  await su.begin(async (tx) => { await passageTestSettings(tx); await asAdmin(tx); await fn(tx); throw new Done(); }).catch((e) => { if (!(e instanceof Done)) throw e; });
 }
 const fails = (tx: Tx, q: (sp: Tx) => Promise<unknown>, re: RegExp) => expect(tx.savepoint(q as never)).rejects.toThrow(re);
 /** the deferred link rule, checked now (as it would be at commit) */
