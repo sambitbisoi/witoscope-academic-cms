@@ -3,6 +3,7 @@
 // Every check must pass; any failure exits non-zero and says what is wrong.
 import { tierChanges } from './lib/tier.ts';
 import { conceptClassChanges } from './lib/concept-class.ts';
+import { scienceClassMismatches } from './lib/science-class.ts';
 import { assertCmsOwner, connect } from './lib/db.ts';
 import { unexpectedGrants } from './lib/grants.ts';
 import { wordCount } from '../shared/passage.ts';
@@ -118,6 +119,13 @@ try {
   const [badCit] = await sql`select count(*)::int as n from cms.cms_citations
     where raw !~ '^(NCERT p\\.|DAV |Claude-added \\(extends NCERT p|[A-Za-z][A-Za-z0-9]* (pp?\\.)?[0-9])' or char_length(raw) > 80`;
   check('every Science citation label looks like "NCERT p.N" / "<book> p.N"', badCit!.n === 0, `${badCit!.n} other labels`);
+
+  // Science class = class of the primary content row (Sambit, 29 Dec 2026; 0091 keeps it so)
+  {
+    const sc = await scienceClassMismatches(sql);
+    check('every Science question\'s class is its primary content row\'s class', sc.mismatches.length === 0,
+      `${sc.mismatches.length} of ${sc.total}${sc.mismatches.length ? `, e.g. ${sc.mismatches.slice(0, 3).map((m) => `${m.question_id} ${m.class}≠${m.row_class}`).join(', ')}` : ''}`);
+  }
 
   // Science misconception items and primary rows (0035, 16 Nov 2026)
   const hasItems = (await sql`select to_regclass('cms.cms_row_misconceptions') as t`)[0]!.t !== null;
