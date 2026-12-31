@@ -55,7 +55,7 @@ Curriculum owned by the CMS; strands, chapters and existing topics exist and are
 ## Real run (after Sambit merges; session A or a new session)
 
 1. `pg_dump` real → `~/WitoScope/CMS-backups/real-cms-<date>-pre-0085.dump`.
-2. `npx tsx --env-file=.env.real scripts/migrate-guarded.ts` (0085), then `db:verify`.
+2. `npx tsx --env-file=.env.real scripts/migrate-guarded.ts --exclude cms_content_rows.core,cms_content_rows.core_status` (0085 adds these two columns; without the exclude the fingerprint guard stops), then `db:verify`.
 3. `npm run science:concepts-build -- --dir <folder with the two decision files>`.
 4. `npx tsx --env-file=.env.real scripts/import-science-concepts.ts --dir <folder> --check --expect "chapters=2,new_topics=36,rows=245"` → writes the frozen map. Give the map to the generation thread (newrows packs).
 5. Optional, to keep the ST block from being taken meanwhile: `npx tsx --env-file=.env.real scripts/keys.ts reserve --kind topic --prefix ST --count 36 --purpose "science concepts import"` (the import then uses that reservation). Chapter numbers can't be reserved: if a chapter is created in between, the import refuses.
