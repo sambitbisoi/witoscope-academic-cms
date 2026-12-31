@@ -22,6 +22,7 @@
     "db:verify": "tsx scripts/db-verify.ts",
     "import:sources": "tsx scripts/import-sources.ts",
     "check:originality": "tsx scripts/check-originality.ts",
+    "check:science-class": "tsx scripts/check-science-class.ts",
     "import:book": "tsx scripts/import-book.ts",
     "dev:files": "tsx scripts/dev-files.ts",
     "rehash": "tsx scripts/rehash.ts",
