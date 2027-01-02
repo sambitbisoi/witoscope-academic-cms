@@ -25,7 +25,7 @@ async function as<T>(uid: string, fn: (tx: postgres.TransactionSql) => Promise<T
 /** An expected error inside the test transaction: run it in a savepoint so the transaction goes on; returns the message. */
 const fails = (tx: postgres.TransactionSql, text: string, params: unknown[] = []) =>
   tx.savepoint((sp) => sp.unsafe(text, params as never[])).then(() => null, (e: Error) => e.message);
-const j = async <T>(tx: postgres.TransactionSql, text: string, params: unknown[] = []) => ((await tx.unsafe(text, params as never[]))[0] as { j: T }).j;
+const j = async <T>(tx: postgres.TransactionSql, text: string, params: unknown[] = []) => ((await tx.unsafe(text, params as never[]))[0] as unknown as { j: T }).j;
 
 beforeAll(async () => {
   has0092 = (await su`select 1 from cms.cms_schema_migrations where file_name = '0092_review_screen.sql'`).length > 0;
