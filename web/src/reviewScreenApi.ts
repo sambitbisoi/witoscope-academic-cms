@@ -15,7 +15,7 @@ export interface Chapters { subject: Subject; class: number; upload: Upload | nu
 /** One item of the left list (a mapping row, or an Unplaced item). */
 export interface ListItem { item_id: string; name: string | null; status: string | null; kind: string | null; live: boolean; replaced_by: string | null;
   description: string | null; attrs: Record<string, string | number | boolean> | null; n: number; open: number }
-export interface ChapterRow extends ListItem { position: number; chapter: string; topic: string }
+export interface ChapterRow extends ListItem { position: number; chapter: string; topic: string; n_adv: number }
 export interface Chapter { subject: Subject; class: number; chapter: number; n_chapters: number; rows: ChapterRow[] }
 export interface Unplaced { subject: Subject; class: number; no_primary: number; items: ListItem[] }
 
@@ -23,6 +23,10 @@ export const reviewChapters = (subject: Subject, cls: number, item?: string | nu
   rpc<Chapters>('cms_review_chapters', { p_subject: subject, p_class: cls, p_item: item ?? null });
 export const reviewChapter = (subject: Subject, cls: number, chapter: number) =>
   rpc<Chapter>('cms_review_chapter', { p_subject: subject, p_class: cls, p_chapter: chapter });
+/** The Achiever view: the chapter's L4 + L5 questions of the class, in left-list order, paged. */
+export const reviewChapterAdvanced = (subject: Subject, cls: number, chapter: number, offset = 0, limit = 100) =>
+  rpc<{ total: number; order: { question_id: string; item_id: string }[]; questions: Card[] }>('cms_review_chapter_advanced',
+    { p_subject: subject, p_class: cls, p_chapter: chapter, p_offset: offset, p_limit: limit });
 export const reviewUnplaced = (subject: Subject, cls: number) => rpc<Unplaced>('cms_review_unplaced', { p_subject: subject, p_class: cls });
 /** item null = questions with no primary (paged). */
 export const itemQuestions = (subject: Subject, item: string | null, cls: number, offset = 0, limit = 500) =>

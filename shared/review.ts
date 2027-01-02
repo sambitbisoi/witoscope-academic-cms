@@ -26,6 +26,17 @@ export function levelBadge(c: Pick<Card, 'subject' | 'tier' | 'math_difficulty' 
   return n != null && n >= 1 && n <= 5 ? `L${n}` : null;
 }
 
+/** Achiever view: L4 or L5 on the card badge (Math Achiever / Super Achiever, English level 4–5, Science type 4–5). */
+export const isAdvanced = (c: Parameters<typeof levelBadge>[0]) => { const b = levelBadge(c); return b === 'L4' || b === 'L5'; };
+
+/** Left panel width (splitter): default, minimum, and at most 60% of the window (never below the minimum). */
+export const LEFT_WIDTH = { def: 380, min: 260, max: 760 };
+export function clampLeftWidth(w: number | null | undefined, viewport: number): number {
+  const max = Math.max(LEFT_WIDTH.min, Math.min(LEFT_WIDTH.max, Math.floor(viewport * 0.6)));
+  if (w == null || !Number.isFinite(w)) return Math.min(LEFT_WIDTH.def, max);
+  return Math.round(Math.min(max, Math.max(LEFT_WIDTH.min, w)));
+}
+
 /** A question's class: its level (the class it is written for), else its class field. The server sends this already. */
 export const questionClass = (q: { level: number | null; class: number }) => q.level ?? q.class;
 

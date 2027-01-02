@@ -2,16 +2,18 @@
 // chapter drop-down (Unplaced last) · search. Left: only the selected chapter's topics and micro-concepts (Science: content
 // rows), loaded per chapter, with ‹ › for the previous / next chapter. Right: the selected micro-concept (description, key
 // attributes, ‹ › and the keyboard ← →) and the questions whose PRIMARY it is, drawn as you scroll, pictures loaded when seen.
+// Achiever button ("A 37"): the right side shows the chapter's L4 + L5 questions, grouped by micro-concept. A splitter sets the
+// left panel's width (kept in this browser; double-click resets it).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { buildTree } from '../../shared/display-map.ts';
-import { bookLabel, countLabel, groupFamilies, isBookQuestion, levelBadge, STATUS_TEXT, stepTarget, type Card, type ChapterRef, type Subject, type Unit } from '../../shared/review.ts';
+import { bookLabel, clampLeftWidth, countLabel, groupFamilies, isBookQuestion, levelBadge, STATUS_TEXT, stepTarget, type Card, type ChapterRef, type Subject, type Unit } from '../../shared/review.ts';
 import { Id } from './Id';
 import { signedUrl } from './imageApi';
-import { itemInfo, itemQuestions, questionInfo, reviewChapter, reviewChapters, reviewSearch, reviewUnplaced, type Chapter, type Chapters,
+import { itemInfo, itemQuestions, questionInfo, reviewChapter, reviewChapterAdvanced, reviewChapters, reviewSearch, reviewUnplaced, type Chapter, type ChapterRow, type Chapters,
   type ItemInfo, type ListItem, type QuestionInfo, type SearchResult, type Unplaced } from './reviewScreenApi';
 import { attrLabel, attrValue, hiddenFor } from './reviewLabels';
 
-type R = { s: Subject; c: number; ch: ChapterRef | null; i: string | null; q: string | null };
+type R = { s: Subject; c: number; ch: ChapterRef | null; i: string | null; q: string | null; adv: boolean };
 const SUBJECTS: { id: Subject; label: string }[] = [{ id: 'math', label: 'Math' }, { id: 'grammar', label: 'English' }, { id: 'science', label: 'Science' }];
 const NONE = '~none';
 const PAGE = 15;
@@ -22,6 +24,7 @@ export const reviewHash = (r: R) => {
   if (r.ch !== null) p.set('ch', String(r.ch));
   if (r.i) p.set('i', r.i);
   if (r.q) p.set('q', r.q);
+  if (r.adv) p.set('adv', '1');
   return `#/review-items?${p.toString()}`;
 };
 const go = (r: R) => { location.hash = reviewHash(r); };
@@ -58,10 +61,10 @@ export function ReviewScreen({ route }: { route: R }) {
       <div className="rv-bar">
         <h1>Review</h1>
         <div className="rv-seg" role="group" aria-label="Class">
-          {[1, 2, 3, 4, 5, 6].map((c) => <button key={c} className={c === route.c ? 'on' : ''} onClick={() => go({ s: route.s, c, ch: null, i: null, q: null })}>Class {c}</button>)}
+          {[1, 2, 3, 4, 5, 6].map((c) => <button key={c} className={c === route.c ? 'on' : ''} onClick={() => go({ s: route.s, c, ch: null, i: null, q: null, adv: route.adv })}>Class {c}</button>)}
         </div>
         <div className="rv-seg" role="group" aria-label="Subject">
-          {SUBJECTS.map((s) => <button key={s.id} className={s.id === route.s ? 'on' : ''} onClick={() => go({ s: s.id, c: route.c, ch: null, i: null, q: null })}>{s.label}</button>)}
+          {SUBJECTS.map((s) => <button key={s.id} className={s.id === route.s ? 'on' : ''} onClick={() => go({ s: s.id, c: route.c, ch: null, i: null, q: null, adv: route.adv })}>{s.label}</button>)}
         </div>
         <select className="rv-chapter-pick" aria-label="Display chapter" value={route.ch === null ? '' : String(route.ch)} disabled={!ready}
           onChange={(e) => go({ ...route, ch: e.target.value === 'u' ? 'u' : Number(e.target.value), i: '~first', q: null })}>
@@ -115,8 +118,10 @@ function Body({ route, chapters }: { route: R; chapters: Chapters }) {
     const t = stepTarget(ch, [], null, nChapters, dir);
     if (t) go({ ...route, ch: t.ch, i: '~first', q: null });
   };
+  const adv = route.adv && ch !== 'u';   // Unplaced has no Achiever view (the mode stays on for the next chapter)
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (adv) return;   // the Achiever view has no previous / next micro-concept
       if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (typing(e.target) || document.querySelector('.modal')) return;
       e.preventDefault();
@@ -124,7 +129,12 @@ function Body({ route, chapters }: { route: R; chapters: Chapters }) {
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [step]);
+  }, [step, adv]);
+
+  const nAdv = loaded?.kind === 'chapter' ? loaded.data.rows.reduce((a, x) => a + x.n_adv, 0) : 0;
+  const [scrollTo, setScrollTo] = useState<{ item: string; n: number } | null>(null);
+  const pick = adv ? (x: ListItem) => { if ((x as ChapterRow).n_adv) setScrollTo((t) => ({ item: x.item_id, n: (t?.n ?? 0) + 1 })); } : undefined;
+  const split = useSplitter();
 
   const chName = ch === 'u' ? 'Unplaced' : `${ch}. ${chapters.chapters.find((c) => c.no === ch)?.name ?? ''}`;
   const nQ = items.reduce((a, x) => a + x.n, 0) + (loaded?.kind === 'unplaced' ? loaded.data.no_primary : 0);
@@ -132,7 +142,7 @@ function Body({ route, chapters }: { route: R; chapters: Chapters }) {
   const selectedRow = loaded?.kind === 'chapter' ? loaded.data.rows.find((x) => x.item_id === route.i) ?? null : null;
   const canPrev = !!stepTarget(ch, order, route.i, nChapters, -1), canNext = !!stepTarget(ch, order, route.i, nChapters, 1);
   return (
-    <div className="rv-body">
+    <div className="rv-body" ref={split.body} style={{ gridTemplateColumns: `${split.width}px 12px minmax(0, 1fr)` }}>
       <aside className="rv-left" aria-label="Topics and micro-concepts of the chapter">
         <div className="rv-left-head">
           <div>
@@ -140,17 +150,26 @@ function Body({ route, chapters }: { route: R; chapters: Chapters }) {
             <div className="muted small">{loaded ? countLabel(items.length, nQ, itemWord(route.s)) : 'Loading…'}{loaded && <span title="time to load this chapter"> · {loaded.ms} ms</span>}</div>
           </div>
           <span className="rv-arrows">
+            {ch !== 'u' && (
+              <button className={`rv-adv${route.adv ? ' on' : ''}`} aria-pressed={route.adv} disabled={!route.adv && (!loaded || nAdv === 0)}
+                title={route.adv ? 'Achiever view on: L4 + L5 questions of this chapter. Click to turn off.' : nAdv ? `Show only the ${nAdv} L4 + L5 questions of this chapter` : 'No L4 or L5 questions in this chapter for this class'}
+                onClick={() => go({ ...route, adv: !route.adv, q: null })}>A {loaded ? nAdv : '…'}</button>
+            )}
             <button className="rv-arrow" aria-label="Previous chapter" title="Previous chapter" disabled={!stepTarget(ch, [], null, nChapters, -1)} onClick={() => stepChapter(-1)}>‹</button>
             <button className="rv-arrow" aria-label="Next chapter" title="Next chapter" disabled={!stepTarget(ch, [], null, nChapters, 1)} onClick={() => stepChapter(1)}>›</button>
           </span>
         </div>
         {!chapters.upload && <p className="muted small">No display mapping for {SUBJECTS.find((s) => s.id === route.s)!.label} yet. <a href={`#/display-mapping?s=${route.s}`}>Upload one</a>.</p>}
         {err ? <p className="error">{err}</p> : !loaded ? null : loaded.kind === 'chapter'
-          ? <ChapterList data={loaded.data} route={route} />
+          ? <ChapterList data={loaded.data} route={route} adv={adv} onPick={pick} />
           : <UnplacedList data={loaded.data} route={route} />}
       </aside>
+      <div className="rv-split" role="separator" aria-orientation="vertical" aria-label="Drag to resize the list; double-click to reset"
+        title="Drag to resize · double-click to reset" onPointerDown={split.down} onDoubleClick={split.reset} />
       <section className="rv-right">
-        {route.i && !route.i.startsWith('~') || route.i === NONE
+        {adv && loaded?.kind === 'chapter'
+          ? <AdvancedPanel key={`${route.s}|${route.c}|${ch}`} route={route} data={loaded.data} total={nAdv} scrollTo={scrollTo} />
+          : route.i && !route.i.startsWith('~') || route.i === NONE
           ? <ItemPanel key={`${route.s}|${route.c}|${route.i}`} route={route} item={selected} where={selectedRow ? `${selectedRow.chapter} › ${selectedRow.topic}` : ch === 'u' ? 'Unplaced' : chName}
               canPrev={canPrev} canNext={canNext} onStep={step} />
           : <p className="muted">{loaded && !order.length ? 'Nothing in this chapter.' : `Pick a ${itemWord(route.s)} on the left, or search.`}</p>}
@@ -175,17 +194,20 @@ function useScrollSelected(dep: unknown) {
   return selRef;
 }
 
-function ItemButton({ x, no, route, selRef }: { x: ListItem; no?: string; route: R; selRef: React.MutableRefObject<HTMLButtonElement | null> }) {
+function ItemButton({ x, no, route, selRef, adv, onPick }: { x: ListItem; no?: string; route: R; selRef: React.MutableRefObject<HTMLButtonElement | null>; adv?: boolean; onPick?: (x: ListItem) => void }) {
   const sel = x.item_id === route.i;
+  const nAdv = (x as ChapterRow).n_adv ?? 0;
   return (
-    <button ref={sel ? selRef : undefined} className={`rv-item${sel ? ' sel' : ''}${x.live ? '' : ' dead'}`} onClick={() => go({ ...route, i: x.item_id, q: null })}>
+    <button ref={sel ? selRef : undefined} className={`rv-item${sel && !adv ? ' sel' : ''}${x.live ? '' : ' dead'}${adv && !nAdv ? ' no-adv' : ''}`}
+      onClick={() => (onPick ? onPick(x) : go({ ...route, i: x.item_id, q: null }))} title={adv ? (nAdv ? 'Scroll to its L4 / L5 questions' : 'No L4 or L5 questions') : undefined}>
       {no && <span className="rv-no">{no}</span>} <span className="rv-name">{x.name ?? '(not found)'}</span> <Id>{x.item_id}</Id>
       {!x.live && <span className="badge failed">{x.status ?? 'unknown'}</span>} {qLabel(x)}
+      {adv && nAdv > 0 && <span className="rv-adv-n" title="L4 + L5 questions">A {nAdv}</span>}
     </button>
   );
 }
 
-function ChapterList({ data, route }: { data: Chapter; route: R }) {
+function ChapterList({ data, route, adv, onPick }: { data: Chapter; route: R; adv?: boolean; onPick?: (x: ListItem) => void }) {
   const tree = useMemo(() => buildTree(data.rows, data.chapter)[0], [data]);
   const selRef = useScrollSelected(route.i);
   if (!tree) return <p className="muted">Nothing in this chapter.</p>;
@@ -194,7 +216,7 @@ function ChapterList({ data, route }: { data: Chapter; route: R }) {
       {tree.topics.map((t) => (
         <li key={t.no}>
           <div className="rv-topic"><span className="rv-no">{t.no}</span> {t.name} <span className="muted small">{countLabel(t.items.length, t.items.reduce((a, i) => a + i.item.n, 0), itemWord(route.s))}</span></div>
-          <ol>{t.items.map(({ no, item }) => <li key={item.item_id}><ItemButton x={item} no={no} route={route} selRef={selRef} /></li>)}</ol>
+          <ol>{t.items.map(({ no, item }) => <li key={item.item_id}><ItemButton x={item} no={no} route={route} selRef={selRef} adv={adv} onPick={onPick} /></li>)}</ol>
         </li>
       ))}
     </ol>
@@ -218,6 +240,128 @@ function UnplacedList({ data, route }: { data: Unplaced; route: R }) {
   );
 }
 
+// ---------------------------------------------------------------- splitter
+const WIDTH_KEY = 'cms.review.leftWidth';
+function useSplitter() {
+  const body = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(() => clampLeftWidth(Number(localStorage.getItem(WIDTH_KEY)) || null, window.innerWidth));
+  useEffect(() => {   // keep it inside the limits when the window changes size
+    const r = () => setWidth((w) => clampLeftWidth(w, window.innerWidth));
+    window.addEventListener('resize', r);
+    return () => window.removeEventListener('resize', r);
+  }, []);
+  const down = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget, left = body.current?.getBoundingClientRect().left ?? 0;
+    el.setPointerCapture(e.pointerId);
+    document.body.classList.add('rv-resizing');
+    let w = width;
+    const move = (m: PointerEvent) => { w = clampLeftWidth(m.clientX - left, window.innerWidth); setWidth(w); };
+    const up = () => {
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
+      document.body.classList.remove('rv-resizing');
+      localStorage.setItem(WIDTH_KEY, String(w));
+    };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  };
+  const reset = () => { localStorage.removeItem(WIDTH_KEY); setWidth(clampLeftWidth(null, window.innerWidth)); };
+  return { body, width, down, reset };
+}
+
+// ---------------------------------------------------------------- right: the Achiever view (L4 + L5 of the chapter)
+const ADV_PAGE = 100;
+function AdvancedPanel({ route, data, total, scrollTo }: { route: R; data: Chapter; total: number; scrollTo: { item: string; n: number } | null }) {
+  const [order, setOrder] = useState<{ question_id: string; item_id: string }[]>([]);
+  const [cards, setCards] = useState<Map<string, Card>>(new Map());
+  const [all, setAll] = useState<number | null>(null);
+  const [ms, setMs] = useState<number | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const busy = useRef<Promise<number> | null>(null);
+  const got = useRef(0);
+  const numbers = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const t of buildTree(data.rows, data.chapter)[0]?.topics ?? []) for (const { no, item } of t.items) m.set(item.item_id, no);
+    return m;
+  }, [data]);
+  const rowOf = useMemo(() => new Map(data.rows.map((r) => [r.item_id, r])), [data]);
+  /** Load the next page (one at a time); resolves to how many are loaded. */
+  const more = useCallback(() => {
+    if (busy.current) return busy.current;
+    if (all !== null && got.current >= all) return Promise.resolve(got.current);
+    const t = performance.now();
+    busy.current = reviewChapterAdvanced(route.s, route.c, data.chapter, got.current, ADV_PAGE).then((r) => {
+      if (got.current === 0) setMs(Math.round(performance.now() - t));
+      got.current += r.order.length;
+      setAll(r.total);
+      setOrder((o) => [...o, ...r.order]);
+      setCards((m) => { const x = new Map(m); for (const c of r.questions) x.set(c.question_id, c); return x; });
+      return got.current;
+    }).catch((e) => { setErr((e as Error).message); return got.current; }).finally(() => { busy.current = null; });
+    return busy.current;
+  }, [all, route.s, route.c, data.chapter]);
+  useEffect(() => { void more(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // groups in left-list order (the server sends them in that order)
+  const groups = useMemo(() => {
+    const out: { item: string; ids: string[] }[] = [];
+    for (const o of order) { const g = out[out.length - 1]; if (g && g.item === o.item_id) g.ids.push(o.question_id); else out.push({ item: o.item_id, ids: [o.question_id] }); }
+    return out;
+  }, [order]);
+
+  // a micro-concept clicked on the left: load until its group is here, then scroll to it
+  useEffect(() => {
+    if (!scrollTo) return;
+    let live = true;
+    (async () => {
+      let guard = 0;
+      while (live && !document.getElementById(`adv-${scrollTo.item}`) && (all === null || got.current < all) && guard++ < 50) {
+        const before = got.current; await more(); if (got.current === before) break;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      if (live) document.getElementById(`adv-${scrollTo.item}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    })();
+    return () => { live = false; };
+  }, [scrollTo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sentinel = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el) return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) void more(); }, { rootMargin: '800px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, order.length]);
+
+  return (
+    <div className="rv-item-panel">
+      <div className="rv-item-head">
+        <div className="rv-item-main">
+          <div className="muted small">{data.rows[0]?.chapter ?? ''} · Achiever view</div>
+          <h2>L4 and L5 questions <span className="muted small">grouped by {itemWord(route.s)}, in list order</span></h2>
+          <div className="muted small">{countLabel(null, all ?? total)} of class {route.c} · {countLabel(groups.length, null, itemWord(route.s))}{all !== null && order.length < all ? ` so far (${order.length} of ${all} loaded)` : ''}{ms !== null && ` · ${ms} ms`}</div>
+        </div>
+      </div>
+      {err && <p className="error">Couldn't load the questions: {err}</p>}
+      {all === 0 && <p className="muted">No L4 or L5 questions of class {route.c} in this chapter.</p>}
+      <div className="rv-cards">
+        {groups.map((g) => {
+          const row = rowOf.get(g.item);
+          const cs = g.ids.map((id) => cards.get(id)).filter((c): c is Card => !!c);
+          return (
+            <section key={g.item} id={`adv-${g.item}`} className="rv-adv-group">
+              <h3 className="rv-adv-head"><span className="rv-no">{numbers.get(g.item)}</span> {row?.name ?? g.item} <Id>{g.item}</Id>
+                <span className="muted small"> · {countLabel(null, row?.n_adv ?? cs.length)} L4/L5</span></h3>
+              {groupFamilies(cs).map((u) => <UnitView key={unitIds(u)[0]} u={u} highlight={null} />)}
+            </section>
+          );
+        })}
+      </div>
+      {all !== null && order.length < all && <div ref={sentinel} className="muted small rv-more">Loading more…</div>}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- search
 function SearchBox({ route }: { route: R }) {
   const [text, setText] = useState('');
@@ -225,11 +369,11 @@ function SearchBox({ route }: { route: R }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { setRes(null); }, [route.s, route.c, route.ch, route.i, route.q]);
-  const openQuestion = (h: SearchResult['questions'][number]) => { setRes(null); go({ s: h.subject, c: h.class, ch: null, i: h.item_id ?? NONE, q: h.question_id }); };
+  const openQuestion = (h: SearchResult['questions'][number]) => { setRes(null); go({ s: h.subject, c: h.class, ch: null, i: h.item_id ?? NONE, q: h.question_id, adv: false }); };
   const openItem = (h: SearchResult['items'][number]) => {
     setRes(null);
     const c = h.mapped_classes.includes(route.c) ? route.c : h.mapped_classes[0] ?? h.concept_class ?? route.c;
-    go({ s: h.subject, c, ch: null, i: h.item_id, q: null });
+    go({ s: h.subject, c, ch: null, i: h.item_id, q: null, adv: false });
   };
   const run = async () => {
     const t = text.trim();

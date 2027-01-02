@@ -1,6 +1,6 @@
 // Review screen (2 Jan 2027): level badge, class, book flag, clone grouping, approve forecast; display-mapping file parsing and tree.
 import { describe, expect, it } from 'vitest';
-import { bookLabel, chapterStep, countLabel, groupFamilies, isBookQuestion, levelBadge, questionClass, stepTarget } from '../shared/review.ts';
+import { bookLabel, chapterStep, clampLeftWidth, countLabel, groupFamilies, isAdvanced, isBookQuestion, LEFT_WIDTH, levelBadge, questionClass, stepTarget } from '../shared/review.ts';
 import { parseRoute } from '../web/src/logic.ts';
 import { buildTree, duplicatesInFile, mapColumns, parseMapSheet, pickMapSheet, type Cell } from '../shared/display-map.ts';
 
@@ -98,6 +98,35 @@ describe('previous / next (arrows and keyboard ← →)', () => {
   });
 });
 
+describe('Achiever view: L4 + L5 as the card badge', () => {
+  const q = (o: Record<string, unknown>) => ({ subject: 'math', tier: null, math_difficulty: null, question_level: null, science_question_type: null, ...o }) as Parameters<typeof isAdvanced>[0];
+  it('Math: tier Achiever / Super Achiever only (Complex is L3)', () => {
+    expect(isAdvanced(q({ tier: 'Achiever' }))).toBe(true);
+    expect(isAdvanced(q({ tier: 'Super Achiever', math_difficulty: 'Simple' }))).toBe(true);
+    expect(isAdvanced(q({ math_difficulty: 'Complex' }))).toBe(false);
+  });
+  it('English: question level 4–5; Science: question type 4–5', () => {
+    expect([3, 4, 5].map((n) => isAdvanced(q({ subject: 'grammar', question_level: n })))).toEqual([false, true, true]);
+    expect([3, 4, 5, 6].map((n) => isAdvanced(q({ subject: 'science', science_question_type: n })))).toEqual([false, true, true, false]);
+  });
+});
+
+describe('splitter width', () => {
+  it('default when nothing is stored; kept between the minimum and 60% of the window (at most 760)', () => {
+    expect(clampLeftWidth(null, 1600)).toBe(LEFT_WIDTH.def);
+    expect(clampLeftWidth(Number.NaN, 1600)).toBe(LEFT_WIDTH.def);
+    expect(clampLeftWidth(100, 1600)).toBe(LEFT_WIDTH.min);
+    expect(clampLeftWidth(2000, 1600)).toBe(760);
+    expect(clampLeftWidth(700, 1000)).toBe(600);
+    expect(clampLeftWidth(512.6, 1600)).toBe(513);
+  });
+  it('a narrow window never goes below the minimum, and the default shrinks to fit', () => {
+    expect(clampLeftWidth(500, 300)).toBe(LEFT_WIDTH.min);
+    expect(clampLeftWidth(null, 500)).toBe(300);   // 60% of 500
+    expect(clampLeftWidth(null, 400)).toBe(LEFT_WIDTH.min);
+  });
+});
+
 describe('labelled counts', () => {
   it('"120 micro-concepts · 1,592 questions", singular for one, either part alone', () => {
     expect(countLabel(120, 1592)).toBe('120 micro-concepts · 1,592 questions');
@@ -109,8 +138,9 @@ describe('labelled counts', () => {
 
 describe('route', () => {
   it('chapter number or Unplaced; no "all classes" any more', () => {
-    expect(parseRoute('#/review-items?s=science&c=4&ch=12&i=C4-01-003&q=sq000123')).toEqual({ name: 'review-items', s: 'science', c: 4, ch: 12, i: 'C4-01-003', q: 'SQ000123' });
-    expect(parseRoute('#/review-items?s=math&c=5&ch=u&i=~none&all=1')).toEqual({ name: 'review-items', s: 'math', c: 5, ch: 'u', i: '~none', q: null });
+    expect(parseRoute('#/review-items?s=science&c=4&ch=12&i=C4-01-003&q=sq000123')).toEqual({ name: 'review-items', s: 'science', c: 4, ch: 12, i: 'C4-01-003', q: 'SQ000123', adv: false });
+    expect(parseRoute('#/review-items?s=math&c=5&ch=u&i=~none&all=1')).toEqual({ name: 'review-items', s: 'math', c: 5, ch: 'u', i: '~none', q: null, adv: false });
+    expect(parseRoute('#/review-items?s=grammar&c=6&ch=3&i=MCR-0500&adv=1')).toMatchObject({ ch: 3, i: 'MCR-0500', adv: true });
     expect(parseRoute('#/review-items?c=9&ch=x&i=~first')).toMatchObject({ s: 'math', c: 1, ch: null, i: '~first' });
   });
 });

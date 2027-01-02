@@ -52,7 +52,7 @@ export type Route =
   | ({ name: 'mapping' } & MapRoute)
   | ({ name: 'levels' } & LevelRoute)
   /** Review screen (2 Jan 2027): display chapter › topic › micro-concept with its questions; i = the open item ('~none' = no primary) */
-  | { name: 'review-items'; s: 'math' | 'grammar' | 'science'; c: number; ch: number | 'u' | null; i: string | null; q: string | null }
+  | { name: 'review-items'; s: 'math' | 'grammar' | 'science'; c: number; ch: number | 'u' | null; i: string | null; q: string | null; adv: boolean }
   /** Upload display mapping (2 Jan 2027) */
   | { name: 'display-mapping'; s: 'math' | 'grammar' | 'science' }
   | { name: 'notfound' };
@@ -92,7 +92,7 @@ export function parseRoute(hash: string): Route {
     const i = qs.get('i'); const q = qs.get('q'); const ch = qs.get('ch');
     return { name: 'review-items', s: sub, c, ch: ch === 'u' ? 'u' : ch && /^[1-9]\d{0,2}$/.test(ch) ? Number(ch) : null,
       i: i && /^(~none|~first|~last|MCR-\d{4,6}|G\d{1,9}|C[1-6]-[0-9A-Z]{2,4}-\d{3})$/.test(i) ? i : null,
-      q: q && /^[A-Z0-9-]{3,20}$/i.test(q) ? q.toUpperCase() : null };
+      q: q && /^[A-Z0-9-]{3,20}$/i.test(q) ? q.toUpperCase() : null, adv: qs.get('adv') === '1' };
   }
   if (p[0] === 'held-out') return { name: 'held', id: /^\d+$/.test(qs.get('id') ?? '') ? Number(qs.get('id')) : null, status: ['held', 'placed', 'discarded', 'all'].includes(qs.get('status') ?? '') ? qs.get('status')! : 'held' };
   if (p[0] === 'proposed') return { name: 'proposed', kind: qs.get('kind'), item: itemParamOk(qs.get('item')) };
