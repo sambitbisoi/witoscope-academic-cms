@@ -19,7 +19,7 @@ export const rememberBrowse = (hash: string) => { try { localStorage.setItem(LAS
 const lastBrowse = () => { try { return localStorage.getItem(LAST_BROWSE) ?? '#/browse/math/6'; } catch { return '#/browse/math/6'; } };
 
 export function Shell({ email, route, children }: { email?: string; route: Route; children: ReactNode }) {
-  const section = route.name === 'browse' || route.name === 'question' || route.name === 'concept' ? 'browse' : route.name === 'imports' || route.name === 'import' ? 'imports' : route.name === 'review' || route.name === 'passages' || route.name === 'passage' ? 'review' : route.name === 'proposed' ? 'proposed' : route.name === 'map' ? 'map' : route.name === 'held' ? 'held' : route.name === 'micro' || route.name === 'discovery' || route.name === 'mapping' || route.name === 'levels' ? 'micro' : route.name === 'decisions' ? 'decisions' : route.name.startsWith('course') ? 'courses' : 'home';
+  const section = route.name === 'browse' || route.name === 'question' || route.name === 'concept' ? 'browse' : route.name === 'imports' || route.name === 'import' ? 'imports' : route.name === 'review' || route.name === 'passages' || route.name === 'passage' ? 'review' : route.name === 'review-items' ? 'review-items' : route.name === 'display-mapping' ? 'display-mapping' : route.name === 'proposed' ? 'proposed' : route.name === 'map' ? 'map' : route.name === 'held' ? 'held' : route.name === 'micro' || route.name === 'discovery' || route.name === 'mapping' || route.name === 'levels' ? 'micro' : route.name === 'decisions' ? 'decisions' : route.name.startsWith('course') ? 'courses' : 'home';
   return (
     <div className="page">
       <header>
@@ -29,12 +29,14 @@ export function Shell({ email, route, children }: { email?: string; route: Route
           <a href={lastBrowse()} className={section === 'browse' ? 'active' : ''}>Browse</a>
           <a href="#/map" className={section === 'map' ? 'active' : ''}>Curriculum</a>
           <a href="#/courses" className={section === 'courses' ? 'active' : ''}>Courses</a>
-          <a href="#/review" className={section === 'review' ? 'active' : ''}>Review</a>
+          <a href="#/review-items" className={section === 'review-items' ? 'active' : ''}>Review</a>
+          <a href="#/review" className={section === 'review' ? 'active' : ''}>Review queue</a>
           <a href="#/proposed" className={section === 'proposed' ? 'active' : ''}>Proposed</a>
           <a href="#/micro-concepts" className={section === 'micro' ? 'active' : ''}>Micro-concepts</a>
           <a href="#/decisions" className={section === 'decisions' ? 'active' : ''}>Decisions</a>
           <a href="#/held-out" className={section === 'held' ? 'active' : ''}>Held out</a>
           <a href="#/imports" className={section === 'imports' ? 'active' : ''}>Imports</a>
+          <a href="#/display-mapping" className={section === 'display-mapping' ? 'active' : ''}>Display mapping</a>
         </nav>
         <div className="header-right">
           <ExpandSwitch />

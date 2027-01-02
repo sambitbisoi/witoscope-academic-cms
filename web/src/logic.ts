@@ -51,6 +51,10 @@ export type Route =
   | ({ name: 'discovery' } & DiscRoute)
   | ({ name: 'mapping' } & MapRoute)
   | ({ name: 'levels' } & LevelRoute)
+  /** Review screen (2 Jan 2027): display chapter › topic › micro-concept with its questions; i = the open item ('~none' = no primary) */
+  | { name: 'review-items'; s: 'math' | 'grammar' | 'science'; c: number; i: string | null; q: string | null; all: boolean }
+  /** Upload display mapping (2 Jan 2027) */
+  | { name: 'display-mapping'; s: 'math' | 'grammar' | 'science' }
   | { name: 'notfound' };
 
 export function parseRoute(hash: string): Route {
@@ -81,6 +85,14 @@ export function parseRoute(hash: string): Route {
   if (p[0] === 'micro-concepts' && p[1] === 'class-levels') return { name: 'levels', ...parseLevelRoute(qs) };
   if (p[0] === 'micro-concepts' && p[1] === 'discovery') return { name: 'discovery', ...parseDiscRoute(qs) };
   if (p[0] === 'micro-concepts') return { name: 'micro', sel: parseMicroSel(qs.get('sel')) };
+  if (p[0] === 'review-items' || p[0] === 'display-mapping') {
+    const sub = (['math', 'grammar', 'science'] as const).find((x) => x === qs.get('s')) ?? 'math';
+    if (p[0] === 'display-mapping') return { name: 'display-mapping', s: sub };
+    const c = /^[1-6]$/.test(qs.get('c') ?? '') ? Number(qs.get('c')) : 1;
+    const i = qs.get('i'); const q = qs.get('q');
+    return { name: 'review-items', s: sub, c, i: i && /^(~none|MCR-\d{4,6}|G\d{1,9}|P\d{1,9}|C[1-6]-[0-9A-Z]{2,4}-\d{3})$/.test(i) ? i : null,
+      q: q && /^[A-Z0-9-]{3,20}$/i.test(q) ? q.toUpperCase() : null, all: qs.get('all') === '1' };
+  }
   if (p[0] === 'held-out') return { name: 'held', id: /^\d+$/.test(qs.get('id') ?? '') ? Number(qs.get('id')) : null, status: ['held', 'placed', 'discarded', 'all'].includes(qs.get('status') ?? '') ? qs.get('status')! : 'held' };
   if (p[0] === 'proposed') return { name: 'proposed', kind: qs.get('kind'), item: itemParamOk(qs.get('item')) };
   if (p[0] === 'map') {

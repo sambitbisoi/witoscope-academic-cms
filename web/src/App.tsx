@@ -22,6 +22,8 @@ import { CourseEditor, CoursesScreen } from './Courses';
 import { CloneScreen, CompareScreen, UploadScreen } from './CourseTools';
 import { configError, isAdmin, supabase } from './supabase';
 import { setPrefUser } from './viewPrefs';
+import { ReviewScreen } from './ReviewScreen';
+import { DisplayMappingScreen } from './DisplayMapping';
 
 type Access = 'checking' | 'admin' | 'denied' | 'error';
 
@@ -118,6 +120,8 @@ function Home({ email }: { email?: string }) {
         : route.name === 'discovery' ? <main className="wide"><DiscoveryScreen route={route} /></main>
         : route.name === 'mapping' ? <main className="wide mapping-main"><MappingScreen route={route} /></main>
         : route.name === 'levels' ? <main className="wide"><ClassLevelsScreen route={route} /></main>
+        : route.name === 'review-items' ? <ReviewScreen route={route} />
+        : route.name === 'display-mapping' ? <main className="wide"><DisplayMappingScreen subject={route.s} /></main>
         : route.name === 'imports' ? <main><ImportsList /></main>
         : route.name === 'import' ? <main><ImportDetail id={route.id} /></main>
         : <main><p>Page not found. <a href="#/">Home</a></p></main>}
