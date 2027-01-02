@@ -70,12 +70,12 @@ export interface TreeChapter<T> { no: string; name: string; topics: TreeTopic<T>
 
 /** Rows in display order → chapters › topics › items, numbered 1. / 1.2 / 1.2.3 with no gaps. A chapter or topic is placed
  *  where it first appears; a later row with the same names joins it (names compared trimmed, case ignored). */
-export function buildTree<T extends { chapter: string; topic: string }>(rows: T[]): TreeChapter<T>[] {
+export function buildTree<T extends { chapter: string; topic: string }>(rows: T[], start = 1): TreeChapter<T>[] {
   const chapters: TreeChapter<T>[] = [];
   const key = (s: string) => s.trim().toLowerCase();
   for (const r of rows) {
     let ch = chapters.find((c) => key(c.name) === key(r.chapter));
-    if (!ch) { ch = { no: String(chapters.length + 1), name: r.chapter.trim(), topics: [] }; chapters.push(ch); }
+    if (!ch) { ch = { no: String(chapters.length + start), name: r.chapter.trim(), topics: [] }; chapters.push(ch); }
     let tp = ch.topics.find((t) => key(t.name) === key(r.topic));
     if (!tp) { tp = { no: `${ch.no}.${ch.topics.length + 1}`, name: r.topic.trim(), items: [] }; ch.topics.push(tp); }
     tp.items.push({ no: `${tp.no}.${tp.items.length + 1}`, item: r });

@@ -1,155 +1,220 @@
-// Review screen (Sambit's brief, 2 Jan 2027): Class · Subject · All classes · search. Left: display chapter › display topic ›
-// micro-concept (Science: content row) with question counts, then Unplaced. Right: the questions whose PRIMARY is the selected
-// item, one light query per item, drawn as you scroll, pictures loaded when seen. Approve / Reject act on the micro-concept only.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { buildTree, type TreeChapter } from '../../shared/display-map.ts';
-import { approveForecast, bookLabel, groupFamilies, isBookQuestion, levelBadge, STATUS_TEXT, type Card, type Subject, type Unit } from '../../shared/review.ts';
+// Review screen (Sambit, 2 Jan 2027): quick browsing, nothing is approved or rejected here. Header: Class · Subject · display
+// chapter drop-down (Unplaced last) · search. Left: only the selected chapter's topics and micro-concepts (Science: content
+// rows), loaded per chapter, with ‹ › for the previous / next chapter. Right: the selected micro-concept (description, key
+// attributes, ‹ › and the keyboard ← →) and the questions whose PRIMARY it is, drawn as you scroll, pictures loaded when seen.
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { buildTree } from '../../shared/display-map.ts';
+import { bookLabel, countLabel, groupFamilies, isBookQuestion, levelBadge, STATUS_TEXT, stepTarget, type Card, type ChapterRef, type Subject, type Unit } from '../../shared/review.ts';
 import { Id } from './Id';
 import { signedUrl } from './imageApi';
-import { approveItem, itemInfo, itemQuestions, questionInfo, rejectItem, reviewSearch, reviewTree, type ApproveItemResult, type ItemInfo,
-  type QuestionInfo, type SearchResult, type Tree, type TreeRow, type UnplacedItem } from './reviewScreenApi';
+import { itemInfo, itemQuestions, questionInfo, reviewChapter, reviewChapters, reviewSearch, reviewUnplaced, type Chapter, type Chapters,
+  type ItemInfo, type ListItem, type QuestionInfo, type SearchResult, type Unplaced } from './reviewScreenApi';
 import { attrLabel, attrValue, hiddenFor } from './reviewLabels';
 
-type R = { s: Subject; c: number; i: string | null; q: string | null; all: boolean };
+type R = { s: Subject; c: number; ch: ChapterRef | null; i: string | null; q: string | null };
 const SUBJECTS: { id: Subject; label: string }[] = [{ id: 'math', label: 'Math' }, { id: 'grammar', label: 'English' }, { id: 'science', label: 'Science' }];
 const NONE = '~none';
 const PAGE = 15;
+const itemWord = (s: Subject) => (s === 'science' ? 'content row' : 'micro-concept');
 
 export const reviewHash = (r: R) => {
   const p = new URLSearchParams({ s: r.s, c: String(r.c) });
+  if (r.ch !== null) p.set('ch', String(r.ch));
   if (r.i) p.set('i', r.i);
   if (r.q) p.set('q', r.q);
-  if (r.all) p.set('all', '1');
   return `#/review-items?${p.toString()}`;
 };
 const go = (r: R) => { location.hash = reviewHash(r); };
+/** Fill in what the route left open (chapter, first / last item) without adding a history entry. */
+const settle = (r: R) => { history.replaceState(null, '', reviewHash(r)); window.dispatchEvent(new HashChangeEvent('hashchange')); };
+const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+
+type Loaded = { kind: 'chapter'; data: Chapter; ms: number } | { kind: 'unplaced'; data: Unplaced; ms: number };
 
 export function ReviewScreen({ route }: { route: R }) {
-  const [tree, setTree] = useState<Tree | null>(null);
-  const [treeErr, setTreeErr] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const [loadMs, setLoadMs] = useState<number | null>(null);
+  const [chapters, setChapters] = useState<Chapters | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  // the drop-down: reload on class / subject; when no chapter is given (search, first visit) it also says where the item is
   useEffect(() => {
     let live = true;
-    setTree(null); setTreeErr(null);
-    const t = performance.now();
-    reviewTree(route.s, route.c).then((x) => { if (live) { setTree(x); setLoadMs(Math.round(performance.now() - t)); } }).catch((e) => live && setTreeErr((e as Error).message));
+    setErr(null);
+    const needsPlace = route.ch === null;
+    const item = needsPlace && route.i && !route.i.startsWith('~') ? route.i : null;
+    if (!needsPlace && chapters && chapters.subject === route.s && chapters.class === route.c) return;
+    reviewChapters(route.s, route.c, item).then((x) => {
+      if (!live) return;
+      setChapters(x);
+      if (needsPlace) {
+        const ch: ChapterRef = route.i === NONE ? 'u' : item ? x.item_chapter ?? 'u' : x.chapters.length ? 1 : 'u';
+        settle({ ...route, ch, i: route.i ?? '~first' });
+      }
+    }).catch((e) => live && setErr((e as Error).message));
     return () => { live = false; };
-  }, [route.s, route.c, tick]);
-  const chapters = useMemo(() => (tree ? buildTree(tree.rows) : []), [tree]);
-  const selectedRow = tree?.rows.find((r) => r.item_id === route.i) ?? null;
-  const selectedUnplaced = tree?.unplaced.items.find((u) => u.item_id === route.i) ?? null;
+  }, [route.s, route.c, route.ch, route.i]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const ready = chapters && chapters.subject === route.s && chapters.class === route.c && route.ch !== null;
   return (
     <main className="wide rv-main">
       <div className="rv-bar">
         <h1>Review</h1>
         <div className="rv-seg" role="group" aria-label="Class">
-          {[1, 2, 3, 4, 5, 6].map((c) => <button key={c} className={c === route.c ? 'on' : ''} onClick={() => go({ ...route, c, i: null, q: null })}>Class {c}</button>)}
+          {[1, 2, 3, 4, 5, 6].map((c) => <button key={c} className={c === route.c ? 'on' : ''} onClick={() => go({ s: route.s, c, ch: null, i: null, q: null })}>Class {c}</button>)}
         </div>
         <div className="rv-seg" role="group" aria-label="Subject">
-          {SUBJECTS.map((s) => <button key={s.id} className={s.id === route.s ? 'on' : ''} onClick={() => go({ ...route, s: s.id, i: null, q: null })}>{s.label}</button>)}
+          {SUBJECTS.map((s) => <button key={s.id} className={s.id === route.s ? 'on' : ''} onClick={() => go({ s: s.id, c: route.c, ch: null, i: null, q: null })}>{s.label}</button>)}
         </div>
-        <label className="rv-toggle" title="Off: only questions of the selected class. On: every class, with the class on each question.">
-          <input type="checkbox" checked={route.all} onChange={(e) => go({ ...route, all: e.target.checked })} /> All classes
-        </label>
+        <select className="rv-chapter-pick" aria-label="Display chapter" value={route.ch === null ? '' : String(route.ch)} disabled={!ready}
+          onChange={(e) => go({ ...route, ch: e.target.value === 'u' ? 'u' : Number(e.target.value), i: '~first', q: null })}>
+          {route.ch === null && <option value="">Loading…</option>}
+          {chapters?.chapters.map((c) => <option key={c.no} value={c.no}>{c.no}. {c.name} — {countLabel(c.n_items, null, itemWord(route.s))}</option>)}
+          <option value="u">Unplaced</option>
+        </select>
         <SearchBox route={route} />
       </div>
-      {treeErr ? <p className="error">Couldn't load the list: {treeErr}</p> : !tree ? <p className="muted">Loading…</p> : (
-        <div className="rv-body">
-          <aside className="rv-left" aria-label="Display chapters, topics and micro-concepts">
-            <p className="muted small">
-              {tree.upload ? <>Mapping: {tree.upload.file_name ?? 'upload'} · {new Date(tree.upload.created_at).toLocaleDateString()} · {tree.rows.length} in class {route.c}</>
-                : <>No display mapping for {SUBJECTS.find((s) => s.id === route.s)!.label} yet. <a href={`#/display-mapping?s=${route.s}`}>Upload one</a>.</>}
-              {loadMs !== null && <span title="time to load this list"> · {loadMs} ms</span>}
-            </p>
-            <TreeList key={`${route.s}|${route.c}`} chapters={chapters} route={route} />
-            <Unplaced tree={tree} route={route} />
-          </aside>
-          <section className="rv-right">
-            {route.i ? <ItemPanel key={`${route.s}|${route.c}|${route.i}|${route.all}|${tick}`} route={route} row={selectedRow} unplaced={selectedUnplaced} onChanged={() => setTick((t) => t + 1)} />
-              : <p className="muted">Pick a micro-concept on the left{route.s === 'science' ? ' (Science: a content row)' : ''}, or search.</p>}
-          </section>
-        </div>
+      {err ? <p className="error">Couldn't load the chapters: {err}</p> : !ready ? <p className="muted">Loading…</p> : (
+        <Body key={`${route.s}|${route.c}|${route.ch}`} route={route} chapters={chapters} />
       )}
     </main>
   );
 }
 
-// ---------------------------------------------------------------- left list
-function count(r: { n_class: number; n_all: number; open_class: number; open_all: number }, all: boolean) {
-  const n = all ? r.n_all : r.n_class, open = all ? r.open_all : r.open_class;
-  return <span className="rv-count" title={`${n} question${n === 1 ? '' : 's'}${open ? `, ${open} not approved` : ''}`}>{n}{open && open < n ? <small> · {open} open</small> : null}</span>;
+function Body({ route, chapters }: { route: R; chapters: Chapters }) {
+  const ch = route.ch!;
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    const t = performance.now();
+    const p: Promise<Loaded> = ch === 'u'
+      ? reviewUnplaced(route.s, route.c).then((data) => ({ kind: 'unplaced' as const, data, ms: Math.round(performance.now() - t) }))
+      : reviewChapter(route.s, route.c, ch).then((data) => ({ kind: 'chapter' as const, data, ms: Math.round(performance.now() - t) }));
+    p.then((x) => live && setLoaded(x)).catch((e) => live && setErr((e as Error).message));
+    return () => { live = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the items in list order (what ‹ › and ← → walk through)
+  const items: ListItem[] = useMemo(() => !loaded ? [] : loaded.kind === 'chapter' ? loaded.data.rows : loaded.data.items, [loaded]);
+  const order = useMemo(() => {
+    if (!loaded) return [];
+    const ids = items.map((x) => x.item_id);
+    return loaded.kind === 'unplaced' && loaded.data.no_primary ? [NONE, ...ids] : ids;
+  }, [loaded, items]);
+  const nChapters = chapters.chapters.length;
+
+  // '~first' / '~last' (or no item: the first) → the real item, once the chapter is here
+  useEffect(() => {
+    if (!loaded || (route.i && route.i !== '~first' && route.i !== '~last') || (!route.i && !order.length)) return;
+    settle({ ...route, i: (route.i === '~last' ? order[order.length - 1] : order[0]) ?? null });
+  }, [loaded, route, order]);
+
+  const step = useCallback((dir: 1 | -1) => {
+    const t = stepTarget(ch, order, route.i, nChapters, dir);
+    if (t) go({ ...route, ch: t.ch, i: t.i, q: null });
+  }, [ch, order, route, nChapters]);
+  const stepChapter = (dir: 1 | -1) => {
+    const t = stepTarget(ch, [], null, nChapters, dir);
+    if (t) go({ ...route, ch: t.ch, i: '~first', q: null });
+  };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (typing(e.target) || document.querySelector('.modal')) return;
+      e.preventDefault();
+      step(e.key === 'ArrowRight' ? 1 : -1);
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [step]);
+
+  const chName = ch === 'u' ? 'Unplaced' : `${ch}. ${chapters.chapters.find((c) => c.no === ch)?.name ?? ''}`;
+  const nQ = items.reduce((a, x) => a + x.n, 0) + (loaded?.kind === 'unplaced' ? loaded.data.no_primary : 0);
+  const selected = items.find((x) => x.item_id === route.i) ?? null;
+  const selectedRow = loaded?.kind === 'chapter' ? loaded.data.rows.find((x) => x.item_id === route.i) ?? null : null;
+  const canPrev = !!stepTarget(ch, order, route.i, nChapters, -1), canNext = !!stepTarget(ch, order, route.i, nChapters, 1);
+  return (
+    <div className="rv-body">
+      <aside className="rv-left" aria-label="Topics and micro-concepts of the chapter">
+        <div className="rv-left-head">
+          <div>
+            <h2>{chName}</h2>
+            <div className="muted small">{loaded ? countLabel(items.length, nQ, itemWord(route.s)) : 'Loading…'}{loaded && <span title="time to load this chapter"> · {loaded.ms} ms</span>}</div>
+          </div>
+          <span className="rv-arrows">
+            <button className="rv-arrow" aria-label="Previous chapter" title="Previous chapter" disabled={!stepTarget(ch, [], null, nChapters, -1)} onClick={() => stepChapter(-1)}>‹</button>
+            <button className="rv-arrow" aria-label="Next chapter" title="Next chapter" disabled={!stepTarget(ch, [], null, nChapters, 1)} onClick={() => stepChapter(1)}>›</button>
+          </span>
+        </div>
+        {!chapters.upload && <p className="muted small">No display mapping for {SUBJECTS.find((s) => s.id === route.s)!.label} yet. <a href={`#/display-mapping?s=${route.s}`}>Upload one</a>.</p>}
+        {err ? <p className="error">{err}</p> : !loaded ? null : loaded.kind === 'chapter'
+          ? <ChapterList data={loaded.data} route={route} />
+          : <UnplacedList data={loaded.data} route={route} />}
+      </aside>
+      <section className="rv-right">
+        {route.i && !route.i.startsWith('~') || route.i === NONE
+          ? <ItemPanel key={`${route.s}|${route.c}|${route.i}`} route={route} item={selected} where={selectedRow ? `${selectedRow.chapter} › ${selectedRow.topic}` : ch === 'u' ? 'Unplaced' : chName}
+              canPrev={canPrev} canNext={canNext} onStep={step} />
+          : <p className="muted">{loaded && !order.length ? 'Nothing in this chapter.' : `Pick a ${itemWord(route.s)} on the left, or search.`}</p>}
+      </section>
+    </div>
+  );
 }
 
-function TreeList({ chapters, route }: { chapters: TreeChapter<TreeRow>[]; route: R }) {
-  const openCh = chapters.find((c) => c.topics.some((t) => t.items.some((i) => i.item.item_id === route.i)))?.no ?? null;
-  const [open, setOpen] = useState<Set<string>>(new Set(openCh ? [openCh] : chapters.slice(0, 1).map((c) => c.no)));
-  useEffect(() => { if (openCh) setOpen((o) => (o.has(openCh) ? o : new Set([...o, openCh]))); }, [openCh]);
+// ---------------------------------------------------------------- left list (one chapter)
+const qLabel = (x: { n: number; open: number }) => (
+  <span className="rv-count" title={x.open ? `${x.open} not approved` : 'all approved'}>{countLabel(null, x.n)}{x.open && x.open < x.n ? <small> · {x.open} open</small> : null}</span>
+);
+
+function useScrollSelected(dep: unknown) {
   const selRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {   // scroll the list itself (not the page) so the selected item is in view
     const el = selRef.current, box = el?.closest('.rv-left') as HTMLElement | null;
     if (!el || !box) return;
     const top = el.offsetTop, h = box.clientHeight;
     if (top < box.scrollTop || top > box.scrollTop + h - 40) box.scrollTop = Math.max(0, top - h / 3);
-  }, [route.i, openCh]);
-  if (!chapters.length) return null;
+  }, [dep]);
+  return selRef;
+}
+
+function ItemButton({ x, no, route, selRef }: { x: ListItem; no?: string; route: R; selRef: React.MutableRefObject<HTMLButtonElement | null> }) {
+  const sel = x.item_id === route.i;
+  return (
+    <button ref={sel ? selRef : undefined} className={`rv-item${sel ? ' sel' : ''}${x.live ? '' : ' dead'}`} onClick={() => go({ ...route, i: x.item_id, q: null })}>
+      {no && <span className="rv-no">{no}</span>} <span className="rv-name">{x.name ?? '(not found)'}</span> <Id>{x.item_id}</Id>
+      {!x.live && <span className="badge failed">{x.status ?? 'unknown'}</span>} {qLabel(x)}
+    </button>
+  );
+}
+
+function ChapterList({ data, route }: { data: Chapter; route: R }) {
+  const tree = useMemo(() => buildTree(data.rows, data.chapter)[0], [data]);
+  const selRef = useScrollSelected(route.i);
+  if (!tree) return <p className="muted">Nothing in this chapter.</p>;
   return (
     <ol className="rv-tree">
-      {chapters.map((ch) => {
-        const n = ch.topics.reduce((a, t) => a + t.items.reduce((b, i) => b + (route.all ? i.item.n_all : i.item.n_class), 0), 0);
-        const isOpen = open.has(ch.no);
-        return (
-          <li key={ch.no}>
-            <button className="rv-ch" aria-expanded={isOpen} onClick={() => setOpen((o) => { const x = new Set(o); if (x.has(ch.no)) x.delete(ch.no); else x.add(ch.no); return x; })}>
-              <span className="rv-caret">{isOpen ? '▾' : '▸'}</span> <span className="rv-no">{ch.no}.</span> {ch.name} <span className="rv-count">{n}</span>
-            </button>
-            {isOpen && (
-              <ol>
-                {ch.topics.map((t) => (
-                  <li key={t.no}>
-                    <div className="rv-topic"><span className="rv-no">{t.no}</span> {t.name}</div>
-                    <ol>
-                      {t.items.map(({ no, item }) => (
-                        <li key={item.item_id}>
-                          <button ref={item.item_id === route.i ? selRef : undefined} className={`rv-item${item.item_id === route.i ? ' sel' : ''}${item.live ? '' : ' dead'}`}
-                            onClick={() => go({ ...route, i: item.item_id, q: null })}>
-                            <span className="rv-no">{no}</span> <span className="rv-name">{item.name ?? '(not found)'}</span> <Id>{item.item_id}</Id>
-                            {!item.live && <span className="badge failed">{item.status ?? 'unknown'}</span>} {count(item, route.all)}
-                          </button>
-                        </li>
-                      ))}
-                    </ol>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </li>
-        );
-      })}
+      {tree.topics.map((t) => (
+        <li key={t.no}>
+          <div className="rv-topic"><span className="rv-no">{t.no}</span> {t.name} <span className="muted small">{countLabel(t.items.length, t.items.reduce((a, i) => a + i.item.n, 0), itemWord(route.s))}</span></div>
+          <ol>{t.items.map(({ no, item }) => <li key={item.item_id}><ItemButton x={item} no={no} route={route} selRef={selRef} /></li>)}</ol>
+        </li>
+      ))}
     </ol>
   );
 }
 
-function Unplaced({ tree, route }: { tree: Tree; route: R }) {
-  const [shown, setShown] = useState(50);
-  const u = tree.unplaced;
-  const nNone = route.all ? u.no_primary_all : u.no_primary_class;
-  if (!nNone && !u.items.length) return null;
+function UnplacedList({ data, route }: { data: Unplaced; route: R }) {
+  const [shown, setShown] = useState(() => Math.max(50, data.items.findIndex((x) => x.item_id === route.i) + 10));
+  const selRef = useScrollSelected(route.i);
+  if (!data.no_primary && !data.items.length) return <p className="muted">Nothing unplaced in class {route.c}.</p>;
   return (
-    <div className="rv-unplaced">
-      <h3>Unplaced</h3>
-      <p className="muted small">Questions of class {route.c} with no primary, and micro-concepts with questions of class {route.c} that the mapping does not list.</p>
+    <>
+      <p className="muted small">Questions of class {route.c} with no primary, and {itemWord(route.s)}s with questions of class {route.c} that the mapping does not list.</p>
       <ol className="rv-tree flat">
-        {nNone > 0 && <li><button className={`rv-item${route.i === NONE ? ' sel' : ''}`} onClick={() => go({ ...route, i: NONE, q: null })}>
-          <span className="rv-name">No micro-concept (no primary)</span> <span className="rv-count">{nNone}</span></button></li>}
-        {u.items.slice(0, shown).map((it: UnplacedItem) => (
-          <li key={it.item_id}><button className={`rv-item${route.i === it.item_id ? ' sel' : ''}${it.live ? '' : ' dead'}`} onClick={() => go({ ...route, i: it.item_id, q: null })}>
-            <span className="rv-name">{it.name ?? '(not found)'}</span> <Id>{it.item_id}</Id>{!it.live && <span className="badge failed">{it.status ?? 'unknown'}</span>} {count(it, route.all)}</button></li>
-        ))}
+        {data.no_primary > 0 && <li><button ref={route.i === NONE ? selRef : undefined} className={`rv-item${route.i === NONE ? ' sel' : ''}`} onClick={() => go({ ...route, i: NONE, q: null })}>
+          <span className="rv-name">No {itemWord(route.s)} (no primary)</span> <span className="rv-count">{countLabel(null, data.no_primary)}</span></button></li>}
+        {data.items.slice(0, shown).map((x) => <li key={x.item_id}><ItemButton x={x} route={route} selRef={selRef} /></li>)}
       </ol>
-      {u.items.length > shown && <button className="link" onClick={() => setShown((n) => n + 100)}>Show more ({u.items.length - shown} left)</button>}
-    </div>
+      {data.items.length > shown && <button className="link" onClick={() => setShown((n) => n + 100)}>Show more ({data.items.length - shown} left)</button>}
+    </>
   );
 }
 
@@ -159,12 +224,12 @@ function SearchBox({ route }: { route: R }) {
   const [res, setRes] = useState<SearchResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { setRes(null); }, [route.s, route.c, route.i, route.q]);
-  const openQuestion = (h: SearchResult['questions'][number]) => { setRes(null); go({ s: h.subject, c: h.class, i: h.item_id ?? NONE, q: h.question_id, all: route.all }); };
+  useEffect(() => { setRes(null); }, [route.s, route.c, route.ch, route.i, route.q]);
+  const openQuestion = (h: SearchResult['questions'][number]) => { setRes(null); go({ s: h.subject, c: h.class, ch: null, i: h.item_id ?? NONE, q: h.question_id }); };
   const openItem = (h: SearchResult['items'][number]) => {
     setRes(null);
     const c = h.mapped_classes.includes(route.c) ? route.c : h.mapped_classes[0] ?? h.concept_class ?? route.c;
-    go({ s: h.subject, c, i: h.item_id, q: null, all: route.all });
+    go({ s: h.subject, c, ch: null, i: h.item_id, q: null });
   };
   const run = async () => {
     const t = text.trim();
@@ -205,7 +270,10 @@ function SearchBox({ route }: { route: R }) {
 }
 
 // ---------------------------------------------------------------- right: one item
-function ItemPanel({ route, row, unplaced, onChanged }: { route: R; row: TreeRow | null; unplaced: UnplacedItem | null; onChanged: () => void }) {
+const ATTR_LABEL: Record<string, string> = { type: 'Type', origin: 'Origin', ceiling: 'Ceiling', concept: 'Concept', concept_class: 'Concept class', kind: 'Kind',
+  group_id: 'Group', row_class: 'Row class', chapter_role: 'Chapter role', core: 'Core', book: 'Book' };
+
+function ItemPanel({ route, item, where, canPrev, canNext, onStep }: { route: R; item: ListItem | null; where: string; canPrev: boolean; canNext: boolean; onStep: (dir: 1 | -1) => void }) {
   const none = route.i === NONE;
   const [cards, setCards] = useState<Card[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -213,14 +281,13 @@ function ItemPanel({ route, row, unplaced, onChanged }: { route: R; row: TreeRow
   const [ms, setMs] = useState<number | null>(null);
   const [visible, setVisible] = useState(PAGE);
   const [info, setInfo] = useState(false);
-  const [confirm, setConfirm] = useState<'approve' | 'reject' | null>(null);
   const subject = route.s;
-  const item = none ? null : route.i!;
+  const id = none ? null : route.i!;
   const pageSize = none ? 50 : 500;
 
   const loadMore = async (from: number) => {
     const t = performance.now();
-    const r = await itemQuestions(subject, item, route.c, route.all, from, pageSize);
+    const r = await itemQuestions(subject, id, route.c, from, pageSize);
     setMs(Math.round(performance.now() - t));
     setTotal(r.total);
     setCards((c) => [...(from ? c ?? [] : []), ...r.questions]);
@@ -258,68 +325,58 @@ function ItemPanel({ route, row, unplaced, onChanged }: { route: R; row: TreeRow
     return () => io.disconnect();
   }, [cards, visible]);
 
-  const name = none ? 'No micro-concept (no primary)' : row?.name ?? unplaced?.name ?? route.i;
-  const status = row?.status ?? unplaced?.status ?? null;
-  const isGroup = !!item && /^G\d+$/.test(item);
-  const isRow = subject === 'science';
-  const where = row ? `${row.chapter} › ${row.topic}` : none ? 'Unplaced' : unplaced ? 'Unplaced: not in the mapping for this class' : 'Not in this class\'s list';
+  const name = none ? `No ${itemWord(subject)} (no primary)` : item?.name ?? route.i;
+  const status = item?.status ?? null;
+  const attrs = Object.entries(item?.attrs ?? {});
   return (
     <div className="rv-item-panel">
       <div className="rv-item-head">
-        <div>
+        <div className="rv-item-main">
           <div className="muted small">{where}</div>
-          <h2>{name} {item && <Id>{item}</Id>} {status && <span className={`badge ${status === 'active' ? 'ok' : status === 'retired' || status === 'rejected' ? 'failed' : 'running'}`}>{status}</span>}
-            {item && <button className="rv-i" title="All stored attributes" aria-label="Micro-concept details" onClick={() => setInfo(true)}>i</button>}</h2>
-          <div className="muted small">{cards ? `${total} question${total === 1 ? '' : 's'}${route.all ? ' (all classes)' : ` of class ${route.c}`}` : 'Loading…'}{ms !== null && ` · ${ms} ms`}</div>
+          <h2>{name} {id && <Id>{id}</Id>} {status && <span className={`badge ${status === 'active' ? 'ok' : status === 'retired' || status === 'rejected' ? 'failed' : 'running'}`}>{status}</span>}
+            {id && <button className="rv-i" title="All stored attributes" aria-label={`Details of ${id}`} onClick={() => setInfo(true)}>i</button>}</h2>
+          {item?.description && <p className="rv-desc">{item.description}</p>}
+          {attrs.length > 0 && <div className="rv-attrs">{attrs.map(([k, v]) => <span key={k} className="chip"><span className="muted">{ATTR_LABEL[k] ?? k}:</span> {typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v)}</span>)}</div>}
+          <div className="muted small">{cards ? `${countLabel(null, total)} of class ${route.c}` : 'Loading…'}{ms !== null && ` · ${ms} ms`}</div>
         </div>
-        {item && (
-          <div className="rv-actions">
-            <button disabled={!cards || isGroup || (status === 'retired')} title={isGroup ? 'A pending discovery group: accept or reject it in Discovery first' : undefined} onClick={() => setConfirm('approve')}>Approve…</button>
-            <button className="secondary" disabled={isGroup || status === 'retired' || status === 'rejected'} title={isGroup ? 'A pending discovery group: reject it in Discovery' : undefined} onClick={() => setConfirm('reject')}>Reject…</button>
-            {isGroup && <p className="muted small">Pending discovery group — decide it in <a href="#/micro-concepts/discovery">Discovery</a>.</p>}
-          </div>
-        )}
+        <span className="rv-arrows" title="Previous / next (keyboard ← →)">
+          <button className="rv-arrow" aria-label={`Previous ${itemWord(subject)}`} disabled={!canPrev} onClick={() => onStep(-1)}>‹</button>
+          <button className="rv-arrow" aria-label={`Next ${itemWord(subject)}`} disabled={!canNext} onClick={() => onStep(1)}>›</button>
+        </span>
       </div>
       {err && <p className="error">Couldn't load the questions: {err}</p>}
-      {cards && !cards.length && <p className="muted">No questions{route.all ? '' : ` of class ${route.c}`} have this as their primary.{!route.all && (row?.n_all || unplaced?.n_all) ? ' Turn on All classes to see the others.' : ''}</p>}
+      {cards && !cards.length && <p className="muted">No questions of class {route.c} have this as their primary.</p>}
       <div className="rv-cards">
-        {units.slice(0, visible).map((u) => <UnitView key={unitIds(u)[0]} u={u} all={route.all} highlight={route.q} />)}
+        {units.slice(0, visible).map((u) => <UnitView key={unitIds(u)[0]} u={u} highlight={route.q} />)}
       </div>
       {cards && visible < units.length && <div ref={sentinel} className="muted small rv-more">Loading more…</div>}
       {none && cards && cards.length < total && <button className="link" onClick={() => void loadMore(cards.length)}>Load 50 more ({total - cards.length} left)</button>}
-      {info && item && <ItemInfoModal subject={subject} item={item} onClose={() => setInfo(false)} />}
-      {confirm === 'approve' && item && cards && (
-        <ApproveModal subject={subject} item={item} isRow={isRow} route={route} cards={cards} total={total}
-          onClose={(changed) => { setConfirm(null); if (changed) onChanged(); }} />
-      )}
-      {confirm === 'reject' && item && (
-        <RejectModal subject={subject} item={item} isRow={isRow} n={row?.n_all ?? unplaced?.n_all ?? null} onClose={(changed) => { setConfirm(null); if (changed) onChanged(); }} />
-      )}
+      {info && id && <ItemInfoModal subject={subject} item={id} onClose={() => setInfo(false)} />}
     </div>
   );
 }
 
 const unitIds = (u: Unit<Card>) => (u.kind === 'single' ? [u.card.question_id] : u.kind === 'family' ? [u.head.question_id, ...u.clones.map((c) => c.question_id)] : u.clones.map((c) => c.question_id));
 
-function UnitView({ u, all, highlight }: { u: Unit<Card>; all: boolean; highlight: string | null }) {
-  if (u.kind === 'single') return <QuestionCard c={u.card} all={all} highlight={highlight} />;
+function UnitView({ u, highlight }: { u: Unit<Card>; highlight: string | null }) {
+  if (u.kind === 'single') return <QuestionCard c={u.card} highlight={highlight} />;
   if (u.kind === 'family') return (
     <div className="rv-family">
       <div className="rv-family-head">{isBookQuestion(u.head) ? 'Book question' : u.head.question_id} and its {u.clones.length} clone{u.clones.length === 1 ? '' : 's'}</div>
-      <QuestionCard c={u.head} all={all} highlight={highlight} />
-      {u.clones.map((c) => <QuestionCard key={c.question_id} c={c} all={all} highlight={highlight} clone />)}
+      <QuestionCard c={u.head} highlight={highlight} />
+      {u.clones.map((c) => <QuestionCard key={c.question_id} c={c} highlight={highlight} clone />)}
     </div>
   );
   return (
     <div className="rv-family orphan">
       <div className="rv-family-head">{u.clones.length} clone{u.clones.length === 1 ? '' : 's'} of <a href={`#/q/${u.parentId}`}>{u.parentId}</a> (the original is not in this list)</div>
-      {u.clones.map((c) => <QuestionCard key={c.question_id} c={c} all={all} highlight={highlight} clone />)}
+      {u.clones.map((c) => <QuestionCard key={c.question_id} c={c} highlight={highlight} clone />)}
     </div>
   );
 }
 
 const LETTERS = 'ABCD';
-function QuestionCard({ c, all, highlight, clone }: { c: Card; all: boolean; highlight: string | null; clone?: boolean }) {
+function QuestionCard({ c, highlight, clone }: { c: Card; highlight: string | null; clone?: boolean }) {
   const [info, setInfo] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
   const hl = highlight === c.question_id;
@@ -339,7 +396,6 @@ function QuestionCard({ c, all, highlight, clone }: { c: Card; all: boolean; hig
         {c.image_status === 'needs_image' && <span className="badge partial">Image needed</span>}
         {c.flagged && <span className="badge partial" title="flagged on a micro-concept link">Flagged</span>}
         {c.bank === 'gold' && <span className="badge running">Gold</span>}
-        {all && <span className="chip">Class {c.class}</span>}
         <span className="rv-card-tools">
           <button className="rv-i" aria-label={`Details of ${c.question_id}`} title="All stored attributes" onClick={() => setInfo(true)}>i</button>
           <a href={`#/q/${c.question_id}`} className="small" title="Open the question page">open ↗</a>
@@ -456,62 +512,6 @@ function ItemInfoModal({ subject, item, onClose }: { subject: Subject; item: str
           {d.attributes && <><h3>Stored attributes</h3><KV obj={d.attributes} subject={subject} /></>}
         </>
       )}
-    </Modal>
-  );
-}
-
-function ApproveModal({ subject, item, isRow, route, cards, total, onClose }: { subject: Subject; item: string; isRow: boolean; route: R; cards: Card[]; total: number; onClose: (changed: boolean) => void }) {
-  const f = approveForecast(cards);
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState<ApproveItemResult | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const run = async () => {
-    setBusy(true); setErr(null);
-    try { setRes(await approveItem({ subject, item, cls: route.c, all: route.all, questionIds: cards.map((c) => c.question_id), note })); }
-    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
-  };
-  if (res) return (
-    <Modal title={`Approved ${item}`} onClose={() => onClose(true)}>
-      <p>{isRow ? 'The content row has no status; only its questions were approved.' : `Micro-concept: ${res.status_before} → ${res.status}.`}</p>
-      <p><strong>{res.approved.length}</strong> question{res.approved.length === 1 ? '' : 's'} approved · {res.already.length} already approved · {res.skipped.length} skipped{res.not_shown ? ` · ${res.not_shown} not shown, not touched` : ''}</p>
-      {res.skipped.length > 0 && <><h3>Skipped</h3><ul className="rv-skipped">{res.skipped.map((s) => <li key={s.question_id}><a href={`#/q/${s.question_id}`}>{s.question_id}</a>: {s.reason.replace(/^v\d+ of \S+ can't be approved yet: /, '')}</li>)}</ul></>}
-      <div className="rv-modal-actions"><button onClick={() => onClose(true)}>Done</button></div>
-    </Modal>
-  );
-  return (
-    <Modal title={`Approve ${item}?`} onClose={() => onClose(false)}>
-      <ul>
-        {!isRow && <li>The micro-concept becomes <strong>active</strong> (its linked misconceptions are not touched).</li>}
-        <li>The <strong>{f.total}</strong> question{f.total === 1 ? '' : 's'} shown {route.all ? '(all classes)' : `of class ${route.c}`}: about <strong>{f.toTry}</strong> to approve, {f.already} already approved{f.imageNeeded ? `, ${f.imageNeeded} with Image needed (will be skipped)` : ''}{f.flagged ? `, ${f.flagged} flagged (skipped)` : ''}.</li>
-        {!route.all && <li>Questions of other classes are not touched.</li>}
-        <li>Every approval rule still applies; anything blocked is skipped and listed.</li>
-        {total > cards.length && <li className="warn">Only the {cards.length} loaded questions are sent.</li>}
-      </ul>
-      <label>Note (optional)<input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} /></label>
-      {err && <p className="error">{err}</p>}
-      <div className="rv-modal-actions"><button onClick={() => void run()} disabled={busy}>{busy ? 'Approving…' : 'Approve'}</button><button className="secondary" onClick={() => onClose(false)}>Cancel</button></div>
-    </Modal>
-  );
-}
-
-function RejectModal({ subject, item, isRow, n, onClose }: { subject: Subject; item: string; isRow: boolean; n: number | null; onClose: (changed: boolean) => void }) {
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const run = async () => {
-    setBusy(true); setErr(null);
-    try { await rejectItem({ subject, item, note }); setDone(true); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
-  };
-  if (done) return <Modal title={`${item} rejected`} onClose={() => onClose(true)}><p>{isRow ? 'The content row is retired.' : 'The micro-concept is retired.'} Its questions were not changed.</p><div className="rv-modal-actions"><button onClick={() => onClose(true)}>Done</button></div></Modal>;
-  return (
-    <Modal title={`Reject ${item}?`} onClose={() => onClose(false)}>
-      <p>This rejects the {isRow ? 'content row' : 'micro-concept'} only. {n === null ? 'Its questions stay as they are.' : <>Its <strong>{n}</strong> question{n === 1 ? '' : 's'} (all classes) stay as they are.</>}</p>
-      <p className="muted small">It is refused if it would change questions{isRow ? ' (a row that live questions use as their direct row can\'t be retired)' : ' (mapping links resolved to it) or if Discovery owns it'}; the reason is shown.</p>
-      <label>Note (optional)<input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} /></label>
-      {err && <p className="error">{err}</p>}
-      <div className="rv-modal-actions"><button className="danger" onClick={() => void run()} disabled={busy}>{busy ? 'Rejecting…' : 'Reject'}</button><button className="secondary" onClick={() => onClose(false)}>Cancel</button></div>
     </Modal>
   );
 }

@@ -52,7 +52,7 @@ export type Route =
   | ({ name: 'mapping' } & MapRoute)
   | ({ name: 'levels' } & LevelRoute)
   /** Review screen (2 Jan 2027): display chapter › topic › micro-concept with its questions; i = the open item ('~none' = no primary) */
-  | { name: 'review-items'; s: 'math' | 'grammar' | 'science'; c: number; i: string | null; q: string | null; all: boolean }
+  | { name: 'review-items'; s: 'math' | 'grammar' | 'science'; c: number; ch: number | 'u' | null; i: string | null; q: string | null }
   /** Upload display mapping (2 Jan 2027) */
   | { name: 'display-mapping'; s: 'math' | 'grammar' | 'science' }
   | { name: 'notfound' };
@@ -89,9 +89,10 @@ export function parseRoute(hash: string): Route {
     const sub = (['math', 'grammar', 'science'] as const).find((x) => x === qs.get('s')) ?? 'math';
     if (p[0] === 'display-mapping') return { name: 'display-mapping', s: sub };
     const c = /^[1-6]$/.test(qs.get('c') ?? '') ? Number(qs.get('c')) : 1;
-    const i = qs.get('i'); const q = qs.get('q');
-    return { name: 'review-items', s: sub, c, i: i && /^(~none|MCR-\d{4,6}|G\d{1,9}|P\d{1,9}|C[1-6]-[0-9A-Z]{2,4}-\d{3})$/.test(i) ? i : null,
-      q: q && /^[A-Z0-9-]{3,20}$/i.test(q) ? q.toUpperCase() : null, all: qs.get('all') === '1' };
+    const i = qs.get('i'); const q = qs.get('q'); const ch = qs.get('ch');
+    return { name: 'review-items', s: sub, c, ch: ch === 'u' ? 'u' : ch && /^[1-9]\d{0,2}$/.test(ch) ? Number(ch) : null,
+      i: i && /^(~none|~first|~last|MCR-\d{4,6}|G\d{1,9}|C[1-6]-[0-9A-Z]{2,4}-\d{3})$/.test(i) ? i : null,
+      q: q && /^[A-Z0-9-]{3,20}$/i.test(q) ? q.toUpperCase() : null };
   }
   if (p[0] === 'held-out') return { name: 'held', id: /^\d+$/.test(qs.get('id') ?? '') ? Number(qs.get('id')) : null, status: ['held', 'placed', 'discarded', 'all'].includes(qs.get('status') ?? '') ? qs.get('status')! : 'held' };
   if (p[0] === 'proposed') return { name: 'proposed', kind: qs.get('kind'), item: itemParamOk(qs.get('item')) };

@@ -1,5 +1,5 @@
-// Review screen + display mapping (0092). One light call per thing shown: the left list, one item's questions, the "i" pop-ups
-// (loaded only on click), search, the upload preview and save, approve / reject of the micro-concept.
+// Review screen + display mapping (0092). One light call per thing shown: the chapter drop-down, one chapter, one item's questions, the "i" pop-ups
+// (loaded only on click), search, the upload preview and save. Browsing only: nothing is approved or rejected here.
 import type { Card, Subject } from '../../shared/review.ts';
 import { supabase } from './supabase';
 
@@ -9,17 +9,24 @@ const rpc = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => 
   return data as T;
 };
 
-export interface TreeRow { position: number; chapter: string; topic: string; item_id: string; name: string | null; status: string | null; kind: string | null;
-  live: boolean; replaced_by: string | null; n_class: number; n_all: number; open_class: number; open_all: number }
-export interface UnplacedItem { item_id: string; name: string | null; status: string | null; kind: string; live: boolean; replaced_by: string | null;
-  n_class: number; n_all: number; open_class: number; open_all: number }
-export interface Tree { subject: Subject; class: number; upload: { upload_id: number; file_name: string | null; created_at: string; n_rows: number } | null;
-  rows: TreeRow[]; unplaced: { no_primary_class: number; no_primary_all: number; items: UnplacedItem[] } }
+export interface Upload { upload_id: number; file_name: string | null; created_at: string; n_rows: number }
+export interface Chapters { subject: Subject; class: number; upload: Upload | null;
+  chapters: { no: number; name: string; n_topics: number; n_items: number }[]; item_chapter: number | null }
+/** One item of the left list (a mapping row, or an Unplaced item). */
+export interface ListItem { item_id: string; name: string | null; status: string | null; kind: string | null; live: boolean; replaced_by: string | null;
+  description: string | null; attrs: Record<string, string | number | boolean> | null; n: number; open: number }
+export interface ChapterRow extends ListItem { position: number; chapter: string; topic: string }
+export interface Chapter { subject: Subject; class: number; chapter: number; n_chapters: number; rows: ChapterRow[] }
+export interface Unplaced { subject: Subject; class: number; no_primary: number; items: ListItem[] }
 
-export const reviewTree = (subject: Subject, cls: number) => rpc<Tree>('cms_review_tree', { p_subject: subject, p_class: cls });
+export const reviewChapters = (subject: Subject, cls: number, item?: string | null) =>
+  rpc<Chapters>('cms_review_chapters', { p_subject: subject, p_class: cls, p_item: item ?? null });
+export const reviewChapter = (subject: Subject, cls: number, chapter: number) =>
+  rpc<Chapter>('cms_review_chapter', { p_subject: subject, p_class: cls, p_chapter: chapter });
+export const reviewUnplaced = (subject: Subject, cls: number) => rpc<Unplaced>('cms_review_unplaced', { p_subject: subject, p_class: cls });
 /** item null = questions with no primary (paged). */
-export const itemQuestions = (subject: Subject, item: string | null, cls: number, all: boolean, offset = 0, limit = 500) =>
-  rpc<{ total: number; questions: Card[] }>('cms_review_item_questions', { p_subject: subject, p_item: item, p_class: cls, p_all: all, p_offset: offset, p_limit: limit });
+export const itemQuestions = (subject: Subject, item: string | null, cls: number, offset = 0, limit = 500) =>
+  rpc<{ total: number; questions: Card[] }>('cms_review_item_questions', { p_subject: subject, p_item: item, p_class: cls, p_offset: offset, p_limit: limit });
 export const questionInfo = (id: string) => rpc<QuestionInfo | null>('cms_review_question_info', { p_question_id: id });
 export const itemInfo = (subject: Subject, item: string) => rpc<ItemInfo>('cms_review_item_info', { p_subject: subject, p_item: item });
 export const reviewSearch = (text: string) => rpc<SearchResult>('cms_review_search', { p_text: text });
@@ -46,13 +53,6 @@ export interface SearchResult {
   questions: { question_id: string; subject: Subject; class: number; retired: boolean; status: string; text: string; item_id: string | null; item_name: string | null; mapped: boolean }[];
   items: { subject: Subject; item_id: string; name: string | null; status: string; live: boolean; replaced_by: string | null; mapped_classes: number[]; concept_class: number | null }[];
 }
-
-export interface ApproveItemResult { item: string; status_before: string | null; status: string | null; approved: { question_id: string }[];
-  already: { question_id: string }[]; skipped: { question_id: string; reason: string }[]; not_shown: number }
-export const approveItem = (p: { subject: Subject; item: string; cls: number; all: boolean; questionIds: string[]; note?: string }) =>
-  rpc<ApproveItemResult>('cms_review_approve_item', { p_subject: p.subject, p_item: p.item, p_class: p.cls, p_all: p.all, p_question_ids: p.questionIds, p_note: p.note?.trim() || null });
-export const rejectItem = (p: { subject: Subject; item: string; note?: string }) =>
-  rpc<{ item: string; status: string }>('cms_review_reject_item', { p_subject: p.subject, p_item: p.item, p_note: p.note?.trim() || null });
 
 // ---------------------------------------------------------------- display mapping
 export interface CheckProblem { row: number; class: number | null; chapter: string | null; topic: string | null; item: string | null;

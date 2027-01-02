@@ -67,12 +67,31 @@ export function groupFamilies<T extends { question_id: string; parent_question_i
 }
 
 /** What Approve would do with the questions shown (the server decides; this is the confirm box's forecast). */
-export function approveForecast(cards: Pick<Card, 'question_id' | 'status' | 'image_status' | 'flagged'>[]) {
-  const already = cards.filter((c) => c.status === 'approved');
-  const imageNeeded = cards.filter((c) => c.status !== 'approved' && c.image_status === 'needs_image');
-  const flagged = cards.filter((c) => c.status !== 'approved' && c.image_status !== 'needs_image' && c.flagged);
-  return { total: cards.length, already: already.length, imageNeeded: imageNeeded.length, flagged: flagged.length,
-    toTry: cards.length - already.length - imageNeeded.length - flagged.length };
+/** A drop-down entry: a display chapter number, or 'u' = Unplaced (always last). */
+export type ChapterRef = number | 'u';
+
+/** The chapter before / after: after the last chapter comes Unplaced; nothing before chapter 1 or after Unplaced. */
+export function chapterStep(ch: ChapterRef, nChapters: number, dir: 1 | -1): ChapterRef | null {
+  if (ch === 'u') return dir < 0 && nChapters > 0 ? nChapters : null;
+  const next = ch + dir;
+  if (next < 1) return null;
+  return next > nChapters ? 'u' : next;
 }
+
+/** Previous / next micro-concept: within the loaded chapter's items, else the first (next) or last (previous) item of the
+ *  neighbouring chapter ('~first' / '~last' are resolved when that chapter has loaded). */
+export function stepTarget(ch: ChapterRef, items: string[], current: string | null, nChapters: number, dir: 1 | -1): { ch: ChapterRef; i: string } | null {
+  const idx = current ? items.indexOf(current) : -1;
+  if (idx < 0 && items.length) return { ch, i: dir > 0 ? items[0]! : items[items.length - 1]! };
+  const j = idx + dir;
+  if (j >= 0 && j < items.length) return { ch, i: items[j]! };
+  const other = chapterStep(ch, nChapters, dir);
+  return other === null ? null : { ch: other, i: dir > 0 ? '~first' : '~last' };
+}
+
+/** "120 micro-concepts · 1,592 questions" */
+export const countLabel = (nItems: number | null, nQuestions: number | null, itemWord = 'micro-concept') =>
+  [nItems !== null ? `${nItems.toLocaleString('en')} ${itemWord}${nItems === 1 ? '' : 's'}` : null,
+   nQuestions !== null ? `${nQuestions.toLocaleString('en')} question${nQuestions === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ');
 
 export const STATUS_TEXT: Record<string, string> = { draft: 'Draft', in_review: 'Needs review', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn' };
