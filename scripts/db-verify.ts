@@ -95,7 +95,10 @@ try {
     'cms_image_seed',  // 0080 (geometric pictures by script)
     'cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep',  // 0081 (question → micro-concept mapping; decide/edit/flag_keep: the Mapping tab)
     'cms_save_clone', 'cms_set_question_origin', 'cms_set_class_level',  // 0082 (origin and lineage; class levels screen)
-    'cms_origin_fill_trg', 'cms_levels_recalc_trg'];  // 0082 deferred triggers: they fire at commit as the session's role, so they run as owner (not callable)
+    'cms_origin_fill_trg', 'cms_levels_recalc_trg',  // 0082 deferred triggers (see below)
+    'cms_review_tree', 'cms_review_item_questions', 'cms_review_question_info', 'cms_review_item_info', 'cms_review_search',  // 0092 Review screen reads: owner rights for speed (per-row RLS was ~20x slower); each starts with an explicit admin check
+    'cms_display_map_check', 'cms_display_map_export', 'cms_display_map_save', 'cms_review_approve_item', 'cms_review_reject_item'];  // 0092 display mapping + scoped approve / guarded reject (admin check, audited)
+  // 0082 deferred triggers: they fire at commit as the session's role, so they run as owner (not callable)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
 
@@ -653,6 +656,29 @@ try {
         c84!.fn_ok === 5 && c84!.copy_off === 0 && c84!.clone_counted === 0,
         `${c84!.fn_ok}/5 functions; ${c84!.copied} copied mappings on ${c84!.clone_q} clones; ${c84!.copy_off} off; ${c84!.clone_counted} clone contributions`);
     }
+  }
+
+  // 0092 (Review screen, 2 Jan 2027): the 10 screen functions refuse anyone but the admin and are callable by authenticated only;
+  // the two inner helpers are owner only; at most one current display mapping per subject, and its rows belong to it.
+  const [has92] = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'cms' and table_name = 'cms_display_map_uploads'`;
+  if (has92!.n) {
+    const [c92] = await sql`select
+        (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'cms' and p.proname in ('cms_review_tree', 'cms_review_item_questions', 'cms_review_question_info', 'cms_review_item_info', 'cms_review_search',
+                                                    'cms_display_map_check', 'cms_display_map_export', 'cms_display_map_save', 'cms_review_approve_item', 'cms_review_reject_item')
+            and p.prosecdef and position('cms_is_admin' in p.prosrc) > 0
+            and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
+            and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE')) as screen_ok,
+        (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'cms' and p.proname in ('cms_review_item_ids', 'cms_review_cards')
+            and not p.prosecdef and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
+            and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE')) as helper_ok,
+        (select count(*)::int from (select subject from cms.cms_display_map_uploads where is_current group by subject having count(*) > 1) z) as two_current,
+        (select coalesce(string_agg(subject || ' ' || n_rows, ', ' order by subject), 'none') from cms.cms_display_map_uploads where is_current) as current_maps,
+        (select count(*)::int from cms.cms_display_map_uploads u where u.n_rows <> (select count(*) from cms.cms_display_map_rows r where r.upload_id = u.upload_id)) as rows_off`;
+    check('Review screen (0092): 10 screen functions admin-checked and callable by authenticated only; 2 helpers owner only; one current display mapping per subject, row counts match',
+      c92!.screen_ok === 10 && c92!.helper_ok === 2 && c92!.two_current === 0 && c92!.rows_off === 0,
+      `${c92!.screen_ok}/10 screen, ${c92!.helper_ok}/2 helpers; current mappings: ${c92!.current_maps}; ${c92!.two_current} subjects with two current; ${c92!.rows_off} uploads with a row count off`);
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;
