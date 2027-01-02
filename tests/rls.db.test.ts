@@ -67,8 +67,8 @@ afterAll(async () => {
 });
 
 describe('catalog: every table is locked the same way', () => {
-  it('has 91 tables, all with RLS enabled', async () => {
-    expect(tables).toHaveLength(93); // 0083 cms_levels_contrib, cms_levels_dirty; 0082 cms_micro_class_levels, cms_levels_state; 0081 the six mapping tables (runs, question mappings, links, proposals, misconception matches, review flags); 0078 cms_image_media, cms_image_jobs, cms_image_checks, cms_image_workers; 0072 the four discovery tables; 0068 the three micro-concept tables; 0066 cms_generation_passages, cms_passage_originality; 0064 cms_passages, cms_passage_versions; 0056 cms_item_types; 0052 cms_key_reservations; 0051 cms_work_lease; 0018 added cms_catalogue_proposals; 0032 the four Science tables; 0035 cms_row_misconceptions; 0038 cms_held_out; 0045 the 7 course tables; 0047 cms_generation_items; 0049 cms_version_images, cms_image_runs, cms_image_run_items
+  it('has 95 tables, all with RLS enabled', async () => {
+    expect(tables).toHaveLength(95); // 0092 cms_display_map_uploads, cms_display_map_rows; 0083 cms_levels_contrib, cms_levels_dirty; 0082 cms_micro_class_levels, cms_levels_state; 0081 the six mapping tables (runs, question mappings, links, proposals, misconception matches, review flags); 0078 cms_image_media, cms_image_jobs, cms_image_checks, cms_image_workers; 0072 the four discovery tables; 0068 the three micro-concept tables; 0066 cms_generation_passages, cms_passage_originality; 0064 cms_passages, cms_passage_versions; 0056 cms_item_types; 0052 cms_key_reservations; 0051 cms_work_lease; 0018 added cms_catalogue_proposals; 0032 the four Science tables; 0035 cms_row_misconceptions; 0038 cms_held_out; 0045 the 7 course tables; 0047 cms_generation_items; 0049 cms_version_images, cms_image_runs, cms_image_run_items
     const off = await su`select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
                          where n.nspname = 'cms' and c.relkind = 'r' and not c.relrowsecurity`;
     expect(off).toEqual([]);
@@ -167,6 +167,9 @@ describe('catalog: every table is locked the same way', () => {
       { proname: 'cms_discovery_keys', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_discovery_question_ok', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
       { proname: 'cms_discovery_text', prosecdef: false, provolatile: 'i', proconfig: ['search_path=""'], auth_exec: false, anon_exec: false, public_exec: false },
+      { proname: 'cms_display_map_check', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_display_map_export', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_display_map_save', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       // 0075: Edit on a discovery group (audited; an accepted group's MCR / SPT follows)
       { proname: 'cms_edit_discovery_group', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       { proname: 'cms_english_blockers', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
@@ -303,8 +306,17 @@ describe('catalog: every table is locked the same way', () => {
       { proname: 'cms_retire', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       // 0064–0065 (passage model)
       { proname: 'cms_retire_passage', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_review_approve_item', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_cards', prosecdef: false, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: false, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_item_ids', prosecdef: false, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: false, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_item_info', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_item_questions', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_question_info', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       // 0059 (review page fix): the queue's sizes by status, subject, run and flag (invoker: RLS applies)
       { proname: 'cms_review_queue_counts', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
+      { proname: 'cms_review_reject_item', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_search', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_tree', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       { proname: 'cms_save_clone', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0082
       // 0037 (Q14): content rows and their items edited in the CMS
       { proname: 'cms_save_content_links', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
@@ -424,7 +436,7 @@ describe('an app user gets zero rows', () => {
       return out;
     });
     expect(Object.values(counts).every((n) => n === 0)).toBe(true);
-    expect(Object.keys(counts)).toHaveLength(92); // + cms_levels_contrib, cms_levels_dirty (0083) + cms_micro_class_levels, cms_levels_state (0082) + the six mapping tables (incl. review flags) (0081) + the four image tables (0078) + the four discovery tables (0072) + the three micro-concept tables (0068) + cms_generation_passages, cms_passage_originality (0066) + cms_passages, cms_passage_versions (0064) + cms_item_types (0056) + cms_work_lease (0051), cms_key_reservations (0052) + the four Science tables (0032) + cms_row_misconceptions (0035) + cms_held_out (0038) + 7 course tables (0045) + cms_generation_items (0047) + 3 image tables (0049)
+    expect(Object.keys(counts)).toHaveLength(94); // + cms_display_map_uploads, cms_display_map_rows (0092) + cms_levels_contrib, cms_levels_dirty (0083) + cms_micro_class_levels, cms_levels_state (0082) + the six mapping tables (incl. review flags) (0081) + the four image tables (0078) + the four discovery tables (0072) + the three micro-concept tables (0068) + cms_generation_passages, cms_passage_originality (0066) + cms_passages, cms_passage_versions (0064) + cms_item_types (0056) + cms_work_lease (0051), cms_key_reservations (0052) + the four Science tables (0032) + cms_row_misconceptions (0035) + cms_held_out (0038) + 7 course tables (0045) + cms_generation_items (0047) + 3 image tables (0049)
   });
 
   it('SQL: zero rows from every cms view (views are security_invoker)', async () => {
