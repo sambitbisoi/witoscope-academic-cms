@@ -113,6 +113,39 @@ describe('0092 review screen', () => {
     });
   });
 
+  it('Achiever view: per-item L4 + L5 counts; the chapter view lists exactly those questions, in list order, paged', async () => {
+    if (!needData()) return;
+    await as(ADMIN, async (tx) => {
+      const ADV = `case q.subject when 'math' then v.tier in ('Achiever', 'Super Achiever') when 'grammar' then v.question_level in (4, 5) else v.science_question_type in (4, 5) end`;
+      // three English items of class 5 with L4/L5 questions, mapped in one chapter in a chosen order
+      const top = await tx.unsafe(`select p.item_id, count(*)::int as n from cms.cms_review_primary p join cms.cms_questions q using (question_id)
+                                     join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
+                                    where p.subject = 'grammar' and p.class = 5 and p.retired_at is null and p.item_id is not null and coalesce(${ADV}, false)
+                                    group by p.item_id order by count(*) desc, p.item_id limit 3`);
+      const [none] = await tx.unsafe(`select p.item_id from cms.cms_review_primary p join cms.cms_questions q using (question_id)
+                                        join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
+                                       where p.subject = 'grammar' and p.class = 5 and p.retired_at is null and p.item_id is not null
+                                       group by p.item_id having bool_and(not coalesce(${ADV}, false)) order by p.item_id limit 1`);
+      const order = [top[2]!.item_id, none!.item_id, top[0]!.item_id, top[1]!.item_id];
+      await tx`select cms.cms_display_map_save('grammar', 'adv.xlsx', ${tx.json(order.map((item, k) => ({ row: k + 2, class: 5, chapter: 'Ch', topic: 'T', item })))}, 'db test')`;
+      const C = await j<{ rows: { item_id: string; n_adv: number }[] }>(tx, `select cms.cms_review_chapter('grammar', 5, 1) j`);
+      expect(C.rows.map((r) => r.n_adv)).toEqual([top[2]!.n, 0, top[0]!.n, top[1]!.n]);
+      const total = top.reduce((a, t) => a + (t.n as number), 0);
+      const A = await j<{ total: number; order: { question_id: string; item_id: string }[]; questions: { question_id: string; question_level: number }[] }>(tx,
+        `select cms.cms_review_chapter_advanced('grammar', 5, 1, 0, 500) j`);
+      expect(A.total).toBe(total);
+      expect([...new Set(A.order.map((o) => o.item_id))]).toEqual([top[2]!.item_id, top[0]!.item_id, top[1]!.item_id]);   // list order; the item with none is skipped
+      expect(A.questions.every((q) => q.question_level === 4 || q.question_level === 5)).toBe(true);
+      expect(new Set(A.questions.map((q) => q.question_id))).toEqual(new Set(A.order.map((o) => o.question_id)));
+      // paging: pages join up to the same order
+      const p1 = await j<{ order: { question_id: string }[] }>(tx, `select cms.cms_review_chapter_advanced('grammar', 5, 1, 0, 5) j`);
+      const p2 = await j<{ order: { question_id: string }[] }>(tx, `select cms.cms_review_chapter_advanced('grammar', 5, 1, 5, 5) j`);
+      expect([...p1.order, ...p2.order].map((o) => o.question_id)).toEqual(A.order.slice(0, 10).map((o) => o.question_id));
+      const err = await fails(tx, `set local role authenticated; select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000aa"}', true); select cms.cms_review_chapter_advanced('grammar', 5, 1)`);
+      expect(err).toMatch(/Only the CMS admin/);
+    });
+  });
+
   it('upload checks: duplicates and bad rows block; unknown, other-subject and retired IDs are skipped and listed', async () => {
     if (!needData()) return;
     const [good] = await su`select item_id from cms.cms_review_items where subject = 'grammar' and live order by item_id limit 1`;
@@ -168,7 +201,7 @@ describe('0092 review screen', () => {
     if (!needData()) return;
     const fns = await su`select p.proname, p.provolatile from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                           where n.nspname = 'cms' and p.proname like 'cms\\_review\\_%' and p.proname not like 'cms\\_review\\_queue%' order by 1`;
-    expect(fns.map((f) => f.proname)).toEqual(['cms_review_cards', 'cms_review_chapter', 'cms_review_chapters', 'cms_review_item_ids', 'cms_review_item_info',
+    expect(fns.map((f) => f.proname)).toEqual(['cms_review_cards', 'cms_review_chapter', 'cms_review_chapter_advanced', 'cms_review_chapters', 'cms_review_item_ids', 'cms_review_item_info',
       'cms_review_item_questions', 'cms_review_question_info', 'cms_review_search', 'cms_review_unplaced']);
     expect(fns.every((f) => f.provolatile === 's')).toBe(true);   // stable: no writes possible
   });

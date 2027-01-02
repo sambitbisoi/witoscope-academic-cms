@@ -1,7 +1,7 @@
 -- Take migration 0092 (Review screen + display mapping) back off a database (runbook: docs/runbook-review-screen-0092.md).
 -- Needs Sambit's go; run as cms_owner, and only with the branch not merged or reverted (the merged app calls the 0092 functions).
 --   psql "<cms_owner url>" -v ON_ERROR_STOP=1 -f scripts/sql/rollback-0092.sql
--- 0092 changes no existing object: it only adds 2 tables, 2 views and 12 functions, so dropping them returns the schema to 0091.
+-- 0092 changes no existing object: it only adds 2 tables, 2 views and 13 functions, so dropping them returns the schema to 0091.
 -- STOPS (changes nothing) while a display mapping has been uploaded, because the uploaded rows would be lost. Download each
 -- subject's mapping first (Display mapping › Download current), then run again with  -v drop_uploads=1 .
 -- The Review screen approves and rejects nothing, so no question or micro-concept status comes from 0092. One transaction: all or nothing.
@@ -30,6 +30,7 @@ drop function cms.cms_review_item_info(text, text);
 drop function cms.cms_review_question_info(text);
 drop function cms.cms_review_item_questions(text, text, int, int, int);
 drop function cms.cms_review_unplaced(text, int);
+drop function cms.cms_review_chapter_advanced(text, int, int, int, int);
 drop function cms.cms_review_chapter(text, int, int);
 drop function cms.cms_review_chapters(text, int, text);
 -- owner-only helpers

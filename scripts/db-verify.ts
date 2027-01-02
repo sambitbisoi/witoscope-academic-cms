@@ -96,7 +96,7 @@ try {
     'cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep',  // 0081 (question → micro-concept mapping; decide/edit/flag_keep: the Mapping tab)
     'cms_save_clone', 'cms_set_question_origin', 'cms_set_class_level',  // 0082 (origin and lineage; class levels screen)
     'cms_origin_fill_trg', 'cms_levels_recalc_trg',  // 0082 deferred triggers (see below)
-    'cms_review_chapters', 'cms_review_chapter', 'cms_review_unplaced', 'cms_review_item_questions', 'cms_review_question_info', 'cms_review_item_info', 'cms_review_search',  // 0092 Review screen reads (browsing only): owner rights for speed (per-row RLS was ~20x slower); each starts with an explicit admin check
+    'cms_review_chapters', 'cms_review_chapter', 'cms_review_chapter_advanced', 'cms_review_unplaced', 'cms_review_item_questions', 'cms_review_question_info', 'cms_review_item_info', 'cms_review_search',  // 0092 Review screen reads (browsing only): owner rights for speed (per-row RLS was ~20x slower); each starts with an explicit admin check
     'cms_display_map_check', 'cms_display_map_export', 'cms_display_map_save'];  // 0092 display mapping (admin check; save audited)
   // 0082 deferred triggers: they fire at commit as the session's role, so they run as owner (not callable)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
@@ -664,7 +664,7 @@ try {
   if (has92!.n) {
     const [c92] = await sql`select
         (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-          where n.nspname = 'cms' and p.proname in ('cms_review_chapters', 'cms_review_chapter', 'cms_review_unplaced', 'cms_review_item_questions', 'cms_review_question_info',
+          where n.nspname = 'cms' and p.proname in ('cms_review_chapters', 'cms_review_chapter', 'cms_review_chapter_advanced', 'cms_review_unplaced', 'cms_review_item_questions', 'cms_review_question_info',
                                                     'cms_review_item_info', 'cms_review_search', 'cms_display_map_check', 'cms_display_map_export', 'cms_display_map_save')
             and p.prosecdef and position('cms_is_admin' in p.prosrc) > 0
             and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
@@ -676,9 +676,9 @@ try {
         (select count(*)::int from (select subject from cms.cms_display_map_uploads where is_current group by subject having count(*) > 1) z) as two_current,
         (select coalesce(string_agg(subject || ' ' || n_rows, ', ' order by subject), 'none') from cms.cms_display_map_uploads where is_current) as current_maps,
         (select count(*)::int from cms.cms_display_map_uploads u where u.n_rows <> (select count(*) from cms.cms_display_map_rows r where r.upload_id = u.upload_id)) as rows_off`;
-    check('Review screen (0092): 10 screen functions admin-checked and callable by authenticated only; 2 helpers owner only; one current display mapping per subject, row counts match',
-      c92!.screen_ok === 10 && c92!.helper_ok === 2 && c92!.two_current === 0 && c92!.rows_off === 0,
-      `${c92!.screen_ok}/10 screen, ${c92!.helper_ok}/2 helpers; current mappings: ${c92!.current_maps}; ${c92!.two_current} subjects with two current; ${c92!.rows_off} uploads with a row count off`);
+    check('Review screen (0092): 11 screen functions admin-checked and callable by authenticated only; 2 helpers owner only; one current display mapping per subject, row counts match',
+      c92!.screen_ok === 11 && c92!.helper_ok === 2 && c92!.two_current === 0 && c92!.rows_off === 0,
+      `${c92!.screen_ok}/11 screen, ${c92!.helper_ok}/2 helpers; current mappings: ${c92!.current_maps}; ${c92!.two_current} subjects with two current; ${c92!.rows_off} uploads with a row count off`);
   }
 
   const [admin] = await sql`select value #>> '{}' as id from cms.cms_config where key = 'admin_user_id'`;

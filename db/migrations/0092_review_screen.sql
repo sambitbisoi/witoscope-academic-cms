@@ -19,6 +19,9 @@
 --                                                             lists an item (for search).
 --           cms_review_chapter(subject, class, chapter)       one chapter: topics, items (name, description, key attributes)
 --                                                             and the class's question counts for those items.
+--           cms_review_chapter_advanced(subject, class, chapter, offset, limit)
+--                                                             the Achiever view: the chapter's L4 + L5 questions of the class, in
+--                                                             left-list order, paged.
 --           cms_review_unplaced(subject, class)               questions of the class with no primary, and items with questions
 --                                                             of the class that the mapping does not list.
 --           cms_review_item_questions(subject, item, class, offset, limit)
@@ -258,7 +261,9 @@ with up as (
   sel as (
     select r.* from mrows r join numbered n on n.k = r.k where n.no = p_chapter),
   counts as (
-    select p.item_id, count(*)::int as n, count(*) filter (where v.status <> 'approved')::int as open
+    select p.item_id, count(*)::int as n, count(*) filter (where v.status <> 'approved')::int as open,
+           count(*) filter (where coalesce((case q.subject when 'math' then v.tier in ('Achiever', 'Super Achiever') when 'grammar' then v.question_level in (4, 5)
+                  else v.science_question_type in (4, 5) end), false))::int as n_adv   -- L4 + L5, as the card badge
       from cms.cms_review_primary p
       join cms.cms_questions q on q.question_id = p.question_id
       join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
@@ -271,9 +276,51 @@ with up as (
                'position', r.position, 'chapter', r.chapter_name, 'topic', r.topic_name, 'item_id', r.item_id,
                'name', left(i.name, 160), 'status', i.status, 'kind', i.kind, 'live', coalesce(i.live, false), 'replaced_by', i.replaced_by,
                'description', left(i.description, 1200), 'attrs', i.attrs,
-               'n', coalesce(c.n, 0), 'open', coalesce(c.open, 0)) order by r.position)
+               'n', coalesce(c.n, 0), 'open', coalesce(c.open, 0), 'n_adv', coalesce(c.n_adv, 0)) order by r.position)
         from sel r left join cms.cms_review_items i on i.subject = p_subject and i.item_id = r.item_id left join counts c on c.item_id = r.item_id), '[]'))
   );
+end;
+$$;
+
+-- The Achiever view of one chapter: its L4 + L5 questions of the class (as the card badge: Math tier Achiever / Super Achiever,
+-- English question level 4–5, Science question type 4–5), in left-list order (mapping position, then question ID), paged.
+create function cms.cms_review_chapter_advanced(p_subject text, p_class int, p_chapter int, p_offset int default 0, p_limit int default 100)
+  returns jsonb
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  set plan_cache_mode = force_custom_plan   -- plan with the real arguments (a generic plan is many times slower)
+as $$
+declare
+  ord jsonb;
+  total int;
+begin
+  if not cms.cms_is_admin(cms.cms_current_uid()) then raise exception 'Only the CMS admin can use the Review screen.' using errcode = '42501'; end if;
+  if p_limit is null or p_limit < 1 or p_limit > 500 then p_limit := 100; end if;
+  with up as (
+      select * from cms.cms_display_map_uploads where subject = p_subject and is_current),
+    mrows as (
+      select r.*, lower(btrim(r.chapter_name)) as k from cms.cms_display_map_rows r join up on up.upload_id = r.upload_id where r.class = p_class),
+    numbered as (
+      select k, row_number() over (order by min(position))::int as no from mrows group by k),
+    sel as (
+      select r.item_id, r.position from mrows r join numbered n on n.k = r.k where n.no = p_chapter),
+    adv as (
+      select p.question_id, s.item_id, s.position
+        from cms.cms_review_primary p
+        join sel s on s.item_id = p.item_id
+        join cms.cms_questions q on q.question_id = p.question_id
+        join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
+       where p.subject = p_subject and p.retired_at is null and p.class = p_class
+         and coalesce((case q.subject when 'math' then v.tier in ('Achiever', 'Super Achiever') when 'grammar' then v.question_level in (4, 5)
+                  else v.science_question_type in (4, 5) end), false))
+  select (select count(*) from adv),
+         (select coalesce(jsonb_agg(jsonb_build_object('question_id', question_id, 'item_id', item_id) order by position, question_id), '[]')
+            from (select * from adv order by position, question_id offset greatest(coalesce(p_offset, 0), 0) limit p_limit) x)
+    into total, ord;
+  return jsonb_build_object('total', total, 'order', ord,
+    'questions', cms.cms_review_cards(array(select e ->> 'question_id' from jsonb_array_elements(ord) e)));
 end;
 $$;
 
@@ -649,6 +696,7 @@ revoke execute on function cms.cms_review_cards(text[]) from public, authenticat
 revoke execute on function cms.cms_review_chapters(text, int, text) from public;
 revoke execute on function cms.cms_review_chapter(text, int, int) from public;
 revoke execute on function cms.cms_review_unplaced(text, int) from public;
+revoke execute on function cms.cms_review_chapter_advanced(text, int, int, int, int) from public;
 revoke execute on function cms.cms_review_item_questions(text, text, int, int, int) from public;
 revoke execute on function cms.cms_review_question_info(text) from public;
 revoke execute on function cms.cms_review_item_info(text, text) from public;
@@ -659,6 +707,7 @@ revoke execute on function cms.cms_display_map_save(text, text, jsonb, text) fro
 grant execute on function cms.cms_review_chapters(text, int, text) to authenticated;
 grant execute on function cms.cms_review_chapter(text, int, int) to authenticated;
 grant execute on function cms.cms_review_unplaced(text, int) to authenticated;
+grant execute on function cms.cms_review_chapter_advanced(text, int, int, int, int) to authenticated;
 grant execute on function cms.cms_review_item_questions(text, text, int, int, int) to authenticated;
 grant execute on function cms.cms_review_question_info(text) to authenticated;
 grant execute on function cms.cms_review_item_info(text, text) to authenticated;

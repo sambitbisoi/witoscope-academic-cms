@@ -9,12 +9,12 @@ Rehearsed on local copies of the newest real backup (`real-cms-2026-12-31-before
 |---|---|---|---|
 | 0 | Wait until the Math micro-concept clean-up session has finished and released the lease | — | you tell me it's done |
 | 1 | Other writers pause → lease → backup → real stands at 0091 | the lease row only | **GO 1** |
-| 2 | Migration 0092 (guarded) → db:verify | schema only: 2 empty tables, 2 views, 12 functions; no existing row or object changes | **GO 2** |
+| 2 | Migration 0092 (guarded) → db:verify | schema only: 2 empty tables, 2 views, 13 functions; no existing row or object changes | **GO 2** |
 | 3 | **Merge** the PR (production deploy) → main checkout pulls → db:verify → lease released | merge = deploy | **GO 3** |
 | 4 | Upload the three display mapping files in the new screen (Math, English, Science) | 2 new tables only, audited | **GO 4** (each file) |
 | 5 | First use: browse a chapter, step with ← →, search | nothing (the screen only reads) | — |
 
-- **Why steps 2 and 3 share one window.** `main`'s current db:verify fails on a 0092 database: its list of functions allowed to run as owner doesn't have the 10 new screen functions (checked locally: "✗ every cms function … cms_display_map_check, …"). Any session that runs db:verify from the main checkout sees that one failure until it has pulled the merge. So: migrate, merge, pull, in one sitting.
+- **Why steps 2 and 3 share one window.** `main`'s current db:verify fails on a 0092 database: its list of functions allowed to run as owner doesn't have the 11 new screen functions (checked locally: "✗ every cms function … cms_display_map_check, …"). Any session that runs db:verify from the main checkout sees that one failure until it has pulled the merge. So: migrate, merge, pull, in one sitting.
 - **Why wait for the clean-up (step 0).** 0092 doesn't touch micro-concepts or question links, but the guarded migration fingerprints every cms table: a write by the clean-up session during the migration would show up as "CHANGED" and stop it. Also the display mapping files name micro-concept IDs; merged IDs become "retired" in the preview and are skipped, so the files should be re-made after the clean-up (step 4.1).
 - **Merge order with other branches.** 0088 is already in main (#95) and on real. 0089 (`picture-run-all`, `0089_images_bank.sql`) is not in main and not on real; 0092 does not depend on it and it does not depend on 0092. `migrate.ts` applies any missing file in name order, so 0089 can still be applied after 0092. Never renumber or edit 0092 once it is on real (migrate refuses a changed file).
 - **Time (local rehearsal):** opening a chapter 0.1–0.23 s in the database (median 96 ms over all 391 chapters), 0.15–0.45 s in the browser; guarded migration 25 s (most of it the before/after fingerprint); db:verify 3 s locally (allow 10–20× through the pooler). Saving a mapping: Math 7,030 rows 1.6 s check + 1.6 s save; English 0.4 + 0.4 s; Science 0.9 + 0.8 s. Lease for steps 1–3: about 15–20 min plus the backup and the Pages build.
@@ -75,12 +75,12 @@ The `--allow` list is needed: without it the two new (empty) tables count as a c
 **Expected** (rehearsal on the 31 Dec copy):
 1. `applied 0092_review_screen.sql`, `migrate: 1 applied.`, fingerprint `unchanged` apart from the two allowed new tables, exit 0. Exit 3 → STOP, see Rollback.
 2. db:verify from this branch: all pass, with the new line
-   `✓ Review screen (0092): … (10/10 screen, 2/2 helpers; current mappings: none; 0 subjects with two current; 0 uploads with a row count off)`.
+   `✓ Review screen (0092): … (11/11 screen, 2/2 helpers; current mappings: none; 0 subjects with two current; 0 uploads with a row count off)`.
 
 **What 0092 adds** (schema `cms` only; check-migrations ok):
 - tables `cms_display_map_uploads`, `cms_display_map_rows`: RLS on, admin only, like every cms table;
 - views `cms_review_items`, `cms_review_primary` (security_invoker);
-- 10 screen functions callable by the signed-in admin (each checks `cms_is_admin` first): chapter list, one chapter, Unplaced, item questions, question info, micro-concept info, search, mapping check / export / save. The Review screen only reads; it approves and rejects nothing;
+- 11 screen functions callable by the signed-in admin (each checks `cms_is_admin` first): chapter list, one chapter, the Achiever view of a chapter, Unplaced, item questions, question info, micro-concept info, search, mapping check / export / save. The Review screen only reads; it approves and rejects nothing;
 - 2 inner helpers, owner only.
 It changes no existing table, view, function or row.
 
