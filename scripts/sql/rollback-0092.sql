@@ -4,8 +4,7 @@
 -- 0092 changes no existing object: it only adds 2 tables, 2 views and 12 functions, so dropping them returns the schema to 0091.
 -- STOPS (changes nothing) while a display mapping has been uploaded, because the uploaded rows would be lost. Download each
 -- subject's mapping first (Display mapping › Download current), then run again with  -v drop_uploads=1 .
--- Approvals and rejects made through the Review screen are ordinary audited approvals (cms_approve_questions,
--- cms_set_micro_concept_status); this script does not undo them. One transaction: all or nothing.
+-- The Review screen approves and rejects nothing, so no question or micro-concept status comes from 0092. One transaction: all or nothing.
 \set ON_ERROR_STOP on
 begin;
 \if :{?drop_uploads}
@@ -23,16 +22,16 @@ begin
   end if;
 end $$;
 -- screen functions
-drop function cms.cms_review_reject_item(text, text, text);
-drop function cms.cms_review_approve_item(text, text, int, boolean, text[], text);
 drop function cms.cms_display_map_save(text, text, jsonb, text);
 drop function cms.cms_display_map_export(text);
 drop function cms.cms_display_map_check(text, jsonb);
 drop function cms.cms_review_search(text);
 drop function cms.cms_review_item_info(text, text);
 drop function cms.cms_review_question_info(text);
-drop function cms.cms_review_item_questions(text, text, int, boolean, int, int);
-drop function cms.cms_review_tree(text, int);
+drop function cms.cms_review_item_questions(text, text, int, int, int);
+drop function cms.cms_review_unplaced(text, int);
+drop function cms.cms_review_chapter(text, int, int);
+drop function cms.cms_review_chapters(text, int, text);
 -- owner-only helpers
 drop function cms.cms_review_cards(text[]);
 drop function cms.cms_review_item_ids(text, text, int, boolean);

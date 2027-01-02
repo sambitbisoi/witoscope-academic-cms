@@ -96,8 +96,8 @@ try {
     'cms_mapping_set_active', 'cms_mapping_decide', 'cms_mapping_edit', 'cms_mapping_flag_keep',  // 0081 (question → micro-concept mapping; decide/edit/flag_keep: the Mapping tab)
     'cms_save_clone', 'cms_set_question_origin', 'cms_set_class_level',  // 0082 (origin and lineage; class levels screen)
     'cms_origin_fill_trg', 'cms_levels_recalc_trg',  // 0082 deferred triggers (see below)
-    'cms_review_tree', 'cms_review_item_questions', 'cms_review_question_info', 'cms_review_item_info', 'cms_review_search',  // 0092 Review screen reads: owner rights for speed (per-row RLS was ~20x slower); each starts with an explicit admin check
-    'cms_display_map_check', 'cms_display_map_export', 'cms_display_map_save', 'cms_review_approve_item', 'cms_review_reject_item'];  // 0092 display mapping + scoped approve / guarded reject (admin check, audited)
+    'cms_review_chapters', 'cms_review_chapter', 'cms_review_unplaced', 'cms_review_item_questions', 'cms_review_question_info', 'cms_review_item_info', 'cms_review_search',  // 0092 Review screen reads (browsing only): owner rights for speed (per-row RLS was ~20x slower); each starts with an explicit admin check
+    'cms_display_map_check', 'cms_display_map_export', 'cms_display_map_save'];  // 0092 display mapping (admin check; save audited)
   // 0082 deferred triggers: they fire at commit as the session's role, so they run as owner (not callable)
   const badFns = fns.filter((f) => f.proconfig?.[0] !== 'search_path=""' || f.anon_exec || (f.prosecdef && !DEFINER_ALLOWED.includes(f.proname)));
   check('every cms function: empty search_path, no anon access; only the listed functions run as owner', badFns.length === 0, badFns.map((f) => f.proname).join(', '));
@@ -664,8 +664,8 @@ try {
   if (has92!.n) {
     const [c92] = await sql`select
         (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-          where n.nspname = 'cms' and p.proname in ('cms_review_tree', 'cms_review_item_questions', 'cms_review_question_info', 'cms_review_item_info', 'cms_review_search',
-                                                    'cms_display_map_check', 'cms_display_map_export', 'cms_display_map_save', 'cms_review_approve_item', 'cms_review_reject_item')
+          where n.nspname = 'cms' and p.proname in ('cms_review_chapters', 'cms_review_chapter', 'cms_review_unplaced', 'cms_review_item_questions', 'cms_review_question_info',
+                                                    'cms_review_item_info', 'cms_review_search', 'cms_display_map_check', 'cms_display_map_export', 'cms_display_map_save')
             and p.prosecdef and position('cms_is_admin' in p.prosrc) > 0
             and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
             and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE')) as screen_ok,

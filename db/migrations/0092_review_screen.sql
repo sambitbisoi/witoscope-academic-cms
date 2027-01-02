@@ -15,10 +15,13 @@
 --                                     active mapping, a staged link following its group), Science = the primary content row of
 --                                     the current version. Null = no primary.
 --  Reads    (security definer with the same admin check as RLS: row-level checks over ~100k rows made them 20× slower)
---           cms_review_tree(subject, class)                   the left list in one call: the current mapping of the class with
---                                                             question counts, and the Unplaced group (items with questions
---                                                             of the class that the mapping does not list; no-primary counts).
---           cms_review_item_questions(subject, item, class, all, offset, limit)
+--           cms_review_chapters(subject, class, item)         the chapter drop-down (from the mapping only), and which chapter
+--                                                             lists an item (for search).
+--           cms_review_chapter(subject, class, chapter)       one chapter: topics, items (name, description, key attributes)
+--                                                             and the class's question counts for those items.
+--           cms_review_unplaced(subject, class)               questions of the class with no primary, and items with questions
+--                                                             of the class that the mapping does not list.
+--           cms_review_item_questions(subject, item, class, offset, limit)
 --                                                             the light question cards of one item (item null = no primary).
 --           cms_review_question_info(question) / cms_review_item_info(subject, item)   the "i" pop-ups (all stored attributes).
 --           cms_review_search(text)                           question ID or text, item ID or name → where to open it.
@@ -30,20 +33,7 @@
 --           cms_display_map_save(subject, file, rows, note)   replaces the subject's whole mapping in one transaction: a new
 --                                                             upload becomes current; unknown / retired IDs are skipped and
 --                                                             listed; duplicates or bad rows refuse the save.
---           cms_review_approve_item(subject, item, class, all, question_ids, note)
---                                                             approves the questions SHOWN (re-checked here: still primary of
---                                                             the item and in the class unless all) through the existing
---                                                             cms_approve_questions (every approval rule applies; blocked ones
---                                                             are returned), and sets an MCR to active (one audit row, as
---                                                             0071). Linked misconceptions are NOT approved. A pending group
---                                                             (G…) is refused (decide it on Discovery). A Science row has no
---                                                             status: only its questions are approved.
---           cms_review_reject_item(subject, item, note)       the MCR only, through the existing cms_set_micro_concept_status
---                                                             ('retired'); refused when that would change questions (Math
---                                                             mapping links resolved to it go to review, 0081 trigger) or when
---                                                             an accepted discovery group owns the MCR (retire it on Discovery).
---                                                             Science: the existing retire (cms_save_content_row), which itself
---                                                             refuses while live questions use the row. G…: refused.
+--  The screen is for browsing only: it approves and rejects nothing (Sambit, 2 Jan 2027). The existing approval functions are unchanged.
 -- Rollback: scripts/sql/rollback-0092.sql.
 
 -- ---------------------------------------------------------------- tables
@@ -83,7 +73,10 @@ create policy cms_admin_only on cms.cms_display_map_rows for all to authenticate
 -- ---------------------------------------------------------------- views
 create view cms.cms_review_items with (security_invoker = true) as
 select c.subject, m.micro_id as item_id, 'micro'::text as kind, m.name, m.status, (m.status <> 'retired') as live,
-       null::text as replaced_by, m.concept_id, c.name as concept_name, c.class as concept_class, c.topic_id, null::bigint as group_pk
+       null::text as replaced_by, m.concept_id, c.name as concept_name, c.class as concept_class, c.topic_id, null::bigint as group_pk,
+       coalesce(nullif(btrim(m.statement), ''), m.failure_description) as description,
+       jsonb_strip_nulls(jsonb_build_object('type', m.type, 'origin', m.origin, 'ceiling', m.ceiling_complexity,
+                                            'concept', c.name || ' (' || c.concept_id || ')', 'concept_class', c.class)) as attrs
   from cms.cms_micro_concepts m
   join cms.cms_concepts c on c.concept_id = m.concept_id
 union all
@@ -94,14 +87,20 @@ select 'math', 'G' || g.group_pk, 'group',
        (g.status = 'pending' and r.status <> 'superseded' and g.existing_match_micro_id is null),
        case when g.status in ('accepted', 'accepted_existing') then g.result_micro_id
             when g.status = 'pending' then g.existing_match_micro_id end,
-       g.concept_id, c.name, c.class, c.topic_id, g.group_pk
+       g.concept_id, c.name, c.class, c.topic_id, g.group_pk,
+       coalesce(nullif(btrim(g.review_edits ->> 'statement'), ''), nullif(btrim(g.final ->> 'statement'), ''), g.chosen ->> 'statement'),
+       jsonb_strip_nulls(jsonb_build_object('kind', 'pending discovery group', 'group_id', g.group_id,
+                                            'concept', c.name || ' (' || c.concept_id || ')', 'concept_class', c.class))
   from cms.cms_discovery_groups g
   join cms.cms_discovery_runs r on r.run_id = g.run_id
   join cms.cms_concepts c on c.concept_id = g.concept_id
  where g.kind = 'micro_concept' and c.subject = 'math'
 union all
 select 'science', w.row_id, 'row', left(w.content, 300), case when w.retired_at is null then 'active' else 'retired' end,
-       w.retired_at is null, null, null, null, w.row_class, w.topic_id, null
+       w.retired_at is null, null, null, null, w.row_class, w.topic_id, null,
+       case when length(w.content) > 160 then w.content || coalesce(E'\n' || nullif(btrim(w.why_it_matters), ''), '') else nullif(btrim(w.why_it_matters), '') end,   -- the list shows 160 characters
+       jsonb_strip_nulls(jsonb_build_object('type', w.type, 'row_class', w.row_class, 'chapter_role', w.chapter_role, 'core', w.core,
+                                            'book', nullif(concat_ws(' ', w.book, 'ch ' || w.book_chapter_no, w.book_chapter_title), '')))
   from cms.cms_content_rows w;
 grant select on cms.cms_review_items to authenticated;
 
@@ -125,7 +124,7 @@ select q.question_id, q.subject, coalesce(q.level, q.class) as class, q.bank, q.
 grant select on cms.cms_review_primary to authenticated;
 
 -- ---------------------------------------------------------------- helpers
--- The live questions whose primary is the item (class filter unless p_all). Candidates come from the indexed link paths, then
+-- The live questions whose primary is the item (class filter unless p_all, which only the micro-concept pop-up's per-class counts use). Candidates come from the indexed link paths, then
 -- each candidate's primary is worked out again exactly as cms_review_primary does (so the two never disagree).
 create function cms.cms_review_item_ids(p_subject text, p_item text, p_class int, p_all boolean)
   returns text[]
@@ -206,7 +205,10 @@ as $$
 $$;
 
 -- ---------------------------------------------------------------- reads
-create function cms.cms_review_tree(p_subject text, p_class int)
+-- The chapter drop-down: the class's display chapters in mapping order (numbered 1, 2, … by first appearance; names compared
+-- trimmed and case-insensitive, as the upload preview does), with topic and micro-concept counts from the mapping only (cheap).
+-- p_item (optional): the chapter number that lists it in this class (null = not in the mapping → Unplaced).
+create function cms.cms_review_chapters(p_subject text, p_class int, p_item text default null)
   returns jsonb
   language plpgsql
   stable
@@ -220,47 +222,101 @@ begin
 with up as (
     select * from cms.cms_display_map_uploads where subject = p_subject and is_current),
   mrows as (
-    select r.* from cms.cms_display_map_rows r join up on up.upload_id = r.upload_id where r.class = p_class),
-  qs as (
-    select p.question_id, p.class, p.item_id, (v.status = 'approved') as approved
-      from cms.cms_review_primary p
-      join cms.cms_questions q on q.question_id = p.question_id
-      join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
-     where p.subject = p_subject and p.retired_at is null),
-  counts as (
-    select item_id,
-           count(*) filter (where class = p_class)::int as n_class,
-           count(*)::int as n_all,
-           count(*) filter (where class = p_class and not approved)::int as open_class,
-           count(*) filter (where not approved)::int as open_all
-      from qs where item_id is not null group by item_id),
-  items as (
-    select * from cms.cms_review_items where subject = p_subject)
+    select r.*, lower(btrim(r.chapter_name)) as k from cms.cms_display_map_rows r join up on up.upload_id = r.upload_id where r.class = p_class),
+  ch as (
+    select k, min(position) as p, count(*)::int as n_items, count(distinct lower(btrim(topic_name)))::int as n_topics from mrows group by k),
+  numbered as (
+    select ch.*, row_number() over (order by ch.p)::int as no, (select btrim(r.chapter_name) from mrows r where r.position = ch.p) as name from ch)
   select jsonb_build_object(
     'subject', p_subject, 'class', p_class,
     'upload', (select jsonb_build_object('upload_id', upload_id, 'file_name', file_name, 'created_at', created_at, 'n_rows', n_rows) from up),
-    'rows', coalesce((
-      select jsonb_agg(jsonb_build_object(
-               'position', r.position, 'chapter', r.chapter_name, 'topic', r.topic_name, 'item_id', r.item_id,
-               'name', left(i.name, 160), 'status', i.status, 'kind', i.kind, 'live', coalesce(i.live, false), 'replaced_by', i.replaced_by,
-               'n_class', coalesce(c.n_class, 0), 'n_all', coalesce(c.n_all, 0),
-               'open_class', coalesce(c.open_class, 0), 'open_all', coalesce(c.open_all, 0)) order by r.position)
-        from mrows r left join items i on i.item_id = r.item_id left join counts c on c.item_id = r.item_id), '[]'),
-    'unplaced', jsonb_build_object(
-      'no_primary_class', (select count(*) from qs where item_id is null and class = p_class),
-      'no_primary_all', (select count(*) from qs where item_id is null),
-      'items', coalesce((
-        select jsonb_agg(jsonb_build_object(
-                 'item_id', c.item_id, 'name', left(i.name, 160), 'status', i.status, 'kind', coalesce(i.kind, 'unknown'), 'live', coalesce(i.live, false),
-                 'replaced_by', i.replaced_by, 'n_class', c.n_class, 'n_all', c.n_all, 'open_class', c.open_class, 'open_all', c.open_all)
-                 order by c.n_class desc, c.item_id)
-          from counts c left join items i on i.item_id = c.item_id
-         where c.n_class > 0 and not exists (select 1 from mrows r where r.item_id = c.item_id)), '[]')))
+    'chapters', coalesce((select jsonb_agg(jsonb_build_object('no', no, 'name', name, 'n_topics', n_topics, 'n_items', n_items) order by no) from numbered), '[]'),
+    'item_chapter', (select n.no from numbered n join mrows r on r.k = n.k where r.item_id = p_item limit 1))
   );
 end;
 $$;
 
-create function cms.cms_review_item_questions(p_subject text, p_item text, p_class int, p_all boolean, p_offset int default 0, p_limit int default 500)
+-- One display chapter of the class: its rows (topic, item with name, description, key attributes) and the class's question
+-- counts for those items only. p_chapter = the number from cms_review_chapters.
+create function cms.cms_review_chapter(p_subject text, p_class int, p_chapter int)
+  returns jsonb
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  set plan_cache_mode = force_custom_plan   -- plan with the real arguments (a generic plan is many times slower)
+as $$
+begin
+  if not cms.cms_is_admin(cms.cms_current_uid()) then raise exception 'Only the CMS admin can use the Review screen.' using errcode = '42501'; end if;
+  return (
+with up as (
+    select * from cms.cms_display_map_uploads where subject = p_subject and is_current),
+  mrows as (
+    select r.*, lower(btrim(r.chapter_name)) as k from cms.cms_display_map_rows r join up on up.upload_id = r.upload_id where r.class = p_class),
+  numbered as (
+    select k, row_number() over (order by min(position))::int as no from mrows group by k),
+  sel as (
+    select r.* from mrows r join numbered n on n.k = r.k where n.no = p_chapter),
+  counts as (
+    select p.item_id, count(*)::int as n, count(*) filter (where v.status <> 'approved')::int as open
+      from cms.cms_review_primary p
+      join cms.cms_questions q on q.question_id = p.question_id
+      join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
+     where p.subject = p_subject and p.retired_at is null and p.class = p_class and p.item_id in (select item_id from sel)
+     group by p.item_id)
+  select jsonb_build_object(
+    'subject', p_subject, 'class', p_class, 'chapter', p_chapter, 'n_chapters', (select count(*) from numbered),
+    'rows', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'position', r.position, 'chapter', r.chapter_name, 'topic', r.topic_name, 'item_id', r.item_id,
+               'name', left(i.name, 160), 'status', i.status, 'kind', i.kind, 'live', coalesce(i.live, false), 'replaced_by', i.replaced_by,
+               'description', left(i.description, 1200), 'attrs', i.attrs,
+               'n', coalesce(c.n, 0), 'open', coalesce(c.open, 0)) order by r.position)
+        from sel r left join cms.cms_review_items i on i.subject = p_subject and i.item_id = r.item_id left join counts c on c.item_id = r.item_id), '[]'))
+  );
+end;
+$$;
+
+-- Unplaced (last entry of the drop-down): questions of the class with no primary, and items with questions of the class that
+-- the class's mapping does not list.
+create function cms.cms_review_unplaced(p_subject text, p_class int)
+  returns jsonb
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  set plan_cache_mode = force_custom_plan   -- plan with the real arguments (a generic plan is many times slower)
+as $$
+begin
+  if not cms.cms_is_admin(cms.cms_current_uid()) then raise exception 'Only the CMS admin can use the Review screen.' using errcode = '42501'; end if;
+  return (
+with up as (
+    select * from cms.cms_display_map_uploads where subject = p_subject and is_current),
+  mrows as (
+    select r.item_id from cms.cms_display_map_rows r join up on up.upload_id = r.upload_id where r.class = p_class),
+  qs as (
+    select p.item_id, (v.status = 'approved') as approved
+      from cms.cms_review_primary p
+      join cms.cms_questions q on q.question_id = p.question_id
+      join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
+     where p.subject = p_subject and p.retired_at is null and p.class = p_class),
+  counts as (
+    select item_id, count(*)::int as n, count(*) filter (where not approved)::int as open
+      from qs where item_id is not null and item_id not in (select item_id from mrows) group by item_id)
+  select jsonb_build_object(
+    'subject', p_subject, 'class', p_class,
+    'no_primary', (select count(*) from qs where item_id is null),
+    'items', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'item_id', c.item_id, 'name', left(i.name, 160), 'status', i.status, 'kind', coalesce(i.kind, 'unknown'), 'live', coalesce(i.live, false),
+               'replaced_by', i.replaced_by, 'description', left(i.description, 1200), 'attrs', i.attrs, 'n', c.n, 'open', c.open)
+               order by c.n desc, c.item_id)
+        from counts c left join cms.cms_review_items i on i.subject = p_subject and i.item_id = c.item_id), '[]'))
+  );
+end;
+$$;
+
+create function cms.cms_review_item_questions(p_subject text, p_item text, p_class int, p_offset int default 0, p_limit int default 500)
   returns jsonb
   language plpgsql
   stable
@@ -277,13 +333,13 @@ begin
   if p_limit is null or p_limit < 1 or p_limit > 500 then p_limit := 500; end if;
   if p_item is null then   -- Unplaced: questions with no primary, paged
     select count(*) into total from cms.cms_review_primary p
-     where p.subject = p_subject and p.item_id is null and p.retired_at is null and (p_all or p.class = p_class);
+     where p.subject = p_subject and p.item_id is null and p.retired_at is null and p.class = p_class;
     select coalesce(array_agg(question_id order by question_id), '{}') into ids from (
       select p.question_id from cms.cms_review_primary p
-       where p.subject = p_subject and p.item_id is null and p.retired_at is null and (p_all or p.class = p_class)
+       where p.subject = p_subject and p.item_id is null and p.retired_at is null and p.class = p_class
        order by p.question_id offset greatest(coalesce(p_offset, 0), 0) limit p_limit) x;
   else
-    ids := cms.cms_review_item_ids(p_subject, p_item, p_class, p_all);
+    ids := cms.cms_review_item_ids(p_subject, p_item, p_class, false);
     total := cardinality(ids);
     ids := ids[greatest(coalesce(p_offset, 0), 0) + 1 : greatest(coalesce(p_offset, 0), 0) + p_limit];
   end if;
@@ -587,161 +643,26 @@ begin
 end;
 $$;
 
-create function cms.cms_review_approve_item(p_subject text, p_item text, p_class int, p_all boolean, p_question_ids text[], p_note text)
-  returns jsonb
-  language plpgsql
-  security definer
-  set search_path = ''
-as $$
-declare
-  uid uuid := cms.cms_current_uid();
-  v_note text := nullif(btrim(p_note), '');
-  m cms.cms_micro_concepts;
-  is_row boolean := false;
-  scope text[];
-  ids text[] := '{}';
-  chunk text[];
-  r jsonb;
-  approved jsonb := '[]';
-  already jsonb := '[]';
-  skipped jsonb := '[]';
-  qid text;
-  st text;
-  lbl text;
-  i int;
-  decision text;
-begin
-  if not cms.cms_is_admin(uid) then raise exception 'Only the CMS admin can review micro-concepts.' using errcode = '42501'; end if;
-  if p_subject is null or p_subject not in ('math', 'grammar', 'science') then raise exception 'Unknown subject "%".', p_subject; end if;
-  if not coalesce(p_all, false) and (p_class is null or p_class not between 1 and 6) then raise exception 'Class must be 1–6.'; end if;
-  if coalesce(cardinality(p_question_ids), 0) > 2000 then raise exception 'At most 2,000 questions at once.'; end if;
-  if p_item ~ '^G[0-9]{1,9}$' then
-    raise exception '% is a pending discovery group, not a micro-concept yet: decide it in Discovery (Micro-concepts › Discovery).', p_item;
-  elsif p_subject = 'science' then
-    if not exists (select 1 from cms.cms_content_rows w where w.row_id = p_item) then raise exception 'Content row % does not exist.', p_item; end if;
-    is_row := true;
-  else
-    select mc.* into m from cms.cms_micro_concepts mc join cms.cms_concepts c on c.concept_id = mc.concept_id
-     where mc.micro_id = p_item and c.subject = p_subject for update of mc;
-    if not found then raise exception 'Micro-concept % does not exist in this subject.', p_item; end if;
-    if m.status = 'retired' then raise exception '% is retired; it cannot be approved here.', p_item; end if;
-  end if;
-
-  -- the questions shown: the ones asked for that are still primary of this item and in the class (unless all classes)
-  scope := cms.cms_review_item_ids(p_subject, p_item, p_class, coalesce(p_all, false));
-  foreach qid in array coalesce((select array_agg(distinct x order by x) from unnest(p_question_ids) x), '{}') loop
-    if not (qid = any (scope)) then
-      skipped := skipped || jsonb_build_object('question_id', qid, 'reason', 'no longer in this list (primary or class changed)');
-      continue;
-    end if;
-    select v.status into st from cms.cms_questions q join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
-     where q.question_id = qid;
-    if st = 'approved' then
-      already := already || jsonb_build_object('question_id', qid);
-    elsif exists (select 1 from cms.cms_question_micro_concepts f where f.question_id = qid and f.flagged) then
-      skipped := skipped || jsonb_build_object('question_id', qid, 'reason', 'flagged (micro-concept link)');
-    else
-      ids := array_append(ids, qid);
-    end if;
-  end loop;
-
-  -- the existing audited path: one sub-transaction and one audit row per question, every approval rule applies
-  lbl := left('Sambit (review: ' || p_item || ')', 80);
-  i := 1;
-  while i <= cardinality(ids) loop
-    chunk := ids[i : i + 99];
-    r := cms.cms_approve_questions(chunk, coalesce(v_note, 'approved with ' || p_item || ' (Review screen)'), lbl);
-    approved := approved || coalesce(r -> 'approved', '[]');
-    already := already || coalesce(r -> 'already', '[]');
-    skipped := skipped || coalesce((select jsonb_agg(jsonb_build_object('question_id', b ->> 'question_id', 'reason', b ->> 'reason'))
-                                      from jsonb_array_elements(r -> 'blocked') b), '[]');
-    i := i + 100;
-  end loop;
-
-  if not is_row then
-    decision := case when m.status = 'active' then 'reapprove' else 'approve' end;
-    if decision = 'approve' then
-      update cms.cms_micro_concepts set status = 'active', updated_at = now(), approved_at = now(), approved_by = uid where micro_id = p_item;
-    end if;
-    if decision = 'approve' or jsonb_array_length(approved) > 0 then
-      insert into cms.cms_reviews (target, target_table, target_id, action, reason, field_diff, by_user, by_label)
-        values ('catalogue', 'cms_micro_concepts', p_item, 'edit_catalogue',
-                coalesce(v_note, case decision when 'approve' then 'approved (Review screen)' else 'questions approved (Review screen)' end),
-                jsonb_build_object('status', jsonb_build_object('before', m.status, 'after', 'active'), 'decision', decision, 'via', 'review screen',
-                                   'scope', jsonb_build_object('class', case when coalesce(p_all, false) then null else p_class end, 'all_classes', coalesce(p_all, false)),
-                                   'questions_approved', (select coalesce(jsonb_agg(a ->> 'question_id'), '[]') from jsonb_array_elements(approved) a),
-                                   'questions_skipped', skipped),
-                uid, 'Sambit');
-    end if;
-  end if;
-  return jsonb_build_object('item', p_item, 'status_before', case when is_row then null else m.status end,
-                            'status', case when is_row then null else 'active' end,
-                            'approved', approved, 'already', already, 'skipped', skipped,
-                            'not_shown', (select count(*) from unnest(scope) s where not (s = any (coalesce(p_question_ids, '{}')))));
-end;
-$$;
-
-create function cms.cms_review_reject_item(p_subject text, p_item text, p_note text)
-  returns jsonb
-  language plpgsql
-  security definer
-  set search_path = ''
-as $$
-declare
-  uid uuid := cms.cms_current_uid();
-  v_note text := coalesce(nullif(btrim(p_note), ''), 'rejected (Review screen)');
-  m cms.cms_micro_concepts;
-  n int;
-  g text;
-  res jsonb;
-begin
-  if not cms.cms_is_admin(uid) then raise exception 'Only the CMS admin can review micro-concepts.' using errcode = '42501'; end if;
-  if p_subject is null or p_subject not in ('math', 'grammar', 'science') then raise exception 'Unknown subject "%".', p_subject; end if;
-  if p_item ~ '^G[0-9]{1,9}$' then
-    raise exception '% is a pending discovery group: reject it in Discovery.', p_item;
-  end if;
-  if p_subject = 'science' then
-    -- the existing retire: refuses while a live question uses the row as its direct row, never changes a question
-    res := cms.cms_save_content_row(jsonb_build_object('mode', 'retire', 'row_id', p_item, 'reason', v_note));
-    return jsonb_build_object('item', p_item, 'status', 'retired', 'questions_changed', 0, 'result', res);
-  end if;
-  select mc.* into m from cms.cms_micro_concepts mc join cms.cms_concepts c on c.concept_id = mc.concept_id
-   where mc.micro_id = p_item and c.subject = p_subject for update of mc;
-  if not found then raise exception 'Micro-concept % does not exist in this subject.', p_item; end if;
-  if m.status = 'retired' then raise exception '% is already retired.', p_item; end if;
-  select count(*) into n from cms.cms_question_mapping_links l where l.resolved_micro_id = p_item and l.removed_at is null;
-  if n > 0 then
-    raise exception 'Not rejected: % question link(s) of the mapping are resolved to %; the existing reject would send them to review and clear their micro-concept. Decide it in Micro-concepts or Mapping.', n, p_item;
-  end if;
-  select 'G' || d.group_pk into g from cms.cms_discovery_groups d where d.result_micro_id = p_item and d.status in ('accepted', 'accepted_existing') limit 1;
-  if g is not null then
-    raise exception 'Not rejected: % was made by discovery group %; reject it in Discovery.', p_item, g;
-  end if;
-  res := cms.cms_set_micro_concept_status(p_item, 'retired', v_note);
-  return jsonb_build_object('item', p_item, 'status_before', m.status, 'status', 'retired', 'questions_changed', 0, 'result', res);
-end;
-$$;
-
 -- ---------------------------------------------------------------- grants (authenticated only; the admin check / RLS is inside)
 revoke execute on function cms.cms_review_item_ids(text, text, int, boolean) from public, authenticated;
 revoke execute on function cms.cms_review_cards(text[]) from public, authenticated;
-revoke execute on function cms.cms_review_tree(text, int) from public;
-revoke execute on function cms.cms_review_item_questions(text, text, int, boolean, int, int) from public;
+revoke execute on function cms.cms_review_chapters(text, int, text) from public;
+revoke execute on function cms.cms_review_chapter(text, int, int) from public;
+revoke execute on function cms.cms_review_unplaced(text, int) from public;
+revoke execute on function cms.cms_review_item_questions(text, text, int, int, int) from public;
 revoke execute on function cms.cms_review_question_info(text) from public;
 revoke execute on function cms.cms_review_item_info(text, text) from public;
 revoke execute on function cms.cms_review_search(text) from public;
 revoke execute on function cms.cms_display_map_check(text, jsonb) from public;
 revoke execute on function cms.cms_display_map_export(text) from public;
 revoke execute on function cms.cms_display_map_save(text, text, jsonb, text) from public;
-revoke execute on function cms.cms_review_approve_item(text, text, int, boolean, text[], text) from public;
-revoke execute on function cms.cms_review_reject_item(text, text, text) from public;
-grant execute on function cms.cms_review_tree(text, int) to authenticated;
-grant execute on function cms.cms_review_item_questions(text, text, int, boolean, int, int) to authenticated;
+grant execute on function cms.cms_review_chapters(text, int, text) to authenticated;
+grant execute on function cms.cms_review_chapter(text, int, int) to authenticated;
+grant execute on function cms.cms_review_unplaced(text, int) to authenticated;
+grant execute on function cms.cms_review_item_questions(text, text, int, int, int) to authenticated;
 grant execute on function cms.cms_review_question_info(text) to authenticated;
 grant execute on function cms.cms_review_item_info(text, text) to authenticated;
 grant execute on function cms.cms_review_search(text) to authenticated;
 grant execute on function cms.cms_display_map_check(text, jsonb) to authenticated;
 grant execute on function cms.cms_display_map_export(text) to authenticated;
 grant execute on function cms.cms_display_map_save(text, text, jsonb, text) to authenticated;
-grant execute on function cms.cms_review_approve_item(text, text, int, boolean, text[], text) to authenticated;
-grant execute on function cms.cms_review_reject_item(text, text, text) to authenticated;
