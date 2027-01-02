@@ -1,6 +1,7 @@
 // Review screen (2 Jan 2027): level badge, class, book flag, clone grouping, approve forecast; display-mapping file parsing and tree.
 import { describe, expect, it } from 'vitest';
-import { approveForecast, bookLabel, groupFamilies, isBookQuestion, levelBadge, questionClass } from '../shared/review.ts';
+import { bookLabel, chapterStep, countLabel, groupFamilies, isBookQuestion, levelBadge, questionClass, stepTarget } from '../shared/review.ts';
+import { parseRoute } from '../web/src/logic.ts';
 import { buildTree, duplicatesInFile, mapColumns, parseMapSheet, pickMapSheet, type Cell } from '../shared/display-map.ts';
 
 const lv = (o: Partial<Parameters<typeof levelBadge>[0]>) =>
@@ -69,11 +70,48 @@ describe('grouping: a question followed by its clones', () => {
   });
 });
 
-describe('approve forecast (the confirm box)', () => {
-  it('counts already approved, image needed and flagged apart from the rest', () => {
-    const c = (status: string, image_status: string | null = null, flagged = false) => ({ question_id: 'x', status, image_status, flagged });
-    expect(approveForecast([c('approved'), c('in_review', 'needs_image'), c('in_review', null, true), c('draft'), c('in_review')]))
-      .toEqual({ total: 5, already: 1, imageNeeded: 1, flagged: 1, toTry: 2 });
+describe('previous / next (arrows and keyboard ← →)', () => {
+  const items = ['MCR-0001', 'MCR-0002', 'MCR-0003'];
+  it('moves within the chapter', () => {
+    expect(stepTarget(2, items, 'MCR-0002', 5, 1)).toEqual({ ch: 2, i: 'MCR-0003' });
+    expect(stepTarget(2, items, 'MCR-0002', 5, -1)).toEqual({ ch: 2, i: 'MCR-0001' });
+  });
+  it('next on the last goes to the next chapter\'s first; previous on the first goes to the previous chapter\'s last', () => {
+    expect(stepTarget(2, items, 'MCR-0003', 5, 1)).toEqual({ ch: 3, i: '~first' });
+    expect(stepTarget(2, items, 'MCR-0001', 5, -1)).toEqual({ ch: 1, i: '~last' });
+  });
+  it('after the last chapter comes Unplaced; nothing before chapter 1 or after Unplaced', () => {
+    expect(stepTarget(5, items, 'MCR-0003', 5, 1)).toEqual({ ch: 'u', i: '~first' });
+    expect(stepTarget('u', ['~none', 'G1'], '~none', 5, -1)).toEqual({ ch: 5, i: '~last' });
+    expect(stepTarget(1, items, 'MCR-0001', 5, -1)).toBeNull();
+    expect(stepTarget('u', ['~none', 'G1'], 'G1', 5, 1)).toBeNull();
+  });
+  it('nothing selected yet: next = first, previous = last; an empty chapter steps over', () => {
+    expect(stepTarget(2, items, null, 5, 1)).toEqual({ ch: 2, i: 'MCR-0001' });
+    expect(stepTarget(2, items, null, 5, -1)).toEqual({ ch: 2, i: 'MCR-0003' });
+    expect(stepTarget(2, [], null, 5, 1)).toEqual({ ch: 3, i: '~first' });
+  });
+  it('chapter arrows: no mapping at all → only Unplaced', () => {
+    expect(chapterStep('u', 0, -1)).toBeNull();
+    expect(chapterStep(3, 3, 1)).toBe('u');
+    expect(chapterStep(1, 3, -1)).toBeNull();
+  });
+});
+
+describe('labelled counts', () => {
+  it('"120 micro-concepts · 1,592 questions", singular for one, either part alone', () => {
+    expect(countLabel(120, 1592)).toBe('120 micro-concepts · 1,592 questions');
+    expect(countLabel(1, 1)).toBe('1 micro-concept · 1 question');
+    expect(countLabel(null, 12)).toBe('12 questions');
+    expect(countLabel(4, null, 'content row')).toBe('4 content rows');
+  });
+});
+
+describe('route', () => {
+  it('chapter number or Unplaced; no "all classes" any more', () => {
+    expect(parseRoute('#/review-items?s=science&c=4&ch=12&i=C4-01-003&q=sq000123')).toEqual({ name: 'review-items', s: 'science', c: 4, ch: 12, i: 'C4-01-003', q: 'SQ000123' });
+    expect(parseRoute('#/review-items?s=math&c=5&ch=u&i=~none&all=1')).toEqual({ name: 'review-items', s: 'math', c: 5, ch: 'u', i: '~none', q: null });
+    expect(parseRoute('#/review-items?c=9&ch=x&i=~first')).toMatchObject({ s: 'math', c: 1, ch: null, i: '~first' });
   });
 });
 
@@ -114,5 +152,10 @@ describe('tree: chapters › topics › items numbered with no gaps', () => {
     expect(t[0]!.topics.map((x) => x.no)).toEqual(['1.1', '1.2']);
     expect(t[0]!.topics[0]!.items.map((i) => [i.no, i.item.id])).toEqual([['1.1.1', 1], ['1.1.2', 4]]);
     expect(t[1]!.topics[0]!.items[0]!.no).toBe('2.1.1');
+  });
+  it('one chapter loaded on its own keeps its number (chapter 7 → 7.1, 7.1.1)', () => {
+    const [c] = buildTree([{ chapter: 'Fractions', topic: 'Halves', id: 1 }, { chapter: 'Fractions', topic: 'Quarters', id: 2 }], 7);
+    expect(c!.no).toBe('7');
+    expect(c!.topics.map((t) => t.items[0]!.no)).toEqual(['7.1.1', '7.2.1']);
   });
 });

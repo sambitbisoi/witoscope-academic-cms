@@ -306,17 +306,17 @@ describe('catalog: every table is locked the same way', () => {
       { proname: 'cms_retire', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
       // 0064–0065 (passage model)
       { proname: 'cms_retire_passage', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
-      { proname: 'cms_review_approve_item', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       { proname: 'cms_review_cards', prosecdef: false, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: false, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_chapter', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_chapters', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       { proname: 'cms_review_item_ids', prosecdef: false, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: false, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       { proname: 'cms_review_item_info', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       { proname: 'cms_review_item_questions', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       { proname: 'cms_review_question_info', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       // 0059 (review page fix): the queue's sizes by status, subject, run and flag (invoker: RLS applies)
       { proname: 'cms_review_queue_counts', prosecdef: false, provolatile: 's', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },
-      { proname: 'cms_review_reject_item', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       { proname: 'cms_review_search', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
-      { proname: 'cms_review_tree', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
+      { proname: 'cms_review_unplaced', prosecdef: true, provolatile: 's', proconfig: ['search_path=""', 'plan_cache_mode=force_custom_plan'], auth_exec: true, anon_exec: false, public_exec: false },  // 0092 (Review screen)
       { proname: 'cms_save_clone', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },  // 0082
       // 0037 (Q14): content rows and their items edited in the CMS
       { proname: 'cms_save_content_links', prosecdef: true, provolatile: 'v', proconfig: ['search_path=""'], auth_exec: true, anon_exec: false, public_exec: false },

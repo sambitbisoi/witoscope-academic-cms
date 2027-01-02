@@ -40,11 +40,13 @@ const needData = () => { if (!hasData) console.warn('review-screen.db: skipped (
 describe('0092 review screen', () => {
   it('reads are admin only (an app user gets 42501)', async () => {
     if (!needData()) return;
-    const err = await as('00000000-0000-0000-0000-0000000000aa', (tx) => tx.savepoint((sp) => sp`select cms.cms_review_tree('math', 5)`).then(() => null, (e: { code: string }) => e.code));
-    expect(err).toBe('42501');
+    for (const q of [`select cms.cms_review_chapters('math', 5)`, `select cms.cms_review_chapter('math', 5, 1)`, `select cms.cms_review_unplaced('math', 5)`]) {
+      const err = await as('00000000-0000-0000-0000-0000000000aa', (tx) => tx.savepoint((sp) => sp.unsafe(q)).then(() => null, (e: { code: string }) => e.code));
+      expect(err, q).toBe('42501');
+    }
   });
 
-  it('class filter: default = only the class (level, else class); All classes = every class', async () => {
+  it('class filter: only questions of the selected class (level, else class)', async () => {
     if (!needData()) return;
     // an English micro-concept whose primary questions span two or more classes
     const [pick] = await su`select p.item_id from cms.cms_review_primary p where p.subject = 'grammar' and p.retired_at is null and p.item_id is not null
@@ -52,17 +54,14 @@ describe('0092 review screen', () => {
     const item = pick!.item_id as string;
     const byClass = await su`select p.class, count(*)::int as n from cms.cms_review_primary p join cms.cms_questions q using (question_id)
                               where p.item_id = ${item} and p.retired_at is null group by p.class order by p.class`;
-    const cls = byClass[0]!.class as number;
     await as(ADMIN, async (tx) => {
-      const one = await j<{ total: number; questions: { class: number; question_id: string }[] }>(tx, `select cms.cms_review_item_questions('grammar', $1, $2, false) j`, [item, cls]);
-      expect(one.total).toBe(byClass[0]!.n);
-      expect(one.questions.every((q) => q.class === cls)).toBe(true);
-      const all = await j<{ total: number; questions: { class: number }[] }>(tx, `select cms.cms_review_item_questions('grammar', $1, $2, true) j`, [item, cls]);
-      expect(all.total).toBe(byClass.reduce((a, r) => a + (r.n as number), 0));
-      expect(new Set(all.questions.map((q) => q.class)).size).toBe(byClass.length);
-      // the class is level, else class
-      const [chk] = await tx`select count(*)::int as bad from cms.cms_questions q where q.question_id = any(${one.questions.map((x) => x.question_id)}) and coalesce(q.level, q.class) <> ${cls}`;
-      expect(chk!.bad).toBe(0);
+      for (const bc of byClass) {
+        const one = await j<{ total: number; questions: { class: number; question_id: string }[] }>(tx, `select cms.cms_review_item_questions('grammar', $1, $2) j`, [item, bc.class]);
+        expect(one.total).toBe(bc.n);
+        expect(one.questions.every((q) => q.class === bc.class)).toBe(true);
+        const [chk] = await tx`select count(*)::int as bad from cms.cms_questions q where q.question_id = any(${one.questions.map((x) => x.question_id)}) and coalesce(q.level, q.class) <> ${bc.class}`;
+        expect(chk!.bad).toBe(0);
+      }
     });
   });
 
@@ -74,26 +73,43 @@ describe('0092 review screen', () => {
                      union all (select 'science', item_id from cms.cms_review_primary where subject = 'science' and item_id is not null group by item_id limit 10)`;
     for (const it of items) {
       const [a] = await su`select coalesce(array_agg(question_id order by question_id), '{}') as ids from cms.cms_review_primary where subject = ${it.s} and item_id = ${it.item_id} and retired_at is null`;
-      const [b] = await su`select cms.cms_review_item_ids(${it.s}, ${it.item_id}, null, true) as ids`;
+      const [b] = await su`select cms.cms_review_item_ids(${it.s}, ${it.item_id}, null, true) as ids`;   // all classes: only the pop-up's per-class counts use this
       expect(b!.ids, `${it.s} ${it.item_id}`).toEqual(a!.ids);
     }
   });
 
-  it('tree: mapping rows in order with counts; Unplaced lists items of the class that the mapping leaves out', async () => {
+  it('chapters: numbered by first appearance (names trimmed, case ignored); one chapter loads alone with counts; Unplaced lists what the mapping leaves out', async () => {
     if (!needData()) return;
     await as(ADMIN, async (tx) => {
-      // a two-row mapping for class 3: the two biggest English items of class 3, in reverse order
-      const top = await tx`select item_id, count(*)::int as n from cms.cms_review_primary where subject = 'grammar' and class = 3 and item_id is not null and retired_at is null
-                            group by item_id order by count(*) desc, item_id limit 3`;
+      const top = await tx`select item_id, count(*)::int as n, count(*) filter (where v.status <> 'approved')::int as open
+                             from cms.cms_review_primary p join cms.cms_questions q using (question_id)
+                             join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version
+                            where p.subject = 'grammar' and p.class = 3 and p.item_id is not null and p.retired_at is null
+                            group by item_id order by count(*) desc, item_id limit 4`;
       const rows = [
         { row: 2, class: 3, chapter: 'Ch B', topic: 'T1', item: top[1]!.item_id },
         { row: 3, class: 3, chapter: 'Ch A', topic: 'T2', item: top[0]!.item_id },
+        { row: 4, class: 3, chapter: ' ch b ', topic: 'T3', item: top[3]!.item_id },   // same chapter as row 2
       ];
       await tx`select cms.cms_display_map_save('grammar', 'test.xlsx', ${tx.json(rows)}, 'db test')`;
-      const t = await j<{ rows: { item_id: string; chapter: string; n_class: number }[]; unplaced: { items: { item_id: string }[] } }>(tx, `select cms.cms_review_tree('grammar', 3) j`);
-      expect(t.rows.map((r) => [r.chapter, r.item_id, r.n_class])).toEqual([['Ch B', top[1]!.item_id, top[1]!.n], ['Ch A', top[0]!.item_id, top[0]!.n]]);
-      expect(t.unplaced.items.some((u) => u.item_id === top[2]!.item_id)).toBe(true);
-      expect(t.unplaced.items.some((u) => u.item_id === top[0]!.item_id)).toBe(false);
+      const L = await j<{ chapters: { no: number; name: string; n_items: number; n_topics: number }[]; item_chapter: number | null }>(tx,
+        `select cms.cms_review_chapters('grammar', 3, $1) j`, [top[0]!.item_id]);
+      expect(L.chapters).toEqual([{ no: 1, name: 'Ch B', n_items: 2, n_topics: 2 }, { no: 2, name: 'Ch A', n_items: 1, n_topics: 1 }]);
+      expect(L.item_chapter).toBe(2);
+      const none = await j<{ item_chapter: number | null }>(tx, `select cms.cms_review_chapters('grammar', 3, $1) j`, [top[2]!.item_id]);
+      expect(none.item_chapter).toBeNull();
+      const C1 = await j<{ n_chapters: number; rows: { item_id: string; topic: string; n: number; open: number; description: string | null; attrs: Record<string, unknown> }[] }>(tx,
+        `select cms.cms_review_chapter('grammar', 3, 1) j`);
+      expect(C1.n_chapters).toBe(2);
+      expect(C1.rows.map((r) => [r.item_id, r.topic, r.n, r.open])).toEqual([[top[1]!.item_id, 'T1', top[1]!.n, top[1]!.open], [top[3]!.item_id, 'T3', top[3]!.n, top[3]!.open]]);
+      expect(C1.rows[0]!.attrs).toHaveProperty('concept');
+      const C2 = await j<{ rows: { item_id: string }[] }>(tx, `select cms.cms_review_chapter('grammar', 3, 2) j`);
+      expect(C2.rows.map((r) => r.item_id)).toEqual([top[0]!.item_id]);
+      const U = await j<{ no_primary: number; items: { item_id: string; n: number }[] }>(tx, `select cms.cms_review_unplaced('grammar', 3) j`);
+      expect(U.items.find((u) => u.item_id === top[2]!.item_id)?.n).toBe(top[2]!.n);
+      expect(U.items.some((u) => [top[0], top[1], top[3]].some((t) => t!.item_id === u.item_id))).toBe(false);
+      const [np] = await tx`select count(*)::int as n from cms.cms_review_primary where subject = 'grammar' and class = 3 and item_id is null and retired_at is null`;
+      expect(U.no_primary).toBe(np!.n);
     });
   });
 
@@ -148,66 +164,13 @@ describe('0092 review screen', () => {
     });
   });
 
-  it('approve scope: only the questions shown, of the selected class; other classes untouched; MCR active; audited', async () => {
+  it('browsing only: the screen has no approve or reject function, and its reads change nothing', async () => {
     if (!needData()) return;
-    const [pick] = await su`select p.item_id from cms.cms_review_primary p join cms.cms_micro_concepts m on m.micro_id = p.item_id and m.status = 'proposed'
-                             join cms.cms_question_versions v on v.question_id = p.question_id
-                             join cms.cms_questions q on q.question_id = p.question_id and v.version_no = q.current_version and v.status <> 'approved'
-                             where p.subject = 'grammar' and p.retired_at is null group by p.item_id having count(distinct p.class) >= 2 order by p.item_id limit 1`;
-    const item = pick!.item_id as string;
-    const [{ cls }] = await su`select min(class) as cls from cms.cms_review_primary where item_id = ${item} and retired_at is null` as unknown as [{ cls: number }];
-    await as(ADMIN, async (tx) => {
-      const shown = await j<{ questions: { question_id: string; class: number }[] }>(tx, `select cms.cms_review_item_questions('grammar', $1, $2, false) j`, [item, cls]);
-      const ids = shown.questions.map((q) => q.question_id);
-      const [other] = await tx`select p.question_id from cms.cms_review_primary p where p.item_id = ${item} and p.class <> ${cls} and p.retired_at is null limit 1`;
-      const before = await tx`select q.question_id, v.status from cms.cms_review_primary p join cms.cms_questions q using (question_id)
-                              join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version where p.item_id = ${item} and p.class <> ${cls}`;
-      // the other-class question is sent too (as if the screen were stale): it must be skipped, not approved
-      const r = await j<{ approved: { question_id: string }[]; skipped: { question_id: string; reason: string }[]; status: string }>(tx,
-        `select cms.cms_review_approve_item('grammar', $1, $2, false, $3::text[], 'db test') j`, [item, cls, [...ids, other!.question_id]]);
-      expect(r.status).toBe('active');
-      expect(r.approved.every((a) => ids.includes(a.question_id))).toBe(true);
-      expect(r.skipped.find((s) => s.question_id === other!.question_id)?.reason).toMatch(/no longer in this list/);
-      const after = await tx`select q.question_id, v.status from cms.cms_review_primary p join cms.cms_questions q using (question_id)
-                             join cms.cms_question_versions v on v.question_id = q.question_id and v.version_no = q.current_version where p.item_id = ${item} and p.class <> ${cls}`;
-      expect(after).toEqual(before);
-      const [m] = await tx`select status from cms.cms_micro_concepts where micro_id = ${item}`;
-      expect(m!.status).toBe('active');
-      const [a] = await tx`select field_diff from cms.cms_reviews where target_table = 'cms_micro_concepts' and target_id = ${item} order by review_id desc limit 1`;
-      expect(a!.field_diff).toMatchObject({ decision: 'approve', via: 'review screen', scope: { class: cls, all_classes: false } });
-      // blocked questions (picture pending) come back with the reason, the rest go on
-      for (const s of r.skipped.filter((x) => x.question_id !== other!.question_id)) expect(s.reason).toBeTruthy();
-    });
-  });
-
-  it('approve / reject refuse a pending discovery group', async () => {
-    if (!needData()) return;
-    const [g] = await su`select item_id from cms.cms_review_items where subject = 'math' and kind = 'group' and live limit 1`;
-    await as(ADMIN, async (tx) => {
-      const e1 = await fails(tx, `select cms.cms_review_approve_item('math', $1, 5, false, '{}'::text[], null)`, [g!.item_id]);
-      const e2 = await fails(tx, `select cms.cms_review_reject_item('math', $1, null)`, [g!.item_id]);
-      expect(e1).toMatch(/pending discovery group/);
-      expect(e2).toMatch(/pending discovery group/);
-    });
-  });
-
-  it('reject: refused when mapping links are resolved to the MCR (would change questions); English MCR retired with its links untouched', async () => {
-    if (!needData()) return;
-    const [m] = await su`select l.resolved_micro_id as id from cms.cms_question_mapping_links l join cms.cms_micro_concepts mc on mc.micro_id = l.resolved_micro_id and mc.status <> 'retired'
-                          where l.removed_at is null group by 1 limit 1`;
-    const [e] = await su`select m.micro_id as id from cms.cms_micro_concepts m join cms.cms_concepts c using (concept_id)
-                          where c.subject = 'grammar' and m.status = 'proposed' and exists (select 1 from cms.cms_question_micro_concepts h where h.micro_id = m.micro_id) limit 1`;
-    await as(ADMIN, async (tx) => {
-      if (m) {
-        const err = await fails(tx, `select cms.cms_review_reject_item('math', $1, null)`, [m.id]);
-        expect(err).toMatch(/Not rejected: \d+ question link/);
-      }
-      const links = async () => tx`select question_id, role, confidence from cms.cms_question_micro_concepts where micro_id = ${e!.id} order by question_id`;
-      const before = await links();
-      const r = await j<{ status: string; questions_changed: number }>(tx, `select cms.cms_review_reject_item('grammar', $1, 'db test') j`, [e!.id]);
-      expect(r).toMatchObject({ status: 'retired', questions_changed: 0 });
-      expect(await links()).toEqual(before);
-    });
+    const fns = await su`select p.proname, p.provolatile from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                          where n.nspname = 'cms' and p.proname like 'cms\\_review\\_%' and p.proname not like 'cms\\_review\\_queue%' order by 1`;
+    expect(fns.map((f) => f.proname)).toEqual(['cms_review_cards', 'cms_review_chapter', 'cms_review_chapters', 'cms_review_item_ids', 'cms_review_item_info',
+      'cms_review_item_questions', 'cms_review_question_info', 'cms_review_search', 'cms_review_unplaced']);
+    expect(fns.every((f) => f.provolatile === 's')).toBe(true);   // stable: no writes possible
   });
 
   it('search: question ID → its subject, class and primary; item ID → the item', async () => {
