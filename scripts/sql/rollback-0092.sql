@@ -1,4 +1,4 @@
--- Take migration 0092 (Review screen + display mapping) back off a database (runbook: CMS-updates/2027-01-02-review-screen/runbook.md).
+-- Take migration 0092 (Review screen + display mapping) back off a database (runbook: docs/runbook-review-screen-0092.md).
 -- Needs Sambit's go; run as cms_owner, and only with the branch not merged or reverted (the merged app calls the 0092 functions).
 --   psql "<cms_owner url>" -v ON_ERROR_STOP=1 -f scripts/sql/rollback-0092.sql
 -- 0092 changes no existing object: it only adds 2 tables, 2 views and 12 functions, so dropping them returns the schema to 0091.
