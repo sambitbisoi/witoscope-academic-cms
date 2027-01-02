@@ -12,12 +12,12 @@ Rehearsed on local copies of the newest real backup (`real-cms-2026-12-31-before
 | 2 | Migration 0092 (guarded) → db:verify | schema only: 2 empty tables, 2 views, 12 functions; no existing row or object changes | **GO 2** |
 | 3 | **Merge** the PR (production deploy) → main checkout pulls → db:verify → lease released | merge = deploy | **GO 3** |
 | 4 | Upload the three display mapping files in the new screen (Math, English, Science) | 2 new tables only, audited | **GO 4** (each file) |
-| 5 | First use: approve one small micro-concept in one class and check the result | question status + micro-concept status, audited | your own click |
+| 5 | First use: browse a chapter, step with ← →, search | nothing (the screen only reads) | — |
 
 - **Why steps 2 and 3 share one window.** `main`'s current db:verify fails on a 0092 database: its list of functions allowed to run as owner doesn't have the 10 new screen functions (checked locally: "✗ every cms function … cms_display_map_check, …"). Any session that runs db:verify from the main checkout sees that one failure until it has pulled the merge. So: migrate, merge, pull, in one sitting.
 - **Why wait for the clean-up (step 0).** 0092 doesn't touch micro-concepts or question links, but the guarded migration fingerprints every cms table: a write by the clean-up session during the migration would show up as "CHANGED" and stop it. Also the display mapping files name micro-concept IDs; merged IDs become "retired" in the preview and are skipped, so the files should be re-made after the clean-up (step 4.1).
 - **Merge order with other branches.** 0088 is already in main (#95) and on real. 0089 (`picture-run-all`, `0089_images_bank.sql`) is not in main and not on real; 0092 does not depend on it and it does not depend on 0092. `migrate.ts` applies any missing file in name order, so 0089 can still be applied after 0092. Never renumber or edit 0092 once it is on real (migrate refuses a changed file).
-- **Time (local rehearsal):** guarded migration 25 s (most of it the before/after fingerprint); db:verify 3 s locally (allow 10–20× through the pooler). Saving a mapping: Math 7,030 rows 1.6 s check + 1.6 s save; English 0.4 + 0.4 s; Science 0.9 + 0.8 s. Lease for steps 1–3: about 15–20 min plus the backup and the Pages build.
+- **Time (local rehearsal):** opening a chapter 0.1–0.23 s in the database (median 96 ms over all 391 chapters), 0.15–0.45 s in the browser; guarded migration 25 s (most of it the before/after fingerprint); db:verify 3 s locally (allow 10–20× through the pooler). Saving a mapping: Math 7,030 rows 1.6 s check + 1.6 s save; English 0.4 + 0.4 s; Science 0.9 + 0.8 s. Lease for steps 1–3: about 15–20 min plus the backup and the Pages build.
 
 ## Rules
 
@@ -80,7 +80,7 @@ The `--allow` list is needed: without it the two new (empty) tables count as a c
 **What 0092 adds** (schema `cms` only; check-migrations ok):
 - tables `cms_display_map_uploads`, `cms_display_map_rows`: RLS on, admin only, like every cms table;
 - views `cms_review_items`, `cms_review_primary` (security_invoker);
-- 10 screen functions callable by the signed-in admin (each checks `cms_is_admin` first): tree, item questions, question info, micro-concept info, search, mapping check / export / save, approve, reject;
+- 10 screen functions callable by the signed-in admin (each checks `cms_is_admin` first): chapter list, one chapter, Unplaced, item questions, question info, micro-concept info, search, mapping check / export / save. The Review screen only reads; it approves and rejects nothing;
 - 2 inner helpers, owner only.
 It changes no existing table, view, function or row.
 
@@ -89,7 +89,7 @@ It changes no existing table, view, function or row.
 1. The PR into `main` is already open (pushed 2 Jan 2027). Sambit merges; wait for the Pages production build.
 2. Main checkout: `git pull` on `main`, `npm run db:verify` against real → all pass (the new 0092 line included).
 3. Release the lease: `npx tsx --env-file=$E/.env.real scripts/lease.ts release --holder "$HOLDER"` → `released`. Other sessions resume (they pull first).
-4. Screen check (Sambit, behind Access): menu **Review** opens; Class 5 · Math shows "No display mapping for Math yet. Upload one." with everything under Unplaced. **Review queue** (the old screen) still works.
+4. Screen check (Sambit, behind Access): menu **Review** opens; Class 5 · Math shows "No display mapping for Math yet. Upload one." and the drop-down has only Unplaced. **Review queue** (the old screen) still works.
 
 ## 4. Upload the display mapping — GO 4 (per subject)
 
@@ -105,7 +105,7 @@ It changes no existing table, view, function or row.
 
 ## 5. First use
 
-Pick a small English micro-concept in one class, press **Approve…**, read the counts in the confirm box, approve. The result lists what was approved, already approved and skipped (with the reason, e.g. picture pending). Other classes are untouched unless "All classes" is on. Pending discovery groups (G…) have Approve/Reject switched off: decide those in Discovery.
+Open **Review**, pick a class, subject and display chapter; step through the micro-concepts with ‹ › or the keyboard ← →; search a question ID from another class or subject and check that the screen switches class, subject and chapter with the question highlighted. Approvals stay on the existing screens (question page, Micro-concepts, Review queue).
 
 ## Rollback
 
@@ -115,5 +115,5 @@ Pick a small English micro-concept in one class, press **Approve…**, read the 
   ```
   Rehearsed: guard (refused with 1 upload), forced with `-v drop_uploads=1` (removed; 95 → 93 tables), second run (refused: not applied), then 0092 applies again cleanly.
 - **After step 3 (merged):** first revert the merge in `main` (deploy), then run the rollback. With uploads present: download each subject's mapping (Display mapping › Download current), then `wsql -v drop_uploads=1 -f scripts/sql/rollback-0092.sql`.
-- Approvals and rejects already made through the screen are normal audited approvals; the rollback does not undo them.
+- The screen writes nothing but display mapping uploads, so the rollback leaves every question and micro-concept as it is.
 - Last resort: restore schema `cms` from the step 1 backup (needs a separate go; it also removes anything written since).
